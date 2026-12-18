@@ -1,160 +1,184 @@
 import { http, HttpResponse } from "msw";
-import type { RunDetail, StartRunRequest } from "@/features/runtime/api";
-import { hash } from "../data/rng";
+import type { runtime } from "@/lib/api/generated";
+import { contractState, digestOf, type Run } from "../data/state";
 import { errorResponse, guard, paginate, API } from "../http";
+import { invalid } from "./registry";
 
-function deterministicOutput(input: unknown, agentName: string): string {
-  const text = JSON.stringify(input);
-  const h = hash(`${agentName}:${text}`);
-  if (agentName === "Invoice Triage" && typeof input === "object" && input) {
-    const invoice = String((input as Record<string, unknown>).invoice_text ?? "");
-    const po = /PO (\d+)/.exec(invoice)?.[1] ?? null;
-    const total = /Total ([A-Z]{3}) ([\d,]+\.\d{2})/.exec(invoice);
-    if (!po)
-      return JSON.stringify(
-        { result: "needs_review", reason: "No purchase order number found on the invoice." },
-        null,
-        2,
-      );
-    const mismatch = h % 3 !== 0;
-    return JSON.stringify(
-      mismatch && total
-        ? {
-            result: "mismatch",
-            reason: `PO ${po} total is ${total[1]} ${(Number(total[2]!.replace(/,/g, "")) - 200).toLocaleString("en-US", { minimumFractionDigits: 2 })} (${total[1]} 200.00 lower)`,
-            po_number: po,
-          }
-        : { result: "match", reason: `Invoice total matches PO ${po}.`, po_number: po },
-      null,
-      2,
-    );
-  }
-  const first =
-    typeof input === "object" && input ? Object.values(input as Record<string, unknown>)[0] : input;
-  return JSON.stringify(
-    {
-      answer: `Deterministic reply ${(h % 9000) + 1000} for: ${String(first).slice(0, 80)}`,
-      sources: [],
-    },
-    null,
-    2,
-  );
+type RT = runtime.components["schemas"];
+
+const TOOLS: RT["Tool"][] = [
+  {
+    id: "catalog.search",
+    name: "Catalog search",
+    description: "Searches a synthetic product catalog seeded for local testing.",
+    data: "synthetic_seed",
+    input_schema: { type: "object", properties: { query: { type: "string" } } },
+    max_results: 5,
+    timeout_ms: 2000,
+  },
+];
+
+const TERMINAL: RT["RunStatus"][] = ["succeeded", "failed", "cancelled", "timed_out"];
+
+export function runSummary(r: Run): RT["RunSummary"] {
+  return {
+    id: r.id,
+    agent_id: r.agent_id,
+    agent_version: r.agent_version,
+    created_at: r.created_at,
+    created_by: r.created_by,
+    error_code: r.error_code ?? null,
+    execution: r.execution,
+    finished_at: r.finished_at,
+    latency_ms: r.latency_ms ?? null,
+    mode: r.mode,
+    started_at: r.started_at,
+    status: r.status,
+  };
+}
+
+/** Deterministic six-decimal cost for live (non-simulated) runs; sample rates, not provider pricing. */
+function costOf(input: number, output: number): string {
+  return ((input * 3 + output * 15) / 1_000_000).toFixed(6);
 }
 
 export const runtimeHandlers = [
-  http.get(`${API}/runs`, async ({ request }) => {
+  http.get(`${API}/runtime/tools`, async () => {
+    const ctx = await guard("runtime.run.read");
+    if (ctx instanceof Response) return ctx;
+    return HttpResponse.json({ items: TOOLS });
+  }),
+
+  http.post(`${API}/runtime/runs`, async ({ request }) => {
+    const ctx = await guard("runtime.run.create");
+    if (ctx instanceof Response) return ctx;
+    const body = (await request.json()) as Partial<RT["RunCreate"]>;
+    if (!body.input || typeof body.input !== "object" || Array.isArray(body.input))
+      return invalid([{ field: "input", issue: "Send the input as a JSON object." }]);
+    const state = contractState(ctx.data);
+    const agent = state.agents.find((a) => a.id === body.agent_id);
+    if (!agent) return errorResponse(404, "not_found", "Agent not found.");
+    if (agent.kind !== "native")
+      return errorResponse(
+        409,
+        "conflict",
+        "Only native agents run in Agent OS; this agent runs at its own endpoint.",
+      );
+    const version = state.versions.get(agent.id)?.find((v) => v.version === body.agent_version);
+    if (!version)
+      return errorResponse(404, "not_found", `Version ${body.agent_version} not found.`);
+    if (version.status !== "published")
+      return errorResponse(409, "conflict", `Version ${version.version} was withdrawn.`);
+    const provider = version.model?.provider ?? "local";
+    const model = version.model?.name ?? "deterministic";
+    const simulated = provider === "local";
+    const input = JSON.stringify(body.input);
+    const text = `${agent.name} v${version.version} (${simulated ? "deterministic local provider" : model}) handled ${Object.keys(body.input).length} input field(s): ${input.slice(0, 160)}`;
+    const tokensIn = Math.ceil(input.length / 4) + 120;
+    const tokensOut = Math.ceil(text.length / 4);
+    const tools = version.tools ?? [];
+    const start = Date.now();
+    const latency = 420 + (input.length % 300);
+    const at = (ms: number) => new Date(start + ms).toISOString();
+    const run: Run = {
+      id: `run_${crypto.randomUUID().replaceAll("-", "")}`,
+      agent_id: agent.id,
+      agent_version: version.version,
+      mode: body.mode ?? "playground",
+      status: "succeeded",
+      created_at: at(0),
+      created_by: ctx.userId,
+      started_at: at(5),
+      finished_at: at(latency),
+      latency_ms: latency,
+      error_code: null,
+      execution: {
+        provider,
+        model,
+        digest: version.digest || digestOf(agent.id),
+        simulated,
+        rate_version: simulated ? null : "2026-12-a",
+      },
+      input: body.input,
+      output: { text },
+      error: null,
+      steps: [
+        {
+          seq: 1,
+          kind: "model",
+          status: "completed",
+          provider,
+          model,
+          started_at: at(5),
+          finished_at: at(latency - 60),
+          latency_ms: latency - 65,
+        },
+        ...(tools.length
+          ? [
+              {
+                seq: 2,
+                kind: "tool" as const,
+                status: "completed" as const,
+                tool_id: tools[0],
+                started_at: at(latency - 55),
+                finished_at: at(latency - 5),
+                latency_ms: 50,
+              },
+            ]
+          : []),
+      ],
+      tool_call_count: tools.length ? 1 : 0,
+      usage: {
+        currency: "USD",
+        estimated_cost: simulated ? null : costOf(tokensIn, tokensOut),
+        pricing_status: simulated ? "unpriced" : "priced",
+        tokens: { input_uncached: tokensIn, output: tokensOut, cache_read: 0, cache_write: 0 },
+        usage_ids: [crypto.randomUUID()],
+      },
+      cancel_requested: false,
+      deadline_at: at(120_000),
+    };
+    state.runs.unshift(run);
+    return HttpResponse.json(run, { status: 202 });
+  }),
+
+  http.get(`${API}/runtime/runs`, async ({ request }) => {
     const ctx = await guard("runtime.run.read");
     if (ctx instanceof Response) return ctx;
     const url = new URL(request.url);
-    const p = url.searchParams;
-    const items = ctx.data.runs
-      .filter(
+    const q = (key: string) => url.searchParams.get(key);
+    const items = contractState(ctx.data)
+      .runs.filter(
         (r) =>
-          (!p.get("agent_id") || r.agent_id === p.get("agent_id")) &&
-          (!p.get("status") || r.status === p.get("status")) &&
-          (!p.get("mode") || r.mode === p.get("mode")) &&
-          (!p.get("channel") || r.channel === p.get("channel")),
+          (!q("agent_id") || r.agent_id === q("agent_id")) &&
+          (!q("agent_version") || r.agent_version === Number(q("agent_version"))) &&
+          (!q("status") || r.status === q("status")),
       )
-      .map(({ output: _o, error: _e, steps: _s, ...rest }) => rest);
-    return HttpResponse.json({ ...paginate(items, url, 20), total: items.length });
+      .sort((a, b) => b.created_at.localeCompare(a.created_at))
+      .map(runSummary);
+    return HttpResponse.json(paginate(items, url, 20));
   }),
-  http.get(`${API}/runs/:id`, async ({ params }) => {
+
+  http.get(`${API}/runtime/runs/:id`, async ({ params }) => {
     const ctx = await guard("runtime.run.read");
     if (ctx instanceof Response) return ctx;
-    const run = ctx.data.runs.find((r) => r.id === params.id);
+    const run = contractState(ctx.data).runs.find((r) => r.id === params.id);
     if (!run) return errorResponse(404, "not_found", "Run not found.");
     return HttpResponse.json(run);
   }),
-  http.post(`${API}/runs`, async ({ request }) => {
-    const ctx = await guard("runtime.run.create");
+
+  http.post(`${API}/runtime/runs/:id/cancel`, async ({ params }) => {
+    const ctx = await guard("runtime.run.cancel");
     if (ctx instanceof Response) return ctx;
-    const body = (await request.json()) as StartRunRequest;
-    const agent = ctx.data.agents.find((a) => a.id === body.agent_id);
-    if (!agent) return errorResponse(404, "not_found", "Agent not found.");
-    const fromDraft = "draft_id" in body.target;
-    const draft = fromDraft
-      ? ctx.data.drafts.find((d) => d.id === (body.target as { draft_id: string }).draft_id)
-      : null;
-    const version = fromDraft ? null : (body.target as { version: string }).version;
-    let parsed: unknown;
-    let error: RunDetail["error"] = null;
-    try {
-      parsed = JSON.parse(body.input);
-    } catch (e) {
-      error = {
-        code: "invalid_input",
-        message: `Input is not valid JSON: ${(e as Error).message}`,
-      };
-    }
-    const h = hash(body.input);
-    const inputTokens =
-      Math.ceil(body.input.length / 4) +
-      Math.ceil((draft?.definition.instructions.length ?? 900) / 4) +
-      760;
-    const outputTokens = error ? 0 : 60 + (h % 60);
-    const toolCalls = error ? 0 : (draft?.definition.tools.filter((t) => t.enabled).length ?? 1);
-    const duration = error ? 40 : 420 + (h % 700);
-    const run: RunDetail = {
-      id: `run_${h.toString(16).slice(0, 6)}`,
-      agent_id: agent.id,
-      agent_name: agent.name,
-      version_label: draft
-        ? `Draft ${draft.draft_version} · r${(body.target as { revision: number }).revision}`
-        : version!,
-      version,
-      draft_revision: draft ? (body.target as { revision: number }).revision : null,
-      digest: draft ? null : (agent.versions.find((v) => v.version === version)?.digest ?? null),
-      channel: "Playground",
-      mode: "deterministic",
-      model: "local-test-provider",
-      status: error ? "failed" : "succeeded",
-      started_at: new Date().toISOString(),
-      duration_ms: duration,
-      input_tokens: inputTokens,
-      output_tokens: outputTokens,
-      tool_calls: toolCalls,
-      cost: "0.00",
-      currency: "USD",
-      pricing_status: "simulated",
-      output: error ? null : deterministicOutput(parsed, agent.name),
-      error,
-      steps: error
-        ? []
-        : [
-            {
-              id: "s1",
-              kind: "model",
-              name: "local-test-provider",
-              status: "ok",
-              offset_ms: 0,
-              duration_ms: Math.round(duration * 0.5),
-              detail: `${inputTokens} input tokens`,
-            },
-            ...(toolCalls
-              ? [
-                  {
-                    id: "s2",
-                    kind: "tool" as const,
-                    name: draft?.definition.tools.find((t) => t.enabled)?.name ?? "tool",
-                    status: "ok" as const,
-                    offset_ms: Math.round(duration * 0.5),
-                    duration_ms: Math.round(duration * 0.3),
-                    detail: "Seeded sandbox data.",
-                  },
-                ]
-              : []),
-            {
-              id: "s3",
-              kind: "model",
-              name: "local-test-provider",
-              status: "ok",
-              offset_ms: Math.round(duration * 0.8),
-              duration_ms: Math.round(duration * 0.2),
-              detail: `${outputTokens} output tokens`,
-            },
-          ],
-    };
-    ctx.data.runs.unshift(run);
-    return HttpResponse.json(run, { status: 201 });
+    const run = contractState(ctx.data).runs.find((r) => r.id === params.id);
+    if (!run) return errorResponse(404, "not_found", "Run not found.");
+    if (TERMINAL.includes(run.status))
+      return errorResponse(409, "conflict", "This run already finished.");
+    Object.assign(run, {
+      status: "cancelled",
+      cancel_requested: true,
+      finished_at: new Date().toISOString(),
+    });
+    return HttpResponse.json(runSummary(run), { status: 202 });
   }),
 ];

@@ -1,7 +1,5 @@
 /** AGENTOS_MOCK_LAYER — sample data for the typed mock API. Every number on screen derives from it. */
 import { DEV_TENANTS, DEV_USERS } from "@/features/identity/devAccounts";
-import type { Member } from "@/features/identity/api";
-import type { ChannelDetail } from "@/features/distribution/api";
 import type { Dataset, EvalCase, EvalRun } from "@/features/evaluations/api";
 import type { Allocation, Budget, PriceVersion, UsageSource } from "@/features/finops/api";
 import type { Approval, AuditEvent, Policy, Requirements } from "@/features/governance/api";
@@ -14,18 +12,22 @@ import type {
   QuarantineEntry,
   Source,
 } from "@/features/ingestion/api";
-import type { Listing } from "@/features/marketplace/api";
 import type {
   AgentDetail,
   AgentProtocol,
   AgentSource,
   AgentStatus,
+  ChannelDetail,
   ChannelKind,
   ChannelRef,
+  Draft,
+  Listing,
+  Member,
   PersonRef,
-} from "@/features/registry/api";
-import type { RunDetail, RunStatus } from "@/features/runtime/api";
-import type { Draft, ToolGrant } from "@/features/studio/api";
+  RunDetail,
+  RunStatus,
+  ToolGrant,
+} from "./legacy";
 import type { PricingStatus } from "@/lib/api/types";
 import { evidenceFor, policyFor, recordAudit, versionNumber } from "./governance";
 import { hash, rng } from "./rng";
