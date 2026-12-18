@@ -145,10 +145,35 @@ test("3. Ada views imported coding sessions and their cost", async ({ browser })
   const sessions = page.getByRole("region", { name: "Imported sessions" }).last();
   await expect(sessions.getByRole("row").nth(1)).toBeVisible();
   await shot(page, "3-ingestion");
+
+  await page.goto("/budgets?tab=rates");
+  await heading(page, "Budgets & rates");
+  const prices = page.getByRole("region", { name: "Price versions" }).last();
+  await expect(prices.or(page.getByText("No price versions"))).toBeVisible();
+  await page.getByRole("button", { name: "New price version" }).click();
+  const price = page.getByRole("dialog", { name: "New price version" });
+  await price.getByLabel(/^Provider/).fill("anthropic");
+  await price.getByLabel(/^Model/).fill("claude-sonnet-4-5");
+  await price.getByLabel(/^Effective from/).fill("2026-01-01");
+  await price.getByLabel(/^Uncached input/).fill("3.00");
+  await price.getByLabel(/^Cache read/).fill("0.30");
+  await price.getByLabel(/^Cache write/).fill("3.75");
+  await price.getByLabel(/^Output/).fill("15.00");
+  await price.getByRole("button", { name: "Create price version" }).click();
+  await expect(page.getByText(/^Price version .* created for claude-sonnet-4-5\./)).toBeVisible();
+  await page.getByRole("button", { name: "Reprice usage" }).click();
+  const reprice = page.getByRole("dialog", { name: "Reprice usage" });
+  await reprice.getByLabel(/^Reason/).fill("Apply the Anthropic list price to imported sessions");
+  await reprice.getByRole("button", { name: "Reprice", exact: true }).click();
+  await expect(page.getByText(/^Repriced [\d,]+ of [\d,]+ usage lines?\./)).toBeVisible();
+  await shot(page, "3-reprice");
+
   await page.goto("/usage");
   await heading(page, "Usage & cost");
-  await expect(page.getByText("Estimated cost").first()).toBeVisible();
+  await page.getByRole("combobox", { name: /^Date/ }).selectOption("90d");
   await expect(page.getByText("No usage in this period")).toHaveCount(0);
+  const sonnet = page.getByRole("row").filter({ hasText: "claude-sonnet-4-5" }).first();
+  await expect(sonnet).toContainText(/\$\d/);
   await shot(page, "3-usage");
 });
 
