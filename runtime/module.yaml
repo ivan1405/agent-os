@@ -1,0 +1,48 @@
+schema_version: 1
+id: runtime
+name: Runtime
+kind: optional
+profile: runtime
+entitlement: runtime
+version: 0.1.0
+description: >-
+  Executes exact published agent versions after registry access and governance approval checks,
+  persists run state, and owns native model usage (run.completed.v1, usage.recorded.v1 and the
+  tenant-scoped usage export). Calls model-gateway for model requests.
+service:
+  host: runtime
+  port: 8000
+  health: /health/ready
+  database: true
+  worker: true
+routes:
+  - prefix: /api/v1/runtime
+# registry (required) and governance (optional) are added once their manifests are on
+# integration; until then catalog.py rejects unknown module ids (see PR contract requests).
+dependencies:
+  required: []
+  optional: [model-gateway]
+actions:
+  - id: runtime.run.create
+    min_role: viewer
+    licensed: true
+    description: Start a run of an exact published agent version the caller may access.
+  - id: runtime.run.read
+    min_role: viewer
+    licensed: true
+    description: Read runs (viewers see their own), live status and built-in tools.
+  - id: runtime.run.cancel
+    min_role: viewer
+    licensed: true
+    description: Cancel a run (viewers only their own).
+  - id: runtime.usage.read
+    min_role: admin
+    licensed: true
+    description: Export native usage records of the active tenant.
+events:
+  publishes: [run.completed.v1, usage.recorded.v1]
+  consumes: []
+ui:
+  feature: runs
+  label: Runs
+  group: Operate
