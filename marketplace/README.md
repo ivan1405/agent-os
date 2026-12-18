@@ -5,8 +5,8 @@ registry, members search and filter listings, inspect a version and get an autho
 hand-off. Works with Core alone (no Studio or Runtime needed).
 
 Contract: [`contracts/http/marketplace/v1/openapi.yaml`](../contracts/http/marketplace/v1/openapi.yaml).
-Consumes `agent.registered.v1`, `agent.updated.v1`, `agent.version.published.v1` and
-`agent.version.withdrawn.v1`; publishes nothing.
+Consumes `agent.registered.v1`, `agent.updated.v1`, `agent.version.published.v1`,
+`agent.version.withdrawn.v1` and `approval.decided.v1`; publishes nothing.
 
 ## How it stays correct
 
@@ -31,6 +31,11 @@ Consumes `agent.registered.v1`, `agent.updated.v1`, `agent.version.published.v1`
   decision (scope `general`) with `action: agent.list` withdraws the listing offering that version
   (`withdrawal_reason: approval_revoked`); decisions without `action` are left to the launch check.
   `AGENTOS_APPROVAL_REQUIREMENTS=static` with `AGENTOS_APPROVAL_STATIC` fakes the Core setting.
+- **Entitlements.** The API checks the `marketplace` entitlement on every user-facing read and
+  write. The worker deliberately does not re-check it, so this module is an exception to the
+  AGENTS.md rule that workers re-check entitlements. Projections (initial sync, registry events,
+  periodic resync) keep running for every tenant, so the data is already consistent when a tenant
+  is licensed again. Withdrawals on revoked `agent.list` approvals are safety actions and always run.
 - **Hand-off.** `POST /listings/{id}/launch` returns the authorized version and digest and where to
   run it (`runtime` for native agents, the declared endpoint for external and partner agents). It
   does not execute anything.
