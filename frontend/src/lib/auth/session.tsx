@@ -59,7 +59,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const login = useMutation({ mutationFn: authApi.login, onSuccess: resetCache });
   const logout = useMutation({
     mutationFn: authApi.logout,
-    onSettled: () => resetCache(null),
+    onSuccess: () => resetCache(null),
   });
   const switching = useMutation({ mutationFn: authApi.switchTenant, onSuccess: resetCache });
 
@@ -81,14 +81,20 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       error: meQuery.error,
       signIn: (body) => login.mutateAsync(body),
       signOut: async () => {
-        await logout.mutateAsync().catch(() => undefined);
+        try {
+          await logout.mutateAsync();
+        } catch (error) {
+          // Only an already-ended session counts as signed out; otherwise the cookies stay valid.
+          if (!isApiError(error, "unauthenticated")) throw error;
+          resetCache(null);
+        }
       },
       switchTenant: async (tenantId) => {
         await switching.mutateAsync(tenantId);
       },
       retry: () => void meQuery.refetch(),
     }),
-    [status, me, meQuery, login, logout, switching],
+    [status, me, meQuery, login, logout, switching, resetCache],
   );
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
