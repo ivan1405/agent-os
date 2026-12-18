@@ -7,6 +7,7 @@ from typing import Any
 
 import httpx
 import pytest
+import yaml
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from agentos_ingestion.config import Limits, RootConfig, load_settings
@@ -95,6 +96,36 @@ async def api(engine: AsyncEngine) -> AsyncIterator[Api]:
     async with httpx.AsyncClient(transport=transport, base_url="http://ingestion") as client:
         yield Api(client, platform, make_worker(engine, roots, Limits(settle_seconds=0)), engine)
     await http.aclose()
+
+
+async def test_served_schema_declares_the_same_request_bodies_as_the_contract(api: Api) -> None:
+    contract = yaml.safe_load(
+        (MODULE.parent / "contracts" / "http" / "ingestion" / "v1" / "openapi.yaml").read_text()
+    )
+    live = (await api.client.get("/openapi.json")).json()
+
+    def with_body(spec: dict[str, Any]) -> list[str]:
+        return sorted(
+            f"{method.upper()} {path}"
+            for path, operations in spec["paths"].items()
+            for method, operation in operations.items()
+            if method != "parameters" and "requestBody" in operation
+        )
+
+    expected = [
+        "PATCH /api/v1/ingestion/sources/{source_id}",
+        "POST /api/v1/ingestion/batches",
+        "POST /api/v1/ingestion/sources",
+        "POST /api/v1/ingestion/sources/{source_id}/imports",
+        "PUT /api/v1/ingestion/projects/{project_key}/mapping",
+    ]
+    assert (with_body(contract), with_body(live)) == (expected, expected)
+    batch = live["paths"]["/api/v1/ingestion/batches"]["post"]["requestBody"]
+    assert batch["required"] is True
+    assert batch["content"]["application/json"]["schema"]["required"] == [
+        "schema_version",
+        "source_id",
+    ]
 
 
 async def test_fixture_import_reports_status_quarantine_and_sessions(api: Api) -> None:
