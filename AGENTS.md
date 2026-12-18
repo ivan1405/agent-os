@@ -161,7 +161,10 @@ Claude, Microsoft 365 Copilot and MCP clients. The product brief is
   every module in the catalog, so a module released later only needs its own
   containers and a licence grant. Roles cannot connect to other databases.
   `identity/service_clients.json` is rewritten when modules are added;
-  identity re-reads it when its modification time changes.
+  identity re-reads it when its modification time changes. `nats-provision`
+  reloads the broker configuration through the NATS system account, so new
+  broker users apply without a restart. A stack created before the system
+  account existed needs one `docker compose restart nats`.
 - Commands: `make up` (Core), `make up PROFILES="finops ingestion"`,
   `make up PROFILES="*"`, `make ps`, `make down`, `make reset` (deletes data
   and secrets), `make check` (all Python projects).

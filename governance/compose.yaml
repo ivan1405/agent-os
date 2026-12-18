@@ -1,0 +1,64 @@
+# Governance (optional, profile "governance"). Included from the root compose.yaml by the lead.
+x-governance: &governance
+  image: agentos/governance:${AGENTOS_TAG:-dev}
+  build:
+    context: ..
+    dockerfile: governance/Dockerfile
+  profiles: [governance]
+  environment:
+    AGENTOS_ENV: ${AGENTOS_ENV:-development}
+    AGENTOS_MODULE_ID: governance
+    AGENTOS_SECRETS_DIR: /run/agentos
+    AGENTOS_DATABASE_HOST: postgres
+    AGENTOS_DATABASE_PORT: "5432"
+    AGENTOS_DATABASE_NAME: governance
+    AGENTOS_DATABASE_USER: governance
+    AGENTOS_NATS_URL: nats://nats:4222
+    AGENTOS_IDENTITY_URL: http://identity:8000
+    AGENTOS_LICENSING_URL: http://licensing:8000
+    AGENTOS_LOG_LEVEL: ${AGENTOS_LOG_LEVEL:-INFO}
+    # identity (default) reads the Core setting; static is a development stand-in.
+    AGENTOS_GOVERNANCE_REQUIREMENTS_SOURCE: ${AGENTOS_GOVERNANCE_REQUIREMENTS_SOURCE:-identity}
+    AGENTOS_GOVERNANCE_STATIC_REQUIREMENTS: ${AGENTOS_GOVERNANCE_STATIC_REQUIREMENTS:-}
+  volumes:
+    - type: volume
+      source: secrets
+      target: /run/agentos
+      read_only: true
+      volume: {subpath: governance}
+
+services:
+  governance-migrate:
+    <<: *governance
+    command: ["agentos-governance", "migrate"]
+    restart: "no"
+    depends_on:
+      postgres-provision: {condition: service_completed_successfully}
+
+  governance:
+    <<: *governance
+    command: ["agentos-governance", "api"]
+    restart: unless-stopped
+    depends_on:
+      governance-migrate: {condition: service_completed_successfully}
+      nats-provision: {condition: service_completed_successfully}
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=2)"
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  governance-worker:
+    <<: *governance
+    command: ["agentos-governance", "worker"]
+    restart: unless-stopped
+    depends_on:
+      governance-migrate: {condition: service_completed_successfully}
+      nats-provision: {condition: service_completed_successfully}
+
+volumes:
+  secrets: {}
