@@ -160,7 +160,14 @@ def build_router(auth: Auth, services: Services) -> APIRouter:
         steps, usage = await store.details(row.id)
         return present.full(row, steps, usage)
 
-    @router.post("/api/v1/runtime/runs", tags=["runs"])
+    @router.post(
+        "/api/v1/runtime/runs",
+        tags=["runs"],
+        status_code=202,
+        responses={
+            200: {"description": "Replay of an earlier request with the same Idempotency-Key"}
+        },
+    )
     async def create_run(
         body: RunCreateIn,
         principal: Annotated[Principal, Depends(auth.require("runtime.run.create"))],
@@ -321,7 +328,14 @@ def build_router(auth: Auth, services: Services) -> APIRouter:
         await services.entitlements.require(tenant_id, ENTITLEMENT)
         return await export(tenant_id, occurred_from, occurred_to, since_boundary, cursor, limit)
 
-    @router.post("/internal/v1/runs", tags=["internal"])
+    @router.post(
+        "/internal/v1/runs",
+        tags=["internal"],
+        status_code=202,
+        responses={
+            200: {"description": "Replay of an earlier request with the same Idempotency-Key"}
+        },
+    )
     async def create_run_for_service(
         body: InternalRunCreateIn,
         principal: Annotated[Principal, Depends(auth.require_service(RUN_CALLERS))],

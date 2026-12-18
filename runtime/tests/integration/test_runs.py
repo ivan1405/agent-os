@@ -613,3 +613,12 @@ async def test_evaluation_execution_failures(harness: Harness) -> None:
     as_user = await h.client.post("/internal/v1/executions", json=_execution(), headers=h.user())
     assert as_user.status_code == 403
     assert len(h.gateway.calls) == 2
+
+
+@pytest.mark.parametrize("path", ["/api/v1/runtime/runs", "/internal/v1/runs"])
+async def test_served_schema_documents_accepted_and_replayed_launches(
+    harness: Harness, path: str
+) -> None:
+    schema = (await harness.client.get("/openapi.json")).json()
+    responses = schema["paths"][path]["post"]["responses"]
+    assert sorted(code for code in responses if code.startswith("2")) == ["200", "202"]
