@@ -1,0 +1,39 @@
+schema_version: 1
+id: identity
+name: Identity
+kind: core
+profile: null
+version: 0.1.0
+description: Users, tenants, memberships and roles; sign-in sessions, service tokens and the signing keys every service verifies tokens against.
+service:
+  host: identity
+  port: 8000
+  health: /health/ready
+  database: true
+  worker: false
+routes:
+  - prefix: /api/v1/auth
+    public: true
+  - prefix: /api/v1/me
+  - prefix: /api/v1/identity
+dependencies:
+  required: []
+  optional: []
+entitlement: null
+actions:
+  - id: identity.members.read
+    description: List the members of the active tenant and their roles.
+    min_role: admin
+  - id: identity.members.manage
+    description: Change the role of another member of the active tenant.
+    min_role: admin
+  - id: identity.tenants.read
+    description: List every tenant on the platform.
+    min_role: operator
+events:
+  publishes: []
+  consumes: []
+ui:
+  feature: identity
+  label: Members
+  group: Administer

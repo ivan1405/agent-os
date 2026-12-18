@@ -1,0 +1,38 @@
+# Identity (core). Included from the root compose.yaml; see AGENTS.md.
+x-identity: &identity
+  image: agentos/identity:${AGENTOS_TAG:-dev}
+  environment:
+    AGENTOS_ENV: ${AGENTOS_ENV:-production}
+    AGENTOS_SECRETS_DIR: /run/agentos
+    AGENTOS_DATABASE_HOST: postgres
+  volumes:
+    - type: volume
+      source: secrets
+      target: /run/agentos
+      read_only: true
+      volume: {subpath: identity}
+
+services:
+  identity-migrate:
+    <<: *identity
+    build:
+      context: ..
+      dockerfile: identity/Dockerfile
+    command: ["agentos-identity", "migrate"]
+    depends_on:
+      postgres-provision: {condition: service_completed_successfully}
+    restart: "no"
+
+  identity:
+    <<: *identity
+    command: ["agentos-identity", "api"]
+    depends_on:
+      identity-migrate: {condition: service_completed_successfully}
+      nats-provision: {condition: service_completed_successfully}
+    healthcheck:
+      test: ["CMD", "agentos-identity", "healthcheck"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 5s
+    restart: unless-stopped

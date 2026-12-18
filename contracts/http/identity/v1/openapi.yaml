@@ -1,0 +1,789 @@
+openapi: 3.1.0
+info:
+  title: Agent OS Identity
+  summary: Users, tenants, memberships, sessions, service tokens and signing keys.
+  version: 1.0.0
+paths:
+  /api/v1/auth/login:
+    post:
+      tags:
+      - auth
+      summary: Sign in with email and password
+      operationId: login_api_v1_auth_login_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionOut'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorOut'
+        '404':
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorOut'
+        '422':
+          description: Unprocessable Content
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorOut'
+        '429':
+          description: Too Many Requests
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorOut'
+  /api/v1/auth/refresh:
+    post:
+      tags:
+      - auth
+      summary: Rotate the refresh cookie and issue a new access token
+      description: Presenting an already used refresh token revokes the whole session.
+      operationId: refresh_api_v1_auth_refresh_post
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionOut'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorOut'
+  /api/v1/auth/logout:
+    post:
+      tags:
+      - auth
+      summary: Revoke the current session and clear cookies
+      operationId: logout_api_v1_auth_logout_post
+      responses:
+        '204':
+          description: Successful Response
+  /api/v1/auth/switch-tenant:
+    post:
+      tags:
+      - auth
+      summary: Activate another tenant the user belongs to
+      operationId: switch_tenant_api_v1_auth_switch_tenant_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SwitchTenantRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionOut'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorOut'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorOut'
+        '404':
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorOut'
+        '422':
+          description: Unprocessable Content
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorOut'
+  /api/v1/me:
+    get:
+      tags:
+      - me
+      summary: The signed-in user, the active tenant and all memberships
+      operationId: me_api_v1_me_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MeOut'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorOut'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorOut'
+  /api/v1/identity/members:
+    get:
+      tags:
+      - members
+      summary: Members of the active tenant
+      operationId: members_api_v1_identity_members_get
+      parameters:
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            maxLength: 512
+          - type: 'null'
+          description: Opaque cursor from next_cursor.
+          title: Cursor
+        description: Opaque cursor from next_cursor.
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 200
+          minimum: 1
+          default: 50
+          title: Limit
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MemberPage'
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorOut'
+          description: Bad Request
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorOut'
+          description: Unauthorized
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorOut'
+          description: Forbidden
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/identity/members/{user_id}:
+    put:
+      tags:
+      - members
+      summary: Change the role of a member of the active tenant
+      operationId: change_role_api_v1_identity_members__user_id__put
+      parameters:
+      - name: user_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: User Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RoleUpdate'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MemberOut'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorOut'
+          description: Unauthorized
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorOut'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorOut'
+          description: Not Found
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorOut'
+          description: Conflict
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorOut'
+          description: Unprocessable Content
+  /api/v1/identity/tenants:
+    get:
+      tags:
+      - tenants
+      summary: Every tenant on the platform (platform operator)
+      operationId: tenants_api_v1_identity_tenants_get
+      parameters:
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            maxLength: 512
+          - type: 'null'
+          description: Opaque cursor from next_cursor.
+          title: Cursor
+        description: Opaque cursor from next_cursor.
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 200
+          minimum: 1
+          default: 50
+          title: Limit
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TenantPage'
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorOut'
+          description: Bad Request
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorOut'
+          description: Unauthorized
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorOut'
+          description: Forbidden
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /internal/v1/jwks:
+    get:
+      tags:
+      - internal
+      summary: Public signing keys for verifying access and service tokens
+      operationId: jwks_internal_v1_jwks_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Jwks'
+  /internal/v1/service-tokens:
+    post:
+      tags:
+      - internal
+      summary: Exchange a module's service secret for a short-lived service token
+      operationId: service_tokens_internal_v1_service_tokens_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ServiceTokenRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServiceTokenOut'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorOut'
+        '422':
+          description: Unprocessable Content
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorOut'
+        '503':
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorOut'
+components:
+  schemas:
+    ErrorDetail:
+      properties:
+        field:
+          type: string
+          title: Field
+        issue:
+          type: string
+          title: Issue
+      type: object
+      required:
+      - field
+      - issue
+      title: ErrorDetail
+    ErrorInfo:
+      properties:
+        code:
+          type: string
+          title: Code
+        message:
+          type: string
+          title: Message
+        correlation_id:
+          type: string
+          title: Correlation Id
+        details:
+          anyOf:
+          - items:
+              $ref: '#/components/schemas/ErrorDetail'
+            type: array
+          - type: 'null'
+          title: Details
+      type: object
+      required:
+      - code
+      - message
+      - correlation_id
+      title: ErrorInfo
+    ErrorOut:
+      properties:
+        error:
+          $ref: '#/components/schemas/ErrorInfo'
+      type: object
+      required:
+      - error
+      title: ErrorOut
+    HTTPValidationError:
+      properties:
+        detail:
+          items:
+            $ref: '#/components/schemas/ValidationError'
+          type: array
+          title: Detail
+      type: object
+      title: HTTPValidationError
+    Jwk:
+      properties:
+        kty:
+          type: string
+          const: OKP
+          title: Kty
+        crv:
+          type: string
+          const: Ed25519
+          title: Crv
+        x:
+          type: string
+          title: X
+        kid:
+          type: string
+          title: Kid
+        use:
+          type: string
+          const: sig
+          title: Use
+        alg:
+          type: string
+          const: EdDSA
+          title: Alg
+      type: object
+      required:
+      - kty
+      - crv
+      - x
+      - kid
+      - use
+      - alg
+      title: Jwk
+    Jwks:
+      properties:
+        keys:
+          items:
+            $ref: '#/components/schemas/Jwk'
+          type: array
+          title: Keys
+      type: object
+      required:
+      - keys
+      title: Jwks
+    LoginRequest:
+      properties:
+        email:
+          type: string
+          maxLength: 254
+          minLength: 3
+          title: Email
+        password:
+          type: string
+          maxLength: 1024
+          minLength: 1
+          title: Password
+        tenant_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Tenant Id
+          description: Tenant to activate; defaults to the first membership.
+      additionalProperties: false
+      type: object
+      required:
+      - email
+      - password
+      title: LoginRequest
+    MeOut:
+      properties:
+        user:
+          $ref: '#/components/schemas/UserOut'
+        tenant:
+          anyOf:
+          - $ref: '#/components/schemas/TenantRef'
+          - type: 'null'
+        memberships:
+          items:
+            $ref: '#/components/schemas/TenantRef'
+          type: array
+          title: Memberships
+        session:
+          $ref: '#/components/schemas/SessionInfo'
+      type: object
+      required:
+      - user
+      - tenant
+      - memberships
+      - session
+      title: MeOut
+    MemberOut:
+      properties:
+        user_id:
+          type: string
+          format: uuid
+          title: User Id
+        email:
+          type: string
+          title: Email
+        name:
+          type: string
+          title: Name
+        role:
+          type: string
+          enum:
+          - viewer
+          - builder
+          - admin
+          title: Role
+        joined_at:
+          type: string
+          format: date-time
+          title: Joined At
+      type: object
+      required:
+      - user_id
+      - email
+      - name
+      - role
+      - joined_at
+      title: MemberOut
+    MemberPage:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/MemberOut'
+          type: array
+          title: Items
+        next_cursor:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Next Cursor
+      type: object
+      required:
+      - items
+      - next_cursor
+      title: MemberPage
+    RoleUpdate:
+      properties:
+        role:
+          type: string
+          enum:
+          - viewer
+          - builder
+          - admin
+          title: Role
+      additionalProperties: false
+      type: object
+      required:
+      - role
+      title: RoleUpdate
+    ServiceTokenOut:
+      properties:
+        access_token:
+          type: string
+          title: Access Token
+        token_type:
+          type: string
+          const: Bearer
+          title: Token Type
+          default: Bearer
+        expires_in:
+          type: integer
+          title: Expires In
+      type: object
+      required:
+      - access_token
+      - expires_in
+      title: ServiceTokenOut
+    ServiceTokenRequest:
+      properties:
+        service_id:
+          type: string
+          pattern: ^[a-z][a-z0-9-]{1,39}$
+          title: Service Id
+        secret:
+          type: string
+          maxLength: 512
+          minLength: 1
+          title: Secret
+      additionalProperties: false
+      type: object
+      required:
+      - service_id
+      - secret
+      title: ServiceTokenRequest
+    SessionInfo:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        expires_at:
+          type: string
+          format: date-time
+          title: Expires At
+      type: object
+      required:
+      - id
+      - expires_at
+      title: SessionInfo
+    SessionOut:
+      properties:
+        access_token:
+          type: string
+          title: Access Token
+        token_type:
+          type: string
+          const: Bearer
+          title: Token Type
+          default: Bearer
+        expires_in:
+          type: integer
+          title: Expires In
+        session_expires_at:
+          type: string
+          format: date-time
+          title: Session Expires At
+        user:
+          $ref: '#/components/schemas/UserOut'
+        tenant:
+          anyOf:
+          - $ref: '#/components/schemas/TenantRef'
+          - type: 'null'
+      type: object
+      required:
+      - access_token
+      - expires_in
+      - session_expires_at
+      - user
+      - tenant
+      title: SessionOut
+      description: The refresh token is only ever set as the HttpOnly agentos_rt cookie.
+    SwitchTenantRequest:
+      properties:
+        tenant_id:
+          type: string
+          format: uuid
+          title: Tenant Id
+      additionalProperties: false
+      type: object
+      required:
+      - tenant_id
+      title: SwitchTenantRequest
+    TenantOut:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        slug:
+          type: string
+          title: Slug
+        name:
+          type: string
+          title: Name
+        member_count:
+          type: integer
+          title: Member Count
+        created_at:
+          type: string
+          format: date-time
+          title: Created At
+      type: object
+      required:
+      - id
+      - slug
+      - name
+      - member_count
+      - created_at
+      title: TenantOut
+    TenantPage:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/TenantOut'
+          type: array
+          title: Items
+        next_cursor:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Next Cursor
+      type: object
+      required:
+      - items
+      - next_cursor
+      title: TenantPage
+    TenantRef:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        slug:
+          type: string
+          title: Slug
+        name:
+          type: string
+          title: Name
+        role:
+          type: string
+          enum:
+          - viewer
+          - builder
+          - admin
+          title: Role
+      type: object
+      required:
+      - id
+      - slug
+      - name
+      - role
+      title: TenantRef
+    UserOut:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        email:
+          type: string
+          title: Email
+        name:
+          type: string
+          title: Name
+        platform_operator:
+          type: boolean
+          title: Platform Operator
+      type: object
+      required:
+      - id
+      - email
+      - name
+      - platform_operator
+      title: UserOut
+    ValidationError:
+      properties:
+        loc:
+          items:
+            anyOf:
+            - type: string
+            - type: integer
+          type: array
+          title: Location
+        msg:
+          type: string
+          title: Message
+        type:
+          type: string
+          title: Error Type
+        input:
+          title: Input
+        ctx:
+          type: object
+          title: Context
+      type: object
+      required:
+      - loc
+      - msg
+      - type
+      title: ValidationError

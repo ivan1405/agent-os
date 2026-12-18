@@ -1,0 +1,72 @@
+import json
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+from alembic.autogenerate import compare_metadata
+from alembic.migration import MigrationContext
+from sqlalchemy import create_engine, inspect
+from sqlalchemy.engine import URL
+from sqlalchemy.ext.asyncio import create_async_engine
+
+from agentos_identity.adapters.migrations import downgrade, upgrade
+from agentos_identity.adapters.passwords import Passwords
+from agentos_identity.adapters.seed import SeedRefusedError, seed_dev_accounts
+from agentos_identity.adapters.store import IdentityStore
+from agentos_identity.adapters.tables import metadata
+from tests.conftest import DEV_ACCOUNTS
+from tests.integration.conftest import ALEMBIC_INI, create_database, drop_database
+
+pytestmark = pytest.mark.integration
+
+
+@pytest.fixture
+def empty_database(admin_url: URL) -> Iterator[URL]:
+    url = create_database(admin_url)
+    try:
+        yield url
+    finally:
+        drop_database(admin_url, url)
+
+
+def test_migrations_match_the_model_and_downgrade(empty_database: URL) -> None:
+    upgrade(empty_database, ALEMBIC_INI)
+    engine = create_engine(empty_database)
+    try:
+        with engine.connect() as conn:
+            diff = compare_metadata(MigrationContext.configure(conn), metadata)
+            assert diff == []
+            assert sorted(inspect(conn).get_table_names()) == [
+                "alembic_version",
+                "memberships",
+                "refresh_tokens",
+                "sessions",
+                "tenants",
+                "users",
+            ]
+        downgrade(empty_database, ALEMBIC_INI)
+        with engine.connect() as conn:
+            assert inspect(conn).get_table_names() == ["alembic_version"]
+    finally:
+        engine.dispose()
+
+
+async def test_seed_is_idempotent_and_development_only(empty_database: URL, tmp_path: Path) -> None:
+    upgrade(empty_database, ALEMBIC_INI)
+    engine = create_async_engine(empty_database)
+    store = IdentityStore(engine)
+    try:
+        with pytest.raises(SeedRefusedError):
+            await seed_dev_accounts(store, DEV_ACCOUNTS, Passwords(), env="production")
+        first = await seed_dev_accounts(store, DEV_ACCOUNTS, Passwords(), env="development")
+        second = await seed_dev_accounts(store, DEV_ACCOUNTS, Passwords(), env="development")
+        assert (first.tenants, first.users_created, first.memberships_created) == (2, 7, 7)
+        assert (second.users_created, second.memberships_created) == (0, 0)
+        async with store.transaction() as tx:
+            operator = await tx.user_by_email("operator@agentos.example")
+            assert operator is not None and operator.platform_operator is True
+            assert operator.password_hash.startswith("$argon2id$")
+            assert await tx.memberships(operator.id) == []
+    finally:
+        await engine.dispose()
+    assert json.loads(DEV_ACCOUNTS.read_text())["password"] == "agentos-dev"
