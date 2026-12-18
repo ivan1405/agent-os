@@ -13,7 +13,7 @@ from sqlalchemy import Row
 
 from agentos_runtime.adapters.store import DuplicateIdempotencyKey, NewRun, RunStore
 from agentos_runtime.application.access import authorize_launch
-from agentos_runtime.application.ports import Actor, Governance, Licensing, Registry
+from agentos_runtime.application.ports import Actor, ApprovalRequirements, Governance, Registry
 from agentos_runtime.domain.pricing import RateCard
 from agentos_runtime.domain.runs import new_run_id
 
@@ -72,15 +72,15 @@ class RunService:
         self,
         store: RunStore,
         registry: Registry,
+        requirements: ApprovalRequirements,
         governance: Governance,
-        licensing: Licensing,
         rates: RateCard,
         clock: Callable[[], datetime] = utcnow,
     ) -> None:
         self._store = store
         self._registry = registry
+        self._requirements = requirements
         self._governance = governance
-        self._licensing = licensing
         self._rates = rates
         self._clock = clock
 
@@ -102,8 +102,8 @@ class RunService:
                 return self._replay(existing, digest)
         published = await authorize_launch(
             self._registry,
+            self._requirements,
             self._governance,
-            self._licensing,
             tenant_id=who.tenant_id,
             agent_id=agent_id,
             version=version,
@@ -120,7 +120,7 @@ class RunService:
             digest=published.digest,
             definition=published.raw_definition,
             mode=mode,
-            created_by=str(who.actor.user_id),
+            created_by=who.caller if who.actor.user_id is None else str(who.actor.user_id),
             actor_role=who.actor.role,
             caller=who.caller,
             idempotency_key=idempotency_key,

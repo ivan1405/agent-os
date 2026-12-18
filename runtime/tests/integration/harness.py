@@ -15,7 +15,7 @@ from agentos_runtime.application.executor import Executor
 from agentos_runtime.application.runs import utcnow
 from agentos_runtime.main import Wiring
 from tests.conftest import BUILDER, TENANT, FakeCore
-from tests.fakes import AGENT, FakeGateway, FakeGovernance, FakeRegistry
+from tests.fakes import AGENT, FakeGateway, FakeGovernance, FakeRegistry, FakeRequirements
 
 
 @dataclass
@@ -24,6 +24,7 @@ class Harness:
     engine: AsyncEngine
     wiring: Wiring
     registry: FakeRegistry
+    requirements: FakeRequirements
     governance: FakeGovernance
     gateway: FakeGateway
     core: FakeCore
@@ -40,6 +41,7 @@ class Harness:
             RunStore(self.engine),
             self.gateway,
             self.registry,
+            self.requirements,
             self.governance,
             self.wiring.licensing,
             self.wiring.rates,
@@ -99,7 +101,9 @@ class Harness:
             await conn.execute(text(statement), params)
 
 
-async def wait_for(predicate: Callable[[], bool], timeout: float = 5.0) -> None:
-    async with asyncio.timeout(timeout):
-        while not predicate():
-            await asyncio.sleep(0.01)
+async def wait_for(predicate: Callable[[], bool], attempts: int = 500) -> None:
+    for _ in range(attempts):
+        if predicate():
+            return
+        await asyncio.sleep(0.01)
+    raise AssertionError("condition not reached")

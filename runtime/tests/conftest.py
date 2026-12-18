@@ -183,15 +183,17 @@ async def harness(
     database_url: str,
 ) -> AsyncIterator[Any]:
     from agentos_runtime.main import create_app, wire
-    from tests.fakes import FakeGateway, FakeGovernance, FakeRegistry
+    from tests.fakes import FakeGateway, FakeGovernance, FakeRegistry, FakeRequirements
     from tests.integration.harness import Harness
 
     registry, governance, gateway = FakeRegistry(), FakeGovernance(), FakeGateway()
+    requirements = FakeRequirements()
     wiring = wire(
         make_settings(secrets_dir, database_url),
         http=upstream,
         engine=engine,
         registry=registry,
+        requirements=requirements,
         governance=governance,
         gateway=gateway,
     )
@@ -200,5 +202,14 @@ async def harness(
         transport=httpx.ASGITransport(app=app), base_url="http://runtime"
     ) as client:
         yield Harness(
-            client, engine, wiring, registry, governance, gateway, core, mint, service_token
+            client,
+            engine,
+            wiring,
+            registry,
+            requirements,
+            governance,
+            gateway,
+            core,
+            mint,
+            service_token,
         )

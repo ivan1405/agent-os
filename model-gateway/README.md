@@ -1,8 +1,9 @@
 # Model Gateway
 
 Provider-neutral inference for `runtime`. One internal route turns a completion request into
-exactly one provider call and returns normalized output, usage and errors. Only runtime calls
-it, so the module uses runtime's Compose profile and `runtime` entitlement.
+exactly one provider call and returns normalized output, usage and errors. It is a separate
+image with its own Compose profile and entitlement (`model-gateway`); only runtime calls it, and
+runtime declares it as a required dependency, so enable both profiles together.
 
 - `local` (default): deterministic, no keys, no network. Models `sim-small` and `sim-large`.
   Every response is `simulated: true`; text contains fingerprints of the instructions and input,

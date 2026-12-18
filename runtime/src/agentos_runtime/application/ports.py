@@ -13,7 +13,6 @@ DenyReason = Literal[
     "version_withdrawn",
     "version_not_published",
     "approval_required",
-    "approval_unavailable",
 ]
 
 
@@ -24,9 +23,12 @@ class DependencyUnavailable(Exception):
 
 
 class LaunchDenied(Exception):
-    def __init__(self, reason: DenyReason) -> None:
+    """`detail` carries governance's decision reason when approval is missing."""
+
+    def __init__(self, reason: DenyReason, detail: str | None = None) -> None:
         super().__init__(reason)
         self.reason = reason
+        self.detail = detail
 
 
 class AgentNotFound(Exception):
@@ -35,9 +37,10 @@ class AgentNotFound(Exception):
 
 @dataclass(frozen=True, slots=True)
 class Actor:
-    """Who launches: a user (directly or through a service acting on their behalf)."""
+    """Who launches: a user (directly or through a service acting on their behalf), or a service
+    acting on its own (`user_id` None, for example evaluations)."""
 
-    user_id: UUID
+    user_id: UUID | None
     role: str
     service_id: str | None = None
 
@@ -51,17 +54,24 @@ class Registry(Protocol):
         ...
 
 
+class ApprovalRequirements(Protocol):
+    async def required_actions(self, tenant_id: UUID) -> frozenset[str]:
+        """Core's governed actions for the tenant. Raises DependencyUnavailable."""
+        ...
+
+
 @dataclass(frozen=True, slots=True)
-class Approval:
-    decision: Literal["approved", "pending", "rejected", "revoked", "none"]
-    agent_version: int | None
-    digest: str | None
+class Decision:
+    allowed: bool
+    reason: str
 
 
 class Governance(Protocol):
-    async def approval(
-        self, tenant_id: UUID, agent_id: UUID, version: int, digest: str
-    ) -> Approval: ...
+    async def decide(
+        self, tenant_id: UUID, agent_id: UUID, version: int, *, action: str, digest: str
+    ) -> Decision:
+        """Raises DependencyUnavailable on any error or non-200 answer."""
+        ...
 
 
 class Licensing(Protocol):

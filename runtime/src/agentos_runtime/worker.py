@@ -24,6 +24,7 @@ def build_executor(w: Wiring, worker_id: str) -> Executor:
         RunStore(w.engine),
         w.gateway,
         w.registry,
+        w.requirements,
         w.governance,
         w.licensing,
         w.rates,

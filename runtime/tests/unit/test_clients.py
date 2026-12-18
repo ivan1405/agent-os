@@ -8,10 +8,12 @@ import pytest
 from agentos_auth import EntitlementClient, ServiceTokenProvider
 
 from agentos_runtime.adapters.clients import (
+    HttpApprovalRequirements,
     HttpGovernance,
     HttpLicensing,
     HttpModelGateway,
     HttpRegistry,
+    StaticApprovalRequirements,
 )
 from agentos_runtime.application.ports import (
     Actor,
@@ -46,7 +48,6 @@ def launch_body(**overrides: Any) -> dict[str, Any]:
         "version": 1,
         "status": "published",
         "digest": DIGEST,
-        "approval_required": False,
         "definition": definition(),
     }
     body.update(overrides)
@@ -124,35 +125,66 @@ async def test_registry_unreachable_is_unavailable(
         await HttpRegistry(upstream, "http://registry.test", tokens).launch(TENANT, AGENT, 1, ACTOR)
 
 
-@pytest.mark.parametrize(
-    ("response", "decision"),
-    [
-        (httpx.Response(200, json={"decision": "approved", "agent_version": 1, "digest": DIGEST}), "approved"),
-        (httpx.Response(404, json={}), "none"),
-    ],
-)  # fmt: skip
-async def test_governance_decisions(
+async def test_registry_launch_for_a_service_acting_alone(
+    core: FakeCore, upstream: httpx.AsyncClient, tokens: ServiceTokenProvider
+) -> None:
+    route(core, "registry.test", lambda _: httpx.Response(200, json=launch_body()))
+    await HttpRegistry(upstream, "http://registry.test", tokens).launch(
+        TENANT, AGENT, 1, Actor(None, "service", "evaluations")
+    )
+    assert dict(core.requests[-1].url.params) == {
+        "tenant_id": str(TENANT),
+        "role": "service",
+        "via": "evaluations",
+    }
+
+
+def _decision(allowed: bool, reason: str) -> dict[str, Any]:
+    return {
+        "allowed": allowed,
+        "required": True,
+        "reason": reason,
+        "approval_id": None,
+        "policy_id": None,
+        "policy_revision": None,
+        "checked_at": "2026-12-18T19:30:00Z",
+    }
+
+
+@pytest.mark.parametrize(("allowed", "reason"), [(True, "approved"), (False, "approval_pending")])
+async def test_governance_decision(
     core: FakeCore,
     upstream: httpx.AsyncClient,
     tokens: ServiceTokenProvider,
-    response: httpx.Response,
-    decision: str,
+    allowed: bool,
+    reason: str,
 ) -> None:
-    route(core, "governance.test", lambda _: response)
-    approval = await HttpGovernance(upstream, "http://governance.test", tokens).approval(
-        TENANT, AGENT, 1, DIGEST
+    route(core, "governance.test", lambda _: httpx.Response(200, json=_decision(allowed, reason)))
+    decision = await HttpGovernance(upstream, "http://governance.test", tokens).decide(
+        TENANT, AGENT, 1, action="agent.execute", digest=DIGEST
     )
-    assert approval.decision == decision
-    assert dict(core.requests[-1].url.params) == {
+    assert (decision.allowed, decision.reason) == (allowed, reason)
+    request = core.requests[-1]
+    assert (request.method, request.url.path) == ("POST", "/internal/v1/decisions")
+    assert json.loads(request.content) == {
         "tenant_id": str(TENANT),
         "agent_id": str(AGENT),
-        "agent_version": "1",
+        "agent_version": 1,
+        "action": "agent.execute",
         "digest": DIGEST,
     }
 
 
 @pytest.mark.parametrize(
-    "response", [httpx.Response(503), httpx.Response(200, json={"decision": "maybe"})]
+    "response",
+    [
+        httpx.Response(503, json={"error": {"code": "dependency_unavailable", "message": "x"}}),
+        httpx.Response(403, json={"error": {"code": "forbidden", "message": "x"}}),
+        httpx.Response(202, json=_decision(True, "approved")),
+        httpx.Response(200, json={"allowed": "yes"}),
+        httpx.Response(200, json=["allowed"]),
+        httpx.Response(200, content=b"not json"),
+    ],
 )
 async def test_governance_doubt_is_unavailable(
     core: FakeCore,
@@ -161,10 +193,47 @@ async def test_governance_doubt_is_unavailable(
     response: httpx.Response,
 ) -> None:
     route(core, "governance.test", lambda _: response)
-    with pytest.raises(DependencyUnavailable):
-        await HttpGovernance(upstream, "http://governance.test", tokens).approval(
-            TENANT, AGENT, 1, DIGEST
+    with pytest.raises(DependencyUnavailable) as raised:
+        await HttpGovernance(upstream, "http://governance.test", tokens).decide(
+            TENANT, AGENT, 1, action="agent.execute", digest=DIGEST
         )
+    assert raised.value.dependency == "governance"
+
+
+async def test_identity_requirements(
+    core: FakeCore, upstream: httpx.AsyncClient, tokens: ServiceTokenProvider
+) -> None:
+    body = {"required_actions": ["agent.execute", "agent.list"]}
+    route(core, "identity.test", lambda _: httpx.Response(200, json=body))
+    requirements = HttpApprovalRequirements(upstream, "http://identity.test", tokens)
+    assert await requirements.required_actions(TENANT) == {"agent.execute", "agent.list"}
+    assert core.requests[-1].url.path == f"/internal/v1/tenants/{TENANT}/approval-requirements"
+
+
+@pytest.mark.parametrize(
+    "response",
+    [httpx.Response(404), httpx.Response(200, json={"required_actions": "agent.execute"})],
+)
+async def test_identity_requirements_unknown_is_unavailable(
+    core: FakeCore,
+    upstream: httpx.AsyncClient,
+    tokens: ServiceTokenProvider,
+    response: httpx.Response,
+) -> None:
+    route(core, "identity.test", lambda _: response)
+    with pytest.raises(DependencyUnavailable) as raised:
+        await HttpApprovalRequirements(upstream, "http://identity.test", tokens).required_actions(
+            TENANT
+        )
+    assert raised.value.dependency == "identity"
+
+
+async def test_static_requirements_for_development() -> None:
+    static = StaticApprovalRequirements.parse(json.dumps({str(TENANT): ["agent.execute"]}))
+    assert await static.required_actions(TENANT) == {"agent.execute"}
+    assert await static.required_actions(AGENT) == frozenset()
+    with pytest.raises(ValueError, match="JSON object"):
+        StaticApprovalRequirements.parse("[]")
 
 
 async def test_licensing_adapter(

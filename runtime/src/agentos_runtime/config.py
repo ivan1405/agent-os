@@ -29,13 +29,21 @@ class Settings:
     log_level: str
     manifest_path: Path
     rate_card_path: Path
+    requirements_source: str = "identity"
+    static_requirements: str = "{}"
     worker_concurrency: int = 4
+    execution_grace_seconds: float = 5.0
     sse_poll_seconds: float = 0.5
     sse_keepalive_seconds: float = 15.0
 
     @classmethod
     def from_env(cls, environ: Mapping[str, str] | None = None) -> "Settings":
         env = os.environ if environ is None else environ
+        source = env.get("AGENTOS_RUNTIME_REQUIREMENTS_SOURCE", "identity")
+        if source not in ("identity", "static"):
+            raise ValueError("AGENTOS_RUNTIME_REQUIREMENTS_SOURCE must be identity or static")
+        if source == "static" and env.get("AGENTOS_ENV") == "production":
+            raise ValueError("static approval requirements are for local development only")
         return cls(
             env=env.get("AGENTOS_ENV", "development"),
             secrets_dir=Path(env.get("AGENTOS_SECRETS_DIR", "/run/agentos")),
@@ -57,6 +65,8 @@ class Settings:
             rate_card_path=Path(
                 env.get("AGENTOS_RUNTIME_RATE_CARD", str(PACKAGE_DIR / "data" / "rates.json"))
             ),
+            requirements_source=source,
+            static_requirements=env.get("AGENTOS_RUNTIME_STATIC_REQUIREMENTS", "{}"),
             worker_concurrency=int(env.get("AGENTOS_RUNTIME_WORKER_CONCURRENCY", "4")),
         )
 

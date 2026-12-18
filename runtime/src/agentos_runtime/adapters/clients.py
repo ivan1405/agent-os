@@ -1,9 +1,12 @@
-"""HTTP adapters for registry, governance, licensing and model-gateway.
+"""HTTP adapters for registry, identity (approval requirements), governance, licensing and
+model-gateway.
 
-Registry and governance routes used here are proposed in the PR's contract requests; until they
-land, tests use fakes that implement the same ports.
+The registry launch route and identity's approval requirements are proposed in the PR's contract
+requests; until they land, tests use fakes that implement the same ports.
 """
 
+import json
+from collections.abc import Mapping
 from typing import Any, cast
 from uuid import UUID
 
@@ -13,7 +16,7 @@ from agentos_auth import EntitlementClient, ServiceTokenProvider
 from agentos_runtime.application.ports import (
     Actor,
     AgentNotFound,
-    Approval,
+    Decision,
     DenyReason,
     DependencyUnavailable,
     LaunchDenied,
@@ -52,7 +55,9 @@ class HttpRegistry:
     async def launch(
         self, tenant_id: UUID, agent_id: UUID, version: int, actor: Actor
     ) -> PublishedVersion:
-        params = {"tenant_id": str(tenant_id), "user_id": str(actor.user_id), "role": actor.role}
+        params = {"tenant_id": str(tenant_id), "role": actor.role}
+        if actor.user_id is not None:
+            params["user_id"] = str(actor.user_id)
         if actor.service_id:
             params["via"] = actor.service_id
         try:
@@ -83,7 +88,6 @@ class HttpRegistry:
                 agent_id=UUID(body["agent_id"]),
                 version=int(body["version"]),
                 digest=str(body["digest"]),
-                approval_required=bool(body["approval_required"]),
                 definition=AgentDefinition.parse(definition),
                 raw_definition=definition,
             )
@@ -91,38 +95,80 @@ class HttpRegistry:
             raise DependencyUnavailable("registry") from exc
 
 
+class HttpApprovalRequirements:
+    """Core setting `GET {identity}/internal/v1/tenants/{id}/approval-requirements`."""
+
+    def __init__(
+        self, http: httpx.AsyncClient, identity_url: str, tokens: ServiceTokenProvider
+    ) -> None:
+        self._http = http
+        self._base = f"{identity_url.rstrip('/')}/internal/v1/tenants"
+        self._tokens = tokens
+
+    async def required_actions(self, tenant_id: UUID) -> frozenset[str]:
+        try:
+            response = await self._http.get(
+                f"{self._base}/{tenant_id}/approval-requirements",
+                headers=await self._tokens.headers(),
+                timeout=2.0,
+            )
+            response.raise_for_status()
+            actions = response.json()["required_actions"]
+            if not isinstance(actions, list):
+                raise TypeError("required_actions must be a list")
+        except (httpx.HTTPError, KeyError, ValueError, TypeError) as exc:
+            raise DependencyUnavailable("identity") from exc
+        return frozenset(str(action) for action in actions)
+
+
+class StaticApprovalRequirements:
+    """Local stand-in for Core's setting until identity serves it. Development only."""
+
+    def __init__(self, required: Mapping[UUID, frozenset[str]]) -> None:
+        self._required = dict(required)
+
+    @classmethod
+    def parse(cls, raw: str) -> "StaticApprovalRequirements":
+        data = json.loads(raw or "{}")
+        if not isinstance(data, dict):
+            raise ValueError("static approval requirements must be a JSON object")
+        return cls({UUID(k): frozenset(map(str, v)) for k, v in data.items()})
+
+    async def required_actions(self, tenant_id: UUID) -> frozenset[str]:
+        return self._required.get(tenant_id, frozenset())
+
+
 class HttpGovernance:
+    """`POST {governance}/internal/v1/decisions`; only `200` with `allowed: true` allows."""
+
     def __init__(
         self, http: httpx.AsyncClient, base_url: str, tokens: ServiceTokenProvider
     ) -> None:
         self._http = http
-        self._base = base_url.rstrip("/")
+        self._url = f"{base_url.rstrip('/')}/internal/v1/decisions"
         self._tokens = tokens
 
-    async def approval(
-        self, tenant_id: UUID, agent_id: UUID, version: int, digest: str
-    ) -> Approval:
+    async def decide(
+        self, tenant_id: UUID, agent_id: UUID, version: int, *, action: str, digest: str
+    ) -> Decision:
+        query = {
+            "tenant_id": str(tenant_id),
+            "agent_id": str(agent_id),
+            "agent_version": version,
+            "action": action,
+            "digest": digest,
+        }
         try:
-            response = await self._http.get(
-                f"{self._base}/internal/v1/approvals/decision",
-                params={
-                    "tenant_id": str(tenant_id),
-                    "agent_id": str(agent_id),
-                    "agent_version": str(version),
-                    "digest": digest,
-                },
-                headers=await self._tokens.headers(),
-                timeout=3.0,
+            response = await self._http.post(
+                self._url, json=query, headers=await self._tokens.headers(), timeout=2.0
             )
-            if response.status_code == 404:
-                return Approval("none", None, None)
             response.raise_for_status()
             body = response.json()
-            decision = body["decision"]
-            if decision not in ("approved", "pending", "rejected", "revoked", "none"):
-                raise ValueError("unknown decision")
-            return Approval(decision, body.get("agent_version"), body.get("digest"))
-        except (httpx.HTTPError, KeyError, ValueError, TypeError) as exc:
+            allowed = body["allowed"]
+            if response.status_code != 200 or not isinstance(allowed, bool):
+                raise ValueError("unexpected decision")
+            return Decision(allowed, str(body.get("reason") or "denied"))
+        except (httpx.HTTPError, KeyError, ValueError, TypeError, AttributeError) as exc:
             raise DependencyUnavailable("governance") from exc
 
 

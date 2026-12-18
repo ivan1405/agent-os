@@ -60,11 +60,10 @@ def _bounded(value: object, low: int, high: int) -> int:
 
 @dataclass(frozen=True, slots=True)
 class PublishedVersion:
-    """What registry returns for a launch: the snapshot plus Core's approval requirement."""
+    """What registry returns for a launch: the immutable snapshot and its digest."""
 
     agent_id: UUID
     version: int
     digest: str
-    approval_required: bool
     definition: AgentDefinition
     raw_definition: dict[str, Any]

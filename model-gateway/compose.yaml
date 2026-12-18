@@ -1,7 +1,7 @@
-# Model Gateway ships with runtime (profile and entitlement `runtime`): only runtime calls it.
+# Model Gateway: own image, profile and entitlement `model-gateway`; only runtime calls it.
 services:
   model-gateway:
-    profiles: [runtime]
+    profiles: [model-gateway]
     image: agentos/model-gateway:${AGENTOS_TAG:-dev}
     build:
       context: ..

@@ -1,11 +1,18 @@
 import asyncio
 import json
 from datetime import timedelta
+from typing import Any
 
 import pytest
 
 from agentos_runtime.adapters.store import RunStore
-from agentos_runtime.application.ports import ModelCall, ModelFailure, ModelResult, ToolCall
+from agentos_runtime.application.ports import (
+    Actor,
+    ModelCall,
+    ModelFailure,
+    ModelResult,
+    ToolCall,
+)
 from agentos_runtime.application.runs import utcnow
 from agentos_runtime.domain.runs import ErrorCode
 from tests.conftest import ADMIN, OTHER_TENANT, TENANT, VIEWER
@@ -157,31 +164,56 @@ async def test_list_pagination_cursor_is_tenant_bound(harness: Harness) -> None:
 
 async def test_approval_is_required_for_the_exact_version(harness: Harness) -> None:
     h = harness
-    h.registry.publish(TENANT, V1)
-    h.registry.approval_required.add(TENANT)
+    for tenant in (TENANT, OTHER_TENANT):
+        h.registry.publish(tenant, V1)
+    assert (await h.start(1)).status_code == 202
+    assert h.governance.calls == []
+
+    h.requirements.require(TENANT, "agent.execute")
     missing = await h.start(1)
     assert missing.status_code == 403
     assert missing.json()["error"]["details"] == [
-        {"field": "agent_version", "issue": "approval_required"}
+        {"field": "agent_version", "issue": "approval_required"},
+        {"field": "approval", "issue": "approval_missing"},
     ]
     h.governance.approve(TENANT, 1, digest_of(V2))
-    assert (await h.start(1)).status_code == 403
+    assert (await h.start(1)).json()["error"]["details"][1] == {
+        "field": "approval",
+        "issue": "digest_mismatch",
+    }
     h.governance.available = False
     down = await h.start(1)
-    assert (down.status_code, down.json()["error"]["code"]) == (503, "dependency_unavailable")
+    assert (down.status_code, down.json()["error"]["details"]) == (
+        503,
+        [{"field": "dependency", "issue": "governance"}],
+    )
+    outsider = h.user(sub=ADMIN, role="admin", tenant=OTHER_TENANT)
+    assert (await h.start(1, headers=outsider)).status_code == 202
     h.governance.available = True
-    h.core.entitlements[(str(TENANT), "governance")] = "expired"
-    unlicensed = await h.start(1)
-    assert unlicensed.json()["error"]["details"] == [
-        {"field": "agent_version", "issue": "approval_unavailable"}
-    ]
-    del h.core.entitlements[(str(TENANT), "governance")]
+    h.requirements.available = False
+    for headers in (h.user(), outsider):
+        unknown = await h.start(1, headers=headers)
+        assert unknown.json()["error"]["details"] == [{"field": "dependency", "issue": "identity"}]
+    h.requirements.available = True
+
     h.governance.approve(TENANT, 1, digest_of(V1))
-    approved = await h.start(1)
-    assert approved.status_code == 202
+    approved = (await h.start(1)).json()["run_id"]
+    assert h.governance.calls[-1] == (TENANT, AGENT, 1, "agent.execute", digest_of(V1))
     await h.drain()
-    assert (await h.run(approved.json()["run_id"]))["status"] == "succeeded"
-    assert len(h.gateway.calls) == 1
+    assert (await h.run(approved))["status"] == "succeeded"
+
+
+async def test_approval_revoked_before_start_fails_the_run(harness: Harness) -> None:
+    h = harness
+    h.registry.publish(TENANT, V1)
+    h.requirements.require(TENANT, "agent.execute")
+    h.governance.approve(TENANT, 1, digest_of(V1))
+    run_id = (await h.start(1)).json()["run_id"]
+    h.governance.approved.clear()
+    await h.drain()
+    run = await h.run(run_id)
+    assert (run["status"], run["error"]["code"]) == ("failed", "access_denied")
+    assert h.gateway.calls == []
 
 
 async def test_dependencies_fail_closed(harness: Harness) -> None:
@@ -505,3 +537,79 @@ async def test_tool_catalog_endpoint(harness: Harness) -> None:
         "synthetic_seed",
     )
     assert (await harness.client.get("/api/v1/runtime/tools")).status_code == 401
+
+
+def _execution(version: int = 1, **overrides: object) -> dict[str, object]:
+    return {
+        "tenant_id": str(TENANT),
+        "agent_id": str(AGENT),
+        "agent_version": version,
+        "input": {"question": "Which hardware is in stock?"},
+        "purpose": "evaluation",
+        **overrides,
+    }
+
+
+async def _execute(h: Harness, body: dict[str, object], service: str = "evaluations") -> Any:
+    call = asyncio.create_task(
+        h.client.post("/internal/v1/executions", json=body, headers=h.service(service))
+    )
+    while not call.done():
+        await h.drain()
+        await asyncio.sleep(0.01)
+    return call.result()
+
+
+async def test_evaluation_executions_return_output_and_record_usage(harness: Harness) -> None:
+    h = harness
+    h.registry.publish(TENANT, V1)
+    response = await _execute(h, _execution())
+    assert response.status_code == 200, response.text
+    result = response.json()
+    run_id = result["run_id"]
+    assert result["output"] == "[sim-small] Answer in one sentence."
+    assert (result["status"], result["mode"], result["created_by"], result["agent_version"]) == (
+        "succeeded",
+        "evaluation",
+        "service:evaluations",
+        1,
+    )
+    assert result["usage"]["estimated_cost"] == "0.004000"
+    usage, completed = await h.events()
+    assert (usage["type"], usage["data"]["usage_id"]) == (
+        "usage.recorded",
+        f"native:{run_id}:step_1",
+    )
+    assert (completed["data"]["mode"], completed["data"]["agent_version"]) == ("evaluation", 1)
+    assert h.registry.actors[-1] == Actor(None, "service", "evaluations")
+
+
+async def test_evaluation_execution_failures(harness: Harness) -> None:
+    h = harness
+    h.registry.publish(TENANT, V1)
+
+    async def unavailable(call: ModelCall) -> ModelResult:
+        raise ModelFailure(ErrorCode.PROVIDER_UNAVAILABLE, processed=False, retryable=True)
+
+    async def unknown(call: ModelCall) -> ModelResult:
+        raise ModelFailure(ErrorCode.PROVIDER_OUTCOME_UNKNOWN, processed=None, retryable=False)
+
+    h.gateway.script = [unavailable, unknown]
+    first = await _execute(h, _execution())
+    assert (first.status_code, first.json()["error"]["details"]) == (
+        503,
+        [{"field": "run", "issue": "provider_unavailable"}],
+    )
+    second = await _execute(h, _execution())
+    assert (second.status_code, second.json()["error"]["details"]) == (
+        409,
+        [{"field": "run", "issue": "provider_outcome_unknown"}],
+    )
+    h.registry.withdraw(TENANT, 1)
+    assert (await _execute(h, _execution())).status_code == 403
+    assert (await _execute(h, _execution(2))).status_code == 404
+    assert (await _execute(h, _execution(purpose="playground"))).status_code == 422
+    assert (await _execute(h, _execution(), service="distribution")).status_code == 403
+    as_user = await h.client.post("/internal/v1/executions", json=_execution(), headers=h.user())
+    assert as_user.status_code == 403
+    assert len(h.gateway.calls) == 2

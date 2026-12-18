@@ -34,6 +34,10 @@ from agentos_runtime.domain.runs import RunStatus
 RUN_ID = re.compile(r"^run_[0-9a-f]{32}$")
 KEY_PATTERN = r"^[A-Za-z0-9._:-]+$"
 RUN_CALLERS = {"distribution": "mcp", "evaluations": "evaluation"}
+EXECUTION_CALLERS = frozenset({"evaluations"})
+RETRYABLE_FAILURES = frozenset(
+    {"provider_unavailable", "provider_rate_limited", "dependency_unavailable"}
+)
 USAGE_CALLERS = frozenset({"finops", "observability"})
 Version = Annotated[StrictInt, Field(ge=1, description="Exact version; there is no 'latest'.")]
 
@@ -61,6 +65,15 @@ class InternalRunCreateIn(BaseModel):
     input: dict[str, Any]
 
 
+class ExecutionIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    tenant_id: UUID
+    agent_id: UUID
+    agent_version: Version
+    input: dict[str, Any]
+    purpose: Literal["evaluation"]
+
+
 @dataclass(frozen=True, slots=True)
 class Services:
     store: RunStore
@@ -70,6 +83,7 @@ class Services:
     entitlements: EntitlementClient
     sse_poll_seconds: float = 0.5
     sse_keepalive_seconds: float = 15.0
+    execution_grace_seconds: float = 5.0
 
 
 @contextmanager
@@ -77,12 +91,10 @@ def launch_errors() -> Iterator[None]:
     try:
         yield
     except LaunchDenied as exc:
-        raise ApiError(
-            403,
-            "forbidden",
-            "You cannot launch this agent version.",
-            [{"field": "agent_version", "issue": exc.reason}],
-        ) from exc
+        details = [{"field": "agent_version", "issue": exc.reason}]
+        if exc.detail:
+            details.append({"field": "approval", "issue": exc.detail})
+        raise ApiError(403, "forbidden", "You cannot launch this agent version.", details) from exc
     except AgentNotFound as exc:
         raise ApiError(404, "not_found", "Agent version not found.") from exc
     except DependencyUnavailable as exc:
@@ -328,6 +340,50 @@ def build_router(auth: Auth, services: Services) -> APIRouter:
             )
         return JSONResponse(await run_body(row), status_code=200 if replayed else 202)
 
+    @router.post("/internal/v1/executions", tags=["internal"])
+    async def execute_for_service(
+        body: ExecutionIn,
+        principal: Annotated[Principal, Depends(auth.require_service(EXECUTION_CALLERS))],
+        idempotency_key: Annotated[
+            str | None, Header(alias="Idempotency-Key", max_length=128, pattern=KEY_PATTERN)
+        ] = None,
+    ) -> dict[str, Any]:
+        await services.entitlements.require(body.tenant_id, ENTITLEMENT)
+        service = principal.service_id
+        caller = Caller(
+            tenant_id=body.tenant_id,
+            actor=Actor(None, "service", service),
+            caller=f"service:{service}",
+            correlation_id=current_correlation_id(),
+        )
+        with launch_errors():
+            row, _ = await services.runs.create(
+                caller,
+                agent_id=body.agent_id,
+                version=body.agent_version,
+                payload=body.input,
+                mode=body.purpose,
+                idempotency_key=idempotency_key,
+            )
+        finished = await _finished(services, row)
+        result = await run_body(finished)
+        error = result.get("error") or {}
+        if result["status"] == RunStatus.SUCCEEDED:
+            return {**result, "output": (result.get("output") or {}).get("text")}
+        if error.get("code") in RETRYABLE_FAILURES:
+            raise ApiError(
+                503,
+                "dependency_unavailable",
+                "The model provider is unavailable; try again later.",
+                [{"field": "run", "issue": error["code"]}],
+            )
+        raise ApiError(
+            409,
+            "conflict",
+            "The run finished without output.",
+            [{"field": "run", "issue": str(error.get("code") or result["status"])}],
+        )
+
     @router.get("/internal/v1/runs/{run_id}", tags=["internal"])
     async def get_run_for_service(
         run_id: str,
@@ -342,6 +398,25 @@ def build_router(auth: Auth, services: Services) -> APIRouter:
         return await run_body(row)
 
     return router
+
+
+async def _finished(services: Services, row: Any) -> Any:
+    """Waits for the worker to finish a run (synchronous executions); 504 past its deadline."""
+    remaining = (row.deadline_at - datetime.now(row.deadline_at.tzinfo)).total_seconds()
+    try:
+        async with asyncio.timeout(max(remaining, 0) + services.execution_grace_seconds):
+            while True:
+                status = await services.store.status(row.tenant_id, row.id)
+                if status is not None and RunStatus(status.status).terminal:
+                    return await services.store.get(row.tenant_id, row.id)
+                await asyncio.sleep(services.sse_poll_seconds)
+    except TimeoutError as exc:
+        raise ApiError(
+            504,
+            "dependency_unavailable",
+            "The run did not finish in time.",
+            [{"field": "run_id", "issue": "not_finished"}],
+        ) from exc
 
 
 def _sse(event: str, data: dict[str, Any]) -> str:

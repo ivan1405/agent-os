@@ -25,6 +25,7 @@ from agentos_runtime.application.access import authorize_launch
 from agentos_runtime.application.ports import (
     Actor,
     AgentNotFound,
+    ApprovalRequirements,
     DependencyUnavailable,
     Governance,
     LaunchDenied,
@@ -64,6 +65,7 @@ class Executor:
         store: RunStore,
         gateway: ModelGateway,
         registry: Registry,
+        requirements: ApprovalRequirements,
         governance: Governance,
         licensing: Licensing,
         rates: RateCard,
@@ -75,6 +77,7 @@ class Executor:
         self._store = store
         self._gateway = gateway
         self._registry = registry
+        self._requirements = requirements
         self._governance = governance
         self._licensing = licensing
         self._rates = rates
@@ -150,12 +153,12 @@ class Executor:
             if first_start:
                 published = await authorize_launch(
                     self._registry,
+                    self._requirements,
                     self._governance,
-                    self._licensing,
                     tenant_id=run.tenant_id,
                     agent_id=run.agent_id,
                     version=run.agent_version,
-                    actor=Actor(UUID(run.created_by), run.actor_role, _service(run.caller)),
+                    actor=_actor(run),
                 )
                 if published.digest != run.digest:
                     raise LaunchDenied("access_denied")
@@ -389,6 +392,8 @@ class Executor:
         await self._finish(run, RunStatus.FAILED, RunError(code))
 
 
-def _service(caller: str) -> str | None:
-    kind, _, name = caller.partition(":")
-    return name if kind == "service" else None
+def _actor(run: Row[Any]) -> Actor:
+    kind, _, name = run.caller.partition(":")
+    service = name if kind == "service" else None
+    user = None if run.created_by.startswith("service:") else UUID(run.created_by)
+    return Actor(user, run.actor_role, service)

@@ -1,19 +1,19 @@
-# Model Gateway is only reachable through runtime: it has no public routes, and its only
-# internal route accepts runtime's service token. It therefore ships in the `runtime` Compose
-# profile and is covered by the `runtime` entitlement instead of having its own.
+# Model Gateway is a separate image with its own Compose profile and entitlement (brief 3.6).
+# It is only reachable through runtime: it has no public routes and its only internal route
+# accepts runtime's service token. Runtime lists it under `dependencies.required`.
 # Core dependencies (identity for JWKS, licensing for entitlement checks) are declared once
 # their manifests are on `integration`; the catalog check rejects unknown module ids.
 schema_version: 1
 id: model-gateway
 name: Model Gateway
 kind: optional
-profile: runtime
-entitlement: runtime
+profile: model-gateway
+entitlement: model-gateway
 version: 0.1.0
 description: >-
   Provider-neutral inference for runtime with a deterministic local provider by default and
-  optional OpenAI and Anthropic adapters. Only reachable through runtime, so it uses the runtime
-  profile and entitlement. Never publishes usage; runtime records it.
+  optional OpenAI and Anthropic adapters. Only reachable through runtime, which requires it.
+  Never publishes usage; runtime records it.
 service:
   host: model-gateway
   port: 8000

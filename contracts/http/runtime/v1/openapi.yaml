@@ -39,10 +39,16 @@ paths:
       description: |
         Requires `runtime.run.create`. Runtime checks, in order and on the request path:
         the caller's role and the tenant's runtime license; registry access for the agent and
-        exact version (withdrawn or unpublished versions are denied); and, when the tenant
-        requires approval, a governance approval bound to this exact version (fails closed when
-        governance is unavailable or unlicensed). It then loads the immutable published
-        snapshot, validates `input` against the snapshot's `input_schema` and queues the run.
+        exact version (withdrawn or unpublished versions are denied); then Core's approval
+        requirements for the tenant (`GET {identity}/internal/v1/tenants/{tenant_id}/approval-requirements`).
+        Only when they list `agent.execute`, runtime asks governance
+        (`POST {governance}/internal/v1/decisions` with `action: agent.execute` and the version's
+        digest) and continues only on `200` with `allowed: true`; any other answer or an
+        unreachable governance denies, for those tenants only. Requirements that cannot be read
+        deny every launch (`503`). It then loads the immutable published snapshot, validates
+        `input` against the snapshot's `input_schema` and queues the run. The worker repeats the
+        access and approval checks before the first step, so a withdrawal or revocation after
+        queueing fails the run with `access_denied`.
 
         Retries: send an `Idempotency-Key`. A repeated key from the same user in the same
         tenant returns the original run with `200` and never starts a second run or a second
@@ -78,7 +84,9 @@ paths:
             `forbidden` (role, registry access denied, version withdrawn or not launchable,
             approval missing for this exact version) or `module_not_licensed`.
             `error.details[].issue` carries a safe reason code: `access_denied`,
-            `version_withdrawn`, `version_not_published`, `approval_required`.
+            `version_withdrawn`, `version_not_published`, `approval_required`. When approval is
+            missing, a second detail `{field: approval, issue: <governance reason>}` carries
+            governance's `DecisionReason` (for example `approval_pending`, `digest_mismatch`).
           content:
             application/json:
               schema: {$ref: '../../common/v1/components.yaml#/components/schemas/Error'}
@@ -325,6 +333,67 @@ paths:
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
+  /internal/v1/executions:
+    post:
+      tags: [internal, runs]
+      operationId: executeForService
+      summary: Execute an exact version synchronously and return its output (live evaluations).
+      description: |
+        Service token from `evaluations` only. The service acts on its own (`created_by` is
+        `service:evaluations`, mode `evaluation`); the same license, registry and approval checks
+        as `createRun` apply. Runtime queues a normal run and answers when it is terminal, so the
+        run records usage and emits `usage.recorded.v1` and `run.completed.v1` like any other.
+        The answer waits at most the version's `timeout_ms` plus a short grace period.
+        `Idempotency-Key` is optional; a repeated key returns the original run's result and
+        never causes a second provider request.
+
+        Status codes for the caller: `502`, `503` and `504` mean runtime or the provider is
+        unavailable (try later); any other non-2xx fails the case.
+      security: [{bearer: []}]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ExecutionCreate'}
+            example:
+              tenant_id: 3f6a1c2e-0000-4000-8000-000000000001
+              agent_id: 7a1b2c3d-0000-4000-8000-00000000000a
+              agent_version: 1
+              input: {question: 'Which synthetic products are in the hardware category?'}
+              purpose: evaluation
+      responses:
+        '200':
+          description: The run succeeded; `output` is its final text.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Execution'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409':
+          description: |
+            `conflict`: the run finished without output (failed, cancelled or timed out), or the
+            `Idempotency-Key` was used for a different body. `error.details` carries
+            `{field: run, issue: <run error code>}`, for example `provider_outcome_unknown`.
+          content:
+            application/json:
+              schema: {$ref: '../../common/v1/components.yaml#/components/schemas/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+        '503':
+          description: |
+            `dependency_unavailable`: a dependency could not be reached before the run started, or
+            the run failed with a retryable provider error (`provider_unavailable`,
+            `provider_rate_limited`).
+          content:
+            application/json:
+              schema: {$ref: '../../common/v1/components.yaml#/components/schemas/Error'}
+        '504':
+          description: '`dependency_unavailable`: the run did not finish in time; it may still complete.'
+          content:
+            application/json:
+              schema: {$ref: '../../common/v1/components.yaml#/components/schemas/Error'}
 components:
   securitySchemes:
     bearer: {type: http, scheme: bearer, bearerFormat: JWT}
@@ -389,6 +458,27 @@ components:
         agent_version: {type: integer, minimum: 1, description: Exact version. There is no "latest".}
         input: {type: object, description: Validated against the version's input_schema. At most 64 KiB serialized.}
         mode: {type: string, enum: [playground, api], default: api}
+    ExecutionCreate:
+      type: object
+      additionalProperties: false
+      required: [tenant_id, agent_id, agent_version, input, purpose]
+      properties:
+        tenant_id: {type: string, format: uuid}
+        agent_id: {type: string, format: uuid}
+        agent_version: {type: integer, minimum: 1, description: Exact version. There is no "latest".}
+        input: {type: object}
+        purpose: {type: string, enum: [evaluation]}
+    Execution:
+      type: object
+      description: Every `Run` field, except that `output` is the final text.
+      required: [run_id, agent_id, agent_version, status, mode, execution, usage, output]
+      properties:
+        run_id: {type: string}
+        agent_id: {type: string, format: uuid}
+        agent_version: {type: integer, minimum: 1}
+        status: {type: string, enum: [succeeded]}
+        mode: {type: string, enum: [evaluation]}
+        output: {type: [string, 'null']}
     InternalRunCreate:
       type: object
       additionalProperties: false
@@ -478,7 +568,7 @@ components:
         status: {$ref: '#/components/schemas/RunStatus'}
         mode: {$ref: '#/components/schemas/RunMode'}
         execution: {$ref: '#/components/schemas/Execution'}
-        created_by: {type: string, description: User id, or `service:<id>` acting for a user.}
+        created_by: {type: string, description: 'User id, or `service:<id>` when a service acts on its own (live evaluation executions).'}
         created_at: {type: string, format: date-time}
         started_at: {type: [string, 'null'], format: date-time}
         finished_at: {type: [string, 'null'], format: date-time}

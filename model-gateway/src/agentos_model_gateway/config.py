@@ -7,7 +7,7 @@ from agentos_model_gateway.adapters.anthropic import ANTHROPIC_BASE_URL
 from agentos_model_gateway.adapters.openai import OPENAI_BASE_URL
 
 MODULE_ID = "model-gateway"
-ENTITLEMENT = "runtime"
+ENTITLEMENT = "model-gateway"
 LIVE_PROVIDERS = ("openai", "anthropic")
 
 

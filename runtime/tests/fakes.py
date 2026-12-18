@@ -10,7 +10,7 @@ from uuid import UUID
 from agentos_runtime.application.ports import (
     Actor,
     AgentNotFound,
-    Approval,
+    Decision,
     DependencyUnavailable,
     LaunchDenied,
     ModelCall,
@@ -55,9 +55,9 @@ class FakeRegistry:
         self.versions: dict[tuple[UUID, UUID, int], dict[str, Any]] = {}
         self.withdrawn: set[tuple[UUID, UUID, int]] = set()
         self.denied_users: set[UUID] = set()
-        self.approval_required: set[UUID] = set()
         self.available = True
         self.calls = 0
+        self.actors: list[Actor] = []
 
     def publish(self, tenant: UUID, data: dict[str, Any], agent: UUID = AGENT) -> int:
         version = 1 + max((v for t, a, v in self.versions if (t, a) == (tenant, agent)), default=0)
@@ -71,6 +71,7 @@ class FakeRegistry:
         self, tenant_id: UUID, agent_id: UUID, version: int, actor: Actor
     ) -> PublishedVersion:
         self.calls += 1
+        self.actors.append(actor)
         if not self.available:
             raise DependencyUnavailable("registry")
         key = (tenant_id, agent_id, version)
@@ -85,28 +86,50 @@ class FakeRegistry:
             agent_id=agent_id,
             version=version,
             digest=digest_of(data),
-            approval_required=tenant_id in self.approval_required,
             definition=AgentDefinition.parse(data),
             raw_definition=data,
         )
 
 
-class FakeGovernance:
+class FakeRequirements:
+    """Identity's approval-requirements setting."""
+
     def __init__(self) -> None:
-        self.decisions: dict[tuple[UUID, UUID, int], Approval] = {}
+        self.required: dict[UUID, frozenset[str]] = {}
         self.available = True
-        self.calls = 0
+
+    def require(self, tenant: UUID, *actions: str) -> None:
+        self.required[tenant] = frozenset(actions)
+
+    async def required_actions(self, tenant_id: UUID) -> frozenset[str]:
+        if not self.available:
+            raise DependencyUnavailable("identity")
+        return self.required.get(tenant_id, frozenset())
+
+
+class FakeGovernance:
+    """`POST /internal/v1/decisions` for `agent.execute`, bound to exact version and digest."""
+
+    def __init__(self) -> None:
+        self.approved: dict[tuple[UUID, UUID, int], str] = {}
+        self.available = True
+        self.calls: list[tuple[UUID, UUID, int, str, str]] = []
 
     def approve(self, tenant: UUID, version: int, digest: str, agent: UUID = AGENT) -> None:
-        self.decisions[(tenant, agent, version)] = Approval("approved", version, digest)
+        self.approved[(tenant, agent, version)] = digest
 
-    async def approval(
-        self, tenant_id: UUID, agent_id: UUID, version: int, digest: str
-    ) -> Approval:
-        self.calls += 1
+    async def decide(
+        self, tenant_id: UUID, agent_id: UUID, version: int, *, action: str, digest: str
+    ) -> Decision:
+        self.calls.append((tenant_id, agent_id, version, action, digest))
         if not self.available:
             raise DependencyUnavailable("governance")
-        return self.decisions.get((tenant_id, agent_id, version), Approval("none", None, None))
+        approved = self.approved.get((tenant_id, agent_id, version))
+        if approved is None:
+            return Decision(False, "approval_missing")
+        if approved != digest:
+            return Decision(False, "digest_mismatch")
+        return Decision(True, "approved")
 
 
 Behaviour = Callable[[ModelCall], Awaitable[ModelResult]]
