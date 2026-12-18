@@ -230,3 +230,38 @@ async def test_connection_test_credentials_cannot_start_or_read_runs(
     finally:
         await store.close()
     assert seen == ["credential_scope: Connection-test credentials can only list agents."] * 2
+
+
+async def test_external_evidence_is_refused_when_the_url_changes_during_the_test(
+    database_url: str, distribution: Running
+) -> None:
+    service, store, _, probe, agent = await _service(database_url, distribution, frozenset())
+    admin = _admin()
+    try:
+        channel = await service.create(
+            admin,
+            channel_type=ChannelType.CLAUDE,
+            agent_id=agent,
+            agent_version=1,
+            display_name="Claude",
+            public_mcp_url="https://agents.example.com/mcp/v1",
+        )
+        await service.test(admin, channel.id, "local")
+
+        async def change_url(_: str) -> None:
+            await service.update(
+                admin,
+                channel.id,
+                display_name=None,
+                public_mcp_url="https://other.example.com/mcp/v1",
+                public_mcp_url_set=True,
+            )
+
+        probe.during = change_url
+        with pytest.raises(DistributionError) as changed:
+            await service.test(admin, channel.id, "external")
+        assert (changed.value.status, changed.value.reason) == (409, "channel_changed")
+        assert probe.urls[1:] == ["https://agents.example.com/mcp/v1"]
+        assert probe.public == [False, True]
+    finally:
+        await store.close()

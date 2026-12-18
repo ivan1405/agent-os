@@ -275,6 +275,11 @@ class ChannelService:
             current = await repo.channel(tenant_id, channel_id, for_update=True)
             if current is None:
                 raise not_found("Channel not found.", "channel_not_found")
+            if kind is EvidenceKind.EXTERNAL_CONNECTION_TEST and current.public_mcp_url != url:
+                raise conflict(
+                    "channel_changed",
+                    "The public MCP URL changed during the test. Run the test again.",
+                )
             try:
                 status = rules.status_after(current, Evidence(kind, result.passed))
             except ChannelRuleError as exc:
