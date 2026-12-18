@@ -90,6 +90,13 @@ outputs, tool arguments or raw paths (`project_label` is the redacted label).
   re-reads the whole window. A source whose `coverage.complete` is false ends
   `incomplete` with its `coverage_reasons` and saves no checkpoint, so the next
   incremental run resumes from the last complete export.
+- A source that answers `403 module_not_licensed` (the tenant is not licensed
+  for that source module, for example `runtime`) ends `not_licensed` with
+  `error: module_not_licensed` and coverage reason
+  `source_not_licensed:<source>`. It has nothing this tenant may read, so it
+  does not keep the backfill from `completed` or the covered skipped days from
+  being recovered. Other 403s, 5xx, timeouts and invalid pages stay
+  `unavailable` (`http_<status>`, `unreachable`, `invalid_response`).
 
 ## Configuration
 

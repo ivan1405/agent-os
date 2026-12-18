@@ -7,7 +7,11 @@ from agentos_auth import ServiceTokenProvider
 from jsonschema import Draft202012Validator
 from sqlalchemy.ext.asyncio import create_async_engine
 
-from agentos_finops.adapters.exports import HttpUsageExport, SourceUnavailableError
+from agentos_finops.adapters.exports import (
+    HttpUsageExport,
+    SourceNotLicensedError,
+    SourceUnavailableError,
+)
 from tests.conftest import (
     NOW,
     TENANT_A,
@@ -169,5 +173,58 @@ async def test_export_failures_become_safe_reason_codes(
 ) -> None:
     client = _export_client([response], [])
     with pytest.raises(SourceUnavailableError, match=f"^{reason}$"):
+        async for _ in client.pages(TENANT_B, NOW, NOW):
+            pass
+
+
+@pytest.mark.parametrize(
+    ("response", "error", "reason"),
+    [
+        (
+            httpx.Response(
+                403,
+                json={
+                    "error": {
+                        "code": "module_not_licensed",
+                        "message": "Synthetic.",
+                        "correlation_id": "c-1",
+                    }
+                },
+            ),
+            SourceNotLicensedError,
+            "module_not_licensed",
+        ),
+        (
+            httpx.Response(
+                403,
+                json={
+                    "error": {"code": "forbidden", "message": "Synthetic.", "correlation_id": "c-1"}
+                },
+            ),
+            SourceUnavailableError,
+            "http_403",
+        ),
+        (httpx.Response(403, text="not json"), SourceUnavailableError, "http_403"),
+        (
+            httpx.Response(
+                503,
+                json={
+                    "error": {
+                        "code": "dependency_unavailable",
+                        "message": "Synthetic.",
+                        "correlation_id": "c-1",
+                    }
+                },
+            ),
+            SourceUnavailableError,
+            "http_503",
+        ),
+    ],
+)
+async def test_only_module_not_licensed_marks_a_source_not_licensed(
+    response: httpx.Response, error: type[Exception], reason: str
+) -> None:
+    client = _export_client([response], [])
+    with pytest.raises(error, match=f"^{reason}$"):
         async for _ in client.pages(TENANT_B, NOW, NOW):
             pass

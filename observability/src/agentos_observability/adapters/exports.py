@@ -43,6 +43,10 @@ class SourceUnavailableError(Exception):
     """The source could not be read; the message is a safe reason code."""
 
 
+class SourceNotLicensedError(Exception):
+    """The source answered `403 module_not_licensed`: the tenant is not licensed for it."""
+
+
 class UsageExportSource(Protocol):
     name: str
 
@@ -132,6 +136,8 @@ class HttpUsageExport:
                 response.raise_for_status()
                 page = parse_page(response.json())
             except httpx.HTTPStatusError as exc:
+                if _not_licensed(exc.response):
+                    raise SourceNotLicensedError("module_not_licensed") from exc
                 raise SourceUnavailableError(f"http_{exc.response.status_code}") from exc
             except httpx.HTTPError as exc:
                 raise SourceUnavailableError("unreachable") from exc
@@ -142,3 +148,13 @@ class HttpUsageExport:
             if not cursor:
                 return
         raise SourceUnavailableError("too_many_pages")
+
+
+def _not_licensed(response: httpx.Response) -> bool:
+    """Only the error envelope's `module_not_licensed` code; any other 403 is an outage."""
+    if response.status_code != 403:
+        return False
+    try:
+        return bool(response.json()["error"]["code"] == "module_not_licensed")
+    except (ValueError, KeyError, TypeError):
+        return False

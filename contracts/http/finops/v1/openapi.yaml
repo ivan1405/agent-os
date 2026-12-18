@@ -1594,8 +1594,11 @@ components:
           - completed
           - incomplete
           - unavailable
+          - not_licensed
           - cancelled
           title: Status
+          description: 'not_licensed: the source answered 403 module_not_licensed
+            for this tenant; it does not keep the backfill from completing'
         pages:
           type: integer
           title: Pages
