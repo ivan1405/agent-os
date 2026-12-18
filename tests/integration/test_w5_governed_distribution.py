@@ -3,13 +3,25 @@
 import asyncio
 import os
 from collections.abc import Callable
+from typing import Any
 
 import pytest
 from mcp import ClientSession
 from mcp.client.streamable_http import create_mcp_http_client, streamable_http_client
 
-from agentos_tests.gateway import ADA, CORE, GRACE, Client, error, expect, issues, unique, user_id
-from agentos_tests.journeys import evaluate, publish_native, publish_revision
+from agentos_tests.gateway import (
+    ADA,
+    CORE,
+    GRACE,
+    Client,
+    error,
+    eventually,
+    expect,
+    issues,
+    unique,
+    user_id,
+)
+from agentos_tests.journeys import create_dataset, publish_native, publish_revision, score
 
 pytestmark = [
     pytest.mark.requires_stack,
@@ -38,6 +50,12 @@ async def call_first_tool(
         return tools, result.isError
 
 
+def summary(run: dict[str, Any]) -> tuple[object, ...]:
+    return tuple(
+        run[key] for key in ("outcome", "agent_version", "total", "passed", "failed", "pass_rate")
+    )
+
+
 def exposure(agent_id: str, version: int) -> dict[str, object]:
     return {"agent_id": agent_id, "agent_version": version, "channel": "mcp"}
 
@@ -48,13 +66,16 @@ def test_only_the_approved_exact_version_is_exposed_over_local_mcp(
     grace, ada = sign_in(GRACE), sign_in(ADA)
     v1 = publish_native(grace, unique("Expense categorizer"), "Answer with the expense category.")
     agent_id = v1["agent_id"]
-    result = evaluate(grace, agent_id, 1)
-    assert (result["status"], result["agent_version"], result["case_count"]) == ("completed", 1, 2)
+    dataset = create_dataset(grace, agent_id)
+    failing = score(grace, dataset, 1, {"taxi": "travel", "lunch": "travel"})
+    assert summary(failing) == ("failed", 1, 2, 1, 1, "0.5000")
 
     policy = {
-        "name": unique("MCP needs approval"),
+        "name": unique("MCP needs a passing evaluation"),
         "action": "agent.distribute",
         "scope": "mcp",
+        "require_passing_evaluation": True,
+        "evaluation_suite_id": dataset["id"],
         "enabled": True,
     }
     expect(ada.call("governance", "createPolicy", json=policy), 201)
@@ -70,21 +91,46 @@ def test_only_the_approved_exact_version_is_exposed_over_local_mcp(
     approval = expect(grace.call("governance", "createApproval", json=request), 201)
     assert approval["status"] == "pending"
     decision = {"decision": "approved", "note": "Synthetic review"}
-    own = grace.call(
-        "governance", "decideApproval", path={"approval_id": approval["id"]}, json=decision
-    )
+    path = {"approval_id": approval["id"]}
+    own = grace.call("governance", "decideApproval", path=path, json=decision)
     assert error(own) == (403, "forbidden"), "requesters must not approve their own request"
-    decided = expect(
-        ada.call(
-            "governance", "decideApproval", path={"approval_id": approval["id"]}, json=decision
-        ),
-        200,
-    )
-    assert (decided["status"], decided["decided_by"], decided["agent_version"]) == (
+
+    def blocked_by_failure() -> tuple[tuple[int, str], list[str]] | None:
+        response = ada.call("governance", "decideApproval", path=path, json=decision)
+        outcome = (error(response), issues(response))
+        return outcome if outcome[1] == ["evaluation_failed"] else None
+
+    assert eventually(blocked_by_failure) == ((412, "precondition_failed"), ["evaluation_failed"])
+    passing = score(grace, dataset, 1, {"taxi": "travel", "lunch": "meals"})
+    assert summary(passing) == ("passed", 1, 2, 2, 0, "1.0000")
+
+    def approved() -> dict[str, Any] | None:
+        response = ada.call("governance", "decideApproval", path=path, json=decision)
+        return expect(response, 200) if response.status_code == 200 else None
+
+    decided = eventually(approved)
+    assert (
+        decided["status"],
+        decided["decided_by"],
+        decided["agent_version"],
+        decided["digest"],
+    ) == (
         "approved",
         user_id(ADA),
         1,
+        v1["digest"],
     )
+    evidence = {
+        key: decided["evaluation"][key]
+        for key in ("evaluation_id", "suite_id", "outcome", "passed", "failed")
+    }
+    assert evidence == {
+        "evaluation_id": passing["id"],
+        "suite_id": dataset["id"],
+        "outcome": "passed",
+        "passed": 2,
+        "failed": 0,
+    }
 
     exposed = expect(grace.call("distribution", "createExposure", json=exposure(agent_id, 1)), 201)
     v2 = publish_revision(grace, v1["draft_id"], "Answer with the category in capitals.")

@@ -18,7 +18,7 @@ uv run ruff format --check . && uv run ruff check . && uv run mypy src && uv run
 | `uv run agentos-tests-contracts` | `contracts/`: every `module.yaml` against the schema and brief rules, Compose consistency, event examples against schema + envelope, OpenAPI parse/lint/compatibility, live FastAPI schema vs reviewed contract, no cross-module imports, required project files, catalog | Docker for the Compose model; a running project (`AGENTOS_TEST_PROJECT`) for live schemas |
 | `uv run agentos-tests-integration` | `integration/`: the five brief workflows and licensing rules through the gateway | Docker Compose 2.30+, the modules |
 | `uv run agentos-tests-resilience` | `resilience/`: stopped consumer catch-up, broker outage + outbox, duplicate delivery, crash between commit and ack, on real NATS and PostgreSQL | Docker |
-| `uv run agentos-tests-deployment` | `deployment/`: `docker compose config`, boot Core / each profile / all profiles, progressive release, single-service restart, cross-database denial | Docker Compose 2.30+ |
+| `uv run agentos-tests-deployment` | `deployment/`: `docker compose config`, boot Core / each profile / all profiles, progressive release (a profile added to a running stack creates only its containers; its worker connects to NATS), single-service restart, cross-database denial | Docker Compose 2.30+ |
 | `uv run agentos-tests-e2e` | `e2e/`: Playwright accessibility and layout checks; journeys once `frontend/` lands | Chromium; `AGENTOS_TEST_UI_URL` for the app |
 
 Each entry point forwards extra arguments to pytest, for example

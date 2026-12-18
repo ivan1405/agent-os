@@ -4,6 +4,7 @@ Operations on modules whose contracts are not on integration yet use the operati
 `gateway.operation` fails with a pointer to this file when a reviewed contract differs.
 """
 
+import uuid
 from typing import Any
 
 from agentos_tests.gateway import Client, eventually, expect, tenant_id
@@ -207,36 +208,53 @@ def run_to_completion(user: Client, agent_id: str, version: int, text: str) -> d
     return eventually(finished)
 
 
-def evaluate(builder: Client, agent_id: str, version: int) -> dict[str, Any]:
-    """Run a two-case synthetic suite against one exact version and wait for the result."""
-    suite = expect(
+EXPENSE_CASES = {"taxi": ("Taxi receipt 12.50", "travel"), "lunch": ("Team lunch 48.00", "meals")}
+
+
+def create_dataset(builder: Client, agent_id: str) -> dict[str, Any]:
+    """A two-case exact_match@1 dataset; returns its id and the case id per case name."""
+    dataset = expect(
         builder.call(
             "evaluations",
-            "createSuite",
+            "createDataset",
+            json={"agent_id": agent_id, "name": f"Expense categories {uuid.uuid4().hex[:8]}"},
+        ),
+        201,
+    )
+    cases = {}
+    for name, (text, expected) in EXPENSE_CASES.items():
+        check = {"kind": "exact_match", "version": 1, "spec": {"expected": expected, "trim": True}}
+        case = expect(
+            builder.call(
+                "evaluations",
+                "addCase",
+                path={"dataset_id": dataset["id"]},
+                json={"name": name, "input": {"text": text}, "check": check},
+            ),
+            201,
+        )
+        cases[name] = case["id"]
+    return {"id": dataset["id"], "cases": cases}
+
+
+def score(
+    builder: Client, dataset: dict[str, Any], version: int, outputs: dict[str, str]
+) -> dict[str, Any]:
+    """Score supplied outputs (by case name) for one exact version; the run finishes synchronously."""
+    run: dict[str, Any] = expect(
+        builder.call(
+            "evaluations",
+            "createRun",
             json={
-                "name": f"Expense categories {agent_id[:8]}",
-                "agent_id": agent_id,
-                "cases": [
-                    {"id": "taxi", "input": {"text": "Taxi receipt 12.50"}},
-                    {"id": "lunch", "input": {"text": "Team lunch 48.00"}},
+                "dataset_id": dataset["id"],
+                "agent_version": version,
+                "mode": "supplied",
+                "outputs": [
+                    {"case_id": dataset["cases"][name], "output": text}
+                    for name, text in outputs.items()
                 ],
             },
         ),
         201,
     )
-    started = expect(
-        builder.call(
-            "evaluations",
-            "startEvaluation",
-            json={"suite_id": suite["id"], "agent_id": agent_id, "agent_version": version},
-        ),
-        202,
-    )
-
-    def completed() -> dict[str, Any] | None:
-        body: dict[str, Any] = expect(
-            builder.call("evaluations", "getEvaluation", path={"evaluation_id": started["id"]}), 200
-        )
-        return body if body["status"] in ("completed", "failed") else None
-
-    return eventually(completed, within=120)
+    return run

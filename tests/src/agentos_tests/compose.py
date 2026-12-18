@@ -135,6 +135,10 @@ class ComposeProject:
         output = self.run("config", "--services", profiles=profiles).stdout
         return {line.strip() for line in output.splitlines() if line.strip()}
 
+    def build(self, profiles: Iterable[str] = ()) -> None:
+        """Build images ahead of a release, so `up(build=False)` only creates containers."""
+        self.run("build", profiles=profiles, timeout=1800)
+
     def up(
         self,
         profiles: Iterable[str] = (),
