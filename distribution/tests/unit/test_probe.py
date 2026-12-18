@@ -1,8 +1,17 @@
+import asyncio
+import socket
+from typing import Any
 from uuid import UUID, uuid4
 
 import httpx2
+import pytest
 
-from agentos_distribution.adapters.mcp_probe import McpConnectionProbe, _lists, _reason
+from agentos_distribution.adapters.mcp_probe import (
+    McpConnectionProbe,
+    _lists,
+    _public_address_problem,
+    _reason,
+)
 
 AGENT = UUID("7c1e2d3f-0a1b-4c2d-8e3f-4a5b6c7d8e01")
 
@@ -47,3 +56,21 @@ async def test_external_probe_refuses_hosts_that_resolve_to_private_addresses() 
         (),
         False,
     )
+
+
+async def test_public_check_resolves_the_host_the_http_client_will_use(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    resolved: list[tuple[str, int]] = []
+
+    async def resolve(host: str, port: int, **_: Any) -> list[Any]:
+        resolved.append((host, port))
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", port))]
+
+    monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", resolve)
+    assert await _public_address_problem("https://straße.de:8443/mcp/v1") is None
+    assert resolved == [("xn--strae-oqa.de", 8443)]
+
+
+async def test_public_check_reports_unencodable_hosts_as_unreachable() -> None:
+    assert await _public_address_problem("https://a..example.com/mcp/v1") == "unreachable"
