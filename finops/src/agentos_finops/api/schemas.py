@@ -79,7 +79,7 @@ class CostGroupOut(_Out):
     records: int
     estimated_records: int
     provider_reported_records: int
-    unpriced_records: int
+    missing_rate_records: int
     costs: list[CurrencyCost]
     tokens: TokenTotals
 
@@ -238,7 +238,7 @@ class BudgetStatusOut(_Out):
     remaining: AmountText
     utilization_percent: AmountText
     crossed_thresholds: list[int]
-    unpriced_records: int
+    missing_rate_records: int
     other_currency_records: int
     warnings: list[BudgetWarningOut]
 

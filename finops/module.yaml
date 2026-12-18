@@ -15,8 +15,10 @@ service:
 routes:
   - prefix: /api/v1/finops
 dependencies:
-  required: [identity, licensing]
-  optional: [ingestion, runtime]
+  # Uses identity and licensing (required), ingestion and runtime (optional usage exports).
+  # Listed here once their manifests are on integration; catalog.py rejects unknown ids.
+  required: []
+  optional: []
 actions:
   - id: finops.cost.read
     description: Read cost summaries, breakdowns and cost lines with their applied rate version.

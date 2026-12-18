@@ -161,7 +161,7 @@ def _group_out(group: costs.CostGroup) -> CostGroupOut:
         records=group.records,
         estimated_records=group.estimated_records,
         provider_reported_records=group.provider_reported_records,
-        unpriced_records=group.unpriced_records,
+        missing_rate_records=group.missing_rate_records,
         costs=[
             CurrencyCost(
                 currency=currency,
@@ -417,7 +417,7 @@ def _budget_out(row: Row[Any], status: budgets.BudgetStatus) -> BudgetOut:
             remaining=format_decimal(status.remaining),
             utilization_percent=format_decimal(status.utilization_percent),
             crossed_thresholds=status.crossed_thresholds,
-            unpriced_records=status.unpriced_records,
+            missing_rate_records=status.missing_rate_records,
             other_currency_records=status.other_currency_records,
             warnings=[
                 BudgetWarningOut(

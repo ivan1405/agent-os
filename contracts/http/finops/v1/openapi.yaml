@@ -1874,9 +1874,9 @@ components:
             type: integer
           type: array
           title: Crossed Thresholds
-        unpriced_records:
+        missing_rate_records:
           type: integer
-          title: Unpriced Records
+          title: Missing Rate Records
         other_currency_records:
           type: integer
           title: Other Currency Records
@@ -1892,7 +1892,7 @@ components:
       - remaining
       - utilization_percent
       - crossed_thresholds
-      - unpriced_records
+      - missing_rate_records
       - other_currency_records
       - warnings
       title: BudgetStatusOut
@@ -1931,9 +1931,9 @@ components:
         provider_reported_records:
           type: integer
           title: Provider Reported Records
-        unpriced_records:
+        missing_rate_records:
           type: integer
-          title: Unpriced Records
+          title: Missing Rate Records
         costs:
           items:
             $ref: '#/components/schemas/CurrencyCost'
@@ -1947,7 +1947,7 @@ components:
       - records
       - estimated_records
       - provider_reported_records
-      - unpriced_records
+      - missing_rate_records
       - costs
       - tokens
       title: CostGroupOut

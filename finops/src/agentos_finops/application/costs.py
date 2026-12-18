@@ -105,7 +105,7 @@ class CostGroup:
     records: int = 0
     estimated_records: int = 0
     provider_reported_records: int = 0
-    unpriced_records: int = 0
+    missing_rate_records: int = 0
     costs: dict[str, CurrencyAmounts] = field(default_factory=dict)
     tokens: dict[str, int] = field(default_factory=lambda: dict.fromkeys(TOKEN_CATEGORIES, 0))
 
@@ -167,7 +167,7 @@ async def aggregate(
         for category in TOKEN_CATEGORIES:
             group.tokens[category] += int(row._mapping[category] or 0)
         if row.basis == "unpriced":
-            group.unpriced_records += row.records
+            group.missing_rate_records += row.records
             continue
         amounts = group.costs.setdefault(row.currency, CurrencyAmounts())
         if row.basis == "estimated":

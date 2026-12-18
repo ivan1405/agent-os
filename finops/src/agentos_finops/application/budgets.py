@@ -29,7 +29,7 @@ class BudgetStatus:
     remaining: Decimal
     utilization_percent: Decimal
     crossed_thresholds: list[int]
-    unpriced_records: int
+    missing_rate_records: int
     other_currency_records: int
     warnings: list[BudgetWarning]
 
@@ -151,7 +151,7 @@ async def budget_status(
         remaining=max(limit - spend, Decimal(0)),
         utilization_percent=utilization_percent(limit, spend),
         crossed_thresholds=crossed_thresholds(limit, spend, budget.thresholds),
-        unpriced_records=unpriced,
+        missing_rate_records=unpriced,
         other_currency_records=other_currency,
         warnings=warnings,
     )

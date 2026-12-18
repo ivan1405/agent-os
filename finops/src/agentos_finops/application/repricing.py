@@ -111,7 +111,7 @@ async def reprice(
             }
             for currency in currencies
         },
-        "unpriced_records": {"before": unpriced_before, "after": unpriced_after},
+        "missing_rate_records": {"before": unpriced_before, "after": unpriced_after},
     }
     record = (
         await conn.execute(

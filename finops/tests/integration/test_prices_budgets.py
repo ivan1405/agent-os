@@ -73,7 +73,7 @@ async def test_price_change_keeps_applied_version_until_audited_repricing(
     assert (audit["examined"], audit["changed"]) == (2, 1)
     assert audit["totals"] == {
         "currencies": {"USD": {"before": "0.01", "after": "0.012"}},
-        "unpriced_records": {"before": 0, "after": 0},
+        "missing_rate_records": {"before": 0, "after": 0},
     }
     line = await get_json(api, f"/cost-lines/{first}", headers())
     assert (line["amount"], line["rate_version"], line["repricing_id"]) == (
@@ -133,7 +133,7 @@ async def test_unknown_rates_are_counted_not_guessed_until_priced(
     await consumer.handle(usage_event(usage_id="u-cache", cache_read=4000, cache_write=2000))
     summary = await december_summary(api, headers())
     assert summary["totals"]["costs"] == []
-    assert (summary["totals"]["records"], summary["totals"]["unpriced_records"]) == (2, 2)
+    assert (summary["totals"]["records"], summary["totals"]["missing_rate_records"]) == (2, 2)
     reasons = await get_json(api, "/cost-lines", headers(), basis="unpriced", **DECEMBER)
     assert sorted((i["usage_id"], i["unpriced_reason"]) for i in reasons["items"]) == [
         ("u-cache", "no_rate:cache_read"),
@@ -167,7 +167,7 @@ async def test_unknown_rates_are_counted_not_guessed_until_priced(
     }
     summary = await december_summary(api, headers())
     assert summary["totals"]["costs"][0]["total"] == "0.0098"
-    assert summary["totals"]["unpriced_records"] == 1
+    assert summary["totals"]["missing_rate_records"] == 1
 
 
 async def test_provider_reported_cost_is_kept_apart_from_estimates(
@@ -344,7 +344,7 @@ async def test_breakdowns_drill_down_and_tenant_isolation(
         response = await api.get(f"/api/v1/finops{path}", headers=b_headers)
         assert (response.status_code, response.json()["error"]["code"]) == (404, "not_found")
     b_summary = await december_summary(api, b_headers)
-    assert (b_summary["totals"]["records"], b_summary["totals"]["unpriced_records"]) == (1, 1)
+    assert (b_summary["totals"]["records"], b_summary["totals"]["missing_rate_records"]) == (1, 1)
     window = await api.get(
         "/api/v1/finops/summary",
         headers=headers(),
