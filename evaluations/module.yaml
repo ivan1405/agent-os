@@ -15,7 +15,7 @@ routes:
   - prefix: /api/v1/evaluations
 dependencies:
   required: [identity, licensing]
-  optional: []
+  optional: [runtime]
 entitlement: evaluations
 actions:
   - id: evaluations.dataset.read
