@@ -1,0 +1,64 @@
+[project]
+name = "agentos-studio"
+version = "0.1.0"
+description = "Authoring of native agents: drafts, validation, optimistic concurrency and publishing to the registry."
+requires-python = ">=3.13"
+dependencies = [
+    "agentos-auth",
+    "agentos-service-kit",
+    "alembic>=1.14,<2",
+    "fastapi>=0.115,<1",
+    "httpx>=0.28,<1",
+    "jsonschema>=4.23,<5",
+    "psycopg[binary]>=3.2,<4",
+    "pydantic>=2.9,<3",
+    "sqlalchemy[asyncio]>=2.0.36,<3",
+    "uvicorn>=0.32,<1",
+]
+
+[project.scripts]
+agentos-studio = "agentos_studio.cli:main"
+
+[tool.uv.sources]
+agentos-auth = { path = "../packages/auth" }
+agentos-service-kit = { path = "../packages/service-kit" }
+
+[build-system]
+requires = ["uv_build>=0.13,<0.14"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "cryptography>=44",
+    "mypy>=1.13",
+    "pyjwt[crypto]>=2.10,<3",
+    "pytest>=8.3",
+    "pytest-asyncio>=0.25",
+    "ruff>=0.8",
+    "types-jsonschema>=4.23",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "S", "ASYNC", "RUF"]
+ignore = ["S101", "E501", "B008"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S105", "S106", "S603", "S607"]
+
+[tool.mypy]
+strict = true
+python_version = "3.13"
+
+[[tool.mypy.overrides]]
+module = ["alembic.*"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+markers = ["integration: needs AGENTOS_TEST_DATABASE_URL (PostgreSQL)"]

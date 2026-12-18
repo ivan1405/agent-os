@@ -1,0 +1,45 @@
+schema_version: 1
+id: studio
+name: Studio
+kind: optional
+profile: studio
+entitlement: studio
+version: 0.1.0
+description: >-
+  Authoring of native agents: drafts (name, instructions, model, approved tools, input schema and
+  test inputs) with validation and ETag/If-Match concurrency, publishing immutable snapshots to
+  the registry, and reverting by publishing an earlier snapshot as a new version.
+service:
+  host: studio
+  port: 8000
+  health: /health/ready
+  database: true
+  worker: false
+routes:
+  - prefix: /api/v1/studio
+# registry (Core) is added to `required` once its manifest is on integration; until then
+# catalog.py rejects unknown module ids. Only publish and revert call the registry (503 while it
+# is unreachable); drafts keep working. Studio never calls runtime.
+dependencies:
+  required: []
+  optional: []
+actions:
+  - id: studio.draft.read
+    min_role: builder
+    licensed: true
+    description: List and read drafts, their validation problems and published versions.
+  - id: studio.draft.write
+    min_role: builder
+    licensed: true
+    description: Create drafts and edit them (If-Match required).
+  - id: studio.draft.publish
+    min_role: builder
+    licensed: true
+    description: Publish a draft, or revert to an earlier version by publishing it again.
+events:
+  publishes: []
+  consumes: []
+ui:
+  feature: studio
+  label: Studio
+  group: Build
