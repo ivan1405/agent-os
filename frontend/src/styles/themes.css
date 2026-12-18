@@ -1,0 +1,182 @@
+/*
+ * Agent OS design directions as data. Components only use the semantic tokens below (through the
+ * Tailwind utilities declared in index.css); a theme is a value set, never component code.
+ *   a  Parser navy      light surfaces, navy sidebar, Parser red accent
+ *   b  Operator dark    dense dark console, blue accent, monospace numbers
+ *   c  Quiet workspace  neutral light, card-first discovery, teal accent
+ * The default is DEFAULT_THEME in themes.ts.
+ */
+
+:root,
+[data-theme="a"] {
+  --scheme: light;
+  --bg: #f5f8fa;
+  --surface: #ffffff;
+  --surface-2: #f7f9fb;
+  --line: #dce4e9;
+  --line-soft: #e9eff3;
+  --fg: #012542;
+  --fg-2: #4b657b;
+  --muted: #5a6f82;
+  --accent: #d4373a;
+  --accent-hover: #b92f32;
+  --accent-fg: #ffffff;
+  --accent-soft: #fdf1f1;
+  --accent-text: #c93639;
+  --focus: #c93639;
+  --brand: #fa424d;
+  --nav-bg: #012542;
+  --nav-fg: #c3d1dd;
+  --nav-muted: #8ba3b8;
+  --nav-line: #23476a;
+  --nav-hover: rgb(255 255 255 / 0.05);
+  --nav-active-bg: rgb(255 255 255 / 0.09);
+  --nav-active-fg: #ffffff;
+  --nav-active-bar: #fa424d;
+  --nav-active-ring: transparent;
+  --nav-focus: #ffffff;
+  --tenant-mark-bg: #d4373a;
+  --tenant-mark-fg: #ffffff;
+  --topbar-bg: #ffffff;
+  --ok-fg: #1f6b4a;
+  --ok-bg: #eef8f2;
+  --ok-line: #9fd0b6;
+  --warn-fg: #7a4b00;
+  --warn-bg: #fff6e3;
+  --warn-line: #e8c77f;
+  --bad-fg: #a82a2d;
+  --bad-bg: #fdf1f1;
+  --bad-line: #e9b8b9;
+  --neutral-fg: #4b657b;
+  --neutral-bg: #f1f5f8;
+  --neutral-line: #cfdae3;
+  --series-1: #e44144;
+  --series-2: #516c83;
+  --series-3: #a3bbce;
+  --grid: #e9eff3;
+  --overlay: rgb(1 37 66 / 0.45);
+  --shadow-pop: 0 10px 30px rgb(1 37 66 / 0.16);
+  --ui-radius: 6px;
+  --ui-radius-lg: 8px;
+  --typeface-ui: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+  --typeface-code: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --typeface-num: var(--typeface-ui);
+  --num-size: 1em;
+  --row-py: 11px;
+  --cell-px: 12px;
+  --page-gap: 20px;
+}
+
+[data-theme="b"] {
+  --scheme: dark;
+  --bg: #0b0e14;
+  --surface: #11151e;
+  --surface-2: #161b26;
+  --line: #232b3a;
+  --line-soft: #1b2230;
+  --fg: #e6eaf2;
+  --fg-2: #a7b0c0;
+  --muted: #8590a3;
+  --accent: #5b8cff;
+  --accent-hover: #7aa2ff;
+  --accent-fg: #0b0e14;
+  --accent-soft: rgb(91 140 255 / 0.12);
+  --accent-text: #7aa2ff;
+  --focus: #7aa2ff;
+  --brand: #fa424d;
+  --nav-bg: #0b0e14;
+  --nav-fg: #a7b0c0;
+  --nav-muted: #7a869a;
+  --nav-line: #1b2230;
+  --nav-hover: #12161f;
+  --nav-active-bg: #161b26;
+  --nav-active-fg: #ffffff;
+  --nav-active-bar: #5b8cff;
+  --nav-active-ring: transparent;
+  --nav-focus: #7aa2ff;
+  --tenant-mark-bg: #5b8cff;
+  --tenant-mark-fg: #0b0e14;
+  --topbar-bg: #0b0e14;
+  --ok-fg: #6fd3a0;
+  --ok-bg: rgb(52 168 108 / 0.12);
+  --ok-line: rgb(111 211 160 / 0.3);
+  --warn-fg: #f2c46d;
+  --warn-bg: rgb(242 196 109 / 0.1);
+  --warn-line: rgb(242 196 109 / 0.3);
+  --bad-fg: #ff8a8a;
+  --bad-bg: rgb(255 107 107 / 0.1);
+  --bad-line: rgb(255 138 138 / 0.3);
+  --neutral-fg: #a7b0c0;
+  --neutral-bg: #1b2230;
+  --neutral-line: #2a3344;
+  --series-1: #5b8cff;
+  --series-2: #8b97ad;
+  --series-3: #3c4658;
+  --grid: #1b2230;
+  --overlay: rgb(0 0 0 / 0.6);
+  --shadow-pop: 0 12px 32px rgb(0 0 0 / 0.5);
+  --ui-radius: 6px;
+  --ui-radius-lg: 8px;
+  --typeface-num: var(--typeface-code);
+  --num-size: 0.93em;
+  --row-py: 9px;
+  --cell-px: 12px;
+  --page-gap: 16px;
+}
+
+[data-theme="c"] {
+  --scheme: light;
+  --bg: #ffffff;
+  --surface: #ffffff;
+  --surface-2: #fafafa;
+  --line: #e4e4e7;
+  --line-soft: #f0f0f2;
+  --fg: #18181b;
+  --fg-2: #52525b;
+  --muted: #6b6b74;
+  --accent: #0f766e;
+  --accent-hover: #115e59;
+  --accent-fg: #ffffff;
+  --accent-soft: #effaf8;
+  --accent-text: #0f766e;
+  --focus: #0f766e;
+  --brand: #fa424d;
+  --nav-bg: #fafafa;
+  --nav-fg: #3f3f46;
+  --nav-muted: #6b6b74;
+  --nav-line: #e4e4e7;
+  --nav-hover: #f2f2f3;
+  --nav-active-bg: #ffffff;
+  --nav-active-fg: #18181b;
+  --nav-active-bar: transparent;
+  --nav-active-ring: #e4e4e7;
+  --nav-focus: #0f766e;
+  --tenant-mark-bg: #0f766e;
+  --tenant-mark-fg: #ffffff;
+  --topbar-bg: #ffffff;
+  --ok-fg: #166534;
+  --ok-bg: #f0fdf4;
+  --ok-line: #bbf7d0;
+  --warn-fg: #854d0e;
+  --warn-bg: #fefce8;
+  --warn-line: #fde68a;
+  --bad-fg: #991b1b;
+  --bad-bg: #fef2f2;
+  --bad-line: #fecaca;
+  --neutral-fg: #52525b;
+  --neutral-bg: #f4f4f5;
+  --neutral-line: #e4e4e7;
+  --series-1: #0f766e;
+  --series-2: #71717a;
+  --series-3: #d4d4d8;
+  --grid: #f0f0f2;
+  --overlay: rgb(24 24 27 / 0.4);
+  --shadow-pop: 0 10px 30px rgb(24 24 27 / 0.12);
+  --ui-radius: 8px;
+  --ui-radius-lg: 12px;
+  --typeface-num: var(--typeface-ui);
+  --num-size: 1em;
+  --row-py: 11px;
+  --cell-px: 12px;
+  --page-gap: 20px;
+}
