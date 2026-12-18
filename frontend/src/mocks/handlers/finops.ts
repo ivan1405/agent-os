@@ -14,6 +14,8 @@ import type {
   Overview,
   PriceVersion,
   PriceVersionInput,
+  Repricing,
+  RepricingInput,
   UsageSource,
 } from "@/features/finops/api";
 import type { MockBudget, MockUsageRecord, TenantData } from "../data/seed";
@@ -350,6 +352,45 @@ export const finopsHandlers = [
     };
     ctx.data.priceVersions.push(version);
     return HttpResponse.json(version, { status: 201 });
+  }),
+  http.post(`${API}/finops/repricings`, async ({ request }) => {
+    const ctx = await guard("finops.reprice.run");
+    if (ctx instanceof Response) return ctx;
+    const body = (await request.json()) as RepricingInput;
+    const details: Detail[] = [];
+    const from = Date.parse(body.from ?? "");
+    const until = Date.parse(body.until ?? "");
+    if (Number.isNaN(from)) details.push({ field: "from", issue: "Enter a date." });
+    if (Number.isNaN(until)) details.push({ field: "until", issue: "Enter a date." });
+    else if (until <= from)
+      details.push({ field: "until", issue: "Choose an end after the start." });
+    if ((body.reason ?? "").trim().length < 3)
+      details.push({ field: "reason", issue: "Enter a reason of at least 3 characters." });
+    if (details.length)
+      return errorResponse(422, "validation_failed", "Check the repricing.", details);
+    const examined = ctx.data.usage.filter((r) => {
+      const at = Date.parse(r.occurred_at);
+      return (
+        at >= from &&
+        at < until &&
+        (!body.provider || r.provider === body.provider) &&
+        (!body.model || r.model === body.model)
+      );
+    }).length;
+    const repricing: Repricing = {
+      id: crypto.randomUUID(),
+      requested_by: ctx.userId,
+      reason: body.reason.trim(),
+      from: new Date(from).toISOString(),
+      until: new Date(until).toISOString(),
+      provider: body.provider ?? null,
+      model: body.model ?? null,
+      examined,
+      changed: 0,
+      totals: {},
+      created_at: new Date().toISOString(),
+    };
+    return HttpResponse.json(repricing, { status: 201 });
   }),
   http.get(`${API}/finops/budgets`, async ({ request }) => {
     const ctx = await guard("finops.budget.read");
