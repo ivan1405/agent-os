@@ -367,8 +367,155 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorOut'
+  /api/v1/tenants/current/approval-requirements:
+    get:
+      tags:
+      - tenants
+      summary: Actions that require a governance approval in the active tenant
+      operationId: read_approval_requirements_api_v1_tenants_current_approval_requirements_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApprovalRequirementsOut'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorOut'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorOut'
+    put:
+      tags:
+      - tenants
+      summary: Replace the actions that require a governance approval in the active
+        tenant
+      operationId: update_approval_requirements_api_v1_tenants_current_approval_requirements_put
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApprovalRequirementsUpdate'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApprovalRequirementsOut'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorOut'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorOut'
+        '422':
+          description: Unprocessable Content
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorOut'
+  /internal/v1/tenants/{tenant_id}/approval-requirements:
+    get:
+      tags:
+      - internal
+      summary: A tenant's approval requirements, for governance and the modules it
+        gates
+      operationId: tenant_approval_requirements_internal_v1_tenants__tenant_id__approval_requirements_get
+      parameters:
+      - name: tenant_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Tenant Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApprovalRequirementsOut'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorOut'
+          description: Unauthorized
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorOut'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorOut'
+          description: Not Found
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
 components:
   schemas:
+    ApprovalRequirementsOut:
+      properties:
+        tenant_id:
+          type: string
+          format: uuid
+          title: Tenant Id
+        required_actions:
+          items:
+            type: string
+            enum:
+            - agent.distribute
+            - agent.execute
+            - agent.list
+          type: array
+          title: Required Actions
+      type: object
+      required:
+      - tenant_id
+      - required_actions
+      title: ApprovalRequirementsOut
+      description: Actions that need a governance approval in this tenant (brief section
+        6).
+    ApprovalRequirementsUpdate:
+      properties:
+        required_actions:
+          items:
+            type: string
+            enum:
+            - agent.distribute
+            - agent.execute
+            - agent.list
+          type: array
+          maxItems: 3
+          title: Required Actions
+      additionalProperties: false
+      type: object
+      required:
+      - required_actions
+      title: ApprovalRequirementsUpdate
     ErrorDetail:
       properties:
         field:

@@ -17,6 +17,8 @@ from agentos_identity.api.cookies import (
     set_session_cookies,
 )
 from agentos_identity.api.schemas import (
+    ApprovalRequirementsOut,
+    ApprovalRequirementsUpdate,
     ErrorOut,
     Jwks,
     LoginRequest,
@@ -38,6 +40,8 @@ from agentos_identity.application.admin import Administration
 from agentos_identity.application.auth import AuthService, IssuedTokens
 from agentos_identity.application.service_tokens import ServiceTokenService
 from agentos_identity.domain.models import Member, Membership, User
+
+APPROVAL_CALLERS = frozenset({"distribution", "governance", "marketplace", "registry", "runtime"})
 
 
 @dataclass(frozen=True)
@@ -111,6 +115,9 @@ def build_router(auth: Auth) -> APIRouter:
     member_reader = Annotated[Principal, Depends(auth.require("identity.members.read"))]
     member_manager = Annotated[Principal, Depends(auth.require("identity.members.manage"))]
     tenant_reader = Annotated[Principal, Depends(auth.require("identity.tenants.read"))]
+    approvals_reader = Annotated[Principal, Depends(auth.require("identity.approvals.read"))]
+    approvals_manager = Annotated[Principal, Depends(auth.require("identity.approvals.manage"))]
+    approval_callers = Annotated[Principal, Depends(auth.require_service(APPROVAL_CALLERS))]
 
     @router.post(
         "/api/v1/auth/login",
@@ -264,5 +271,49 @@ def build_router(auth: Auth) -> APIRouter:
     async def service_tokens(body: ServiceTokenRequest, services: ServicesDep) -> ServiceTokenOut:
         token, expires_in = services.service_tokens.issue(body.service_id, body.secret)
         return ServiceTokenOut(access_token=token, expires_in=expires_in)
+
+    @router.get(
+        "/api/v1/tenants/current/approval-requirements",
+        tags=["tenants"],
+        summary="Actions that require a governance approval in the active tenant",
+        responses=errors(401, 403),
+    )
+    async def read_approval_requirements(
+        principal: approvals_reader, services: ServicesDep
+    ) -> ApprovalRequirementsOut:
+        tenant_id, actions = await services.admin.approval_requirements(principal)
+        return ApprovalRequirementsOut.model_validate(
+            {"tenant_id": tenant_id, "required_actions": actions}
+        )
+
+    @router.put(
+        "/api/v1/tenants/current/approval-requirements",
+        tags=["tenants"],
+        summary="Replace the actions that require a governance approval in the active tenant",
+        responses=errors(401, 403, 422),
+    )
+    async def update_approval_requirements(
+        body: ApprovalRequirementsUpdate, principal: approvals_manager, services: ServicesDep
+    ) -> ApprovalRequirementsOut:
+        tenant_id, actions = await services.admin.set_approval_requirements(
+            principal, body.required_actions
+        )
+        return ApprovalRequirementsOut.model_validate(
+            {"tenant_id": tenant_id, "required_actions": actions}
+        )
+
+    @router.get(
+        "/internal/v1/tenants/{tenant_id}/approval-requirements",
+        tags=["internal"],
+        summary="A tenant's approval requirements, for governance and the modules it gates",
+        responses=errors(401, 403, 404),
+    )
+    async def tenant_approval_requirements(
+        tenant_id: UUID, _: approval_callers, services: ServicesDep
+    ) -> ApprovalRequirementsOut:
+        actions = await services.admin.tenant_approval_requirements(tenant_id)
+        return ApprovalRequirementsOut.model_validate(
+            {"tenant_id": tenant_id, "required_actions": actions}
+        )
 
     return router

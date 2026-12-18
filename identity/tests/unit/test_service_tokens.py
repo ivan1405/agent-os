@@ -17,7 +17,7 @@ from tests.conftest import write_service_clients
 
 def test_verify_against_sha256_digests(secrets_dir: Path) -> None:
     clients = ServiceClients(secrets_dir / "service_clients.json")
-    assert clients.known() == frozenset({"licensing", "api-gateway"})
+    assert clients.known() == frozenset({"licensing", "api-gateway", "governance"})
     assert clients.verify("licensing", "licensing-test-secret") is True
     assert clients.verify("licensing", "gateway-test-secret") is False
     assert clients.verify("registry", "licensing-test-secret") is False

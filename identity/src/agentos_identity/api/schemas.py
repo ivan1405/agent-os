@@ -5,6 +5,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field
 
 Role = Literal["viewer", "builder", "admin"]
+ApprovableAction = Literal["agent.distribute", "agent.execute", "agent.list"]
 
 
 class Request(BaseModel):
@@ -128,3 +129,14 @@ class ErrorInfo(BaseModel):
 
 class ErrorOut(BaseModel):
     error: ErrorInfo
+
+
+class ApprovalRequirementsUpdate(Request):
+    required_actions: list[ApprovableAction] = Field(max_length=3)
+
+
+class ApprovalRequirementsOut(BaseModel):
+    """Actions that need a governance approval in this tenant (brief section 6)."""
+
+    tenant_id: UUID
+    required_actions: list[ApprovableAction]

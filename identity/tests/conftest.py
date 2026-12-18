@@ -12,7 +12,11 @@ MANIFEST = MODULE_ROOT / "module.yaml"
 DEV_ACCOUNTS = REPO_ROOT / "contracts/auth/dev-accounts.json"
 CLAIMS_SCHEMA = REPO_ROOT / "contracts/auth/claims.schema.json"
 
-SERVICE_SECRETS = {"licensing": "licensing-test-secret", "api-gateway": "gateway-test-secret"}
+SERVICE_SECRETS = {
+    "licensing": "licensing-test-secret",
+    "api-gateway": "gateway-test-secret",
+    "governance": "governance-test-secret",
+}
 
 
 def pem(key: Ed25519PrivateKey) -> str:

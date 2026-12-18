@@ -38,6 +38,7 @@ def test_migrations_match_the_model_and_downgrade(empty_database: URL) -> None:
             assert diff == []
             assert sorted(inspect(conn).get_table_names()) == [
                 "alembic_version",
+                "approval_requirements",
                 "memberships",
                 "refresh_tokens",
                 "sessions",

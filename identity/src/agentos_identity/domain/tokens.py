@@ -27,15 +27,14 @@ def access_claims(
         "aud": AUDIENCE,
         "typ": "access",
         "sub": str(user_id),
+        "tid": str(tenant_id) if tenant_id is not None else None,
+        "role": role,
         "op": platform_operator,
         "sid": str(session_id),
         "iat": issued_at,
         "exp": issued_at + ttl_seconds,
         "jti": token_id,
     }
-    if tenant_id is not None:
-        claims["tid"] = str(tenant_id)
-        claims["role"] = role
     return claims
 
 

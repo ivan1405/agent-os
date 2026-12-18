@@ -26,10 +26,12 @@ def test_public_paths_stay_under_manifest_prefixes() -> None:
         "/api/v1/identity/members/{user_id}",
         "/api/v1/identity/tenants",
         "/api/v1/me",
+        "/api/v1/tenants/current/approval-requirements",
     ]
     for path in public:
         assert any(path == prefix or path.startswith(prefix + "/") for prefix in prefixes), path
     assert sorted(path for path in paths if path.startswith("/internal/")) == [
         "/internal/v1/jwks",
         "/internal/v1/service-tokens",
+        "/internal/v1/tenants/{tenant_id}/approval-requirements",
     ]

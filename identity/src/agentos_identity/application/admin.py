@@ -1,4 +1,6 @@
+from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from uuid import UUID
 
 from agentos_auth import Principal
@@ -69,3 +71,25 @@ class Administration:
         if len(rows) > limit:
             next_cursor = self._cursors.encode("tenants", [items[-1].slug])
         return Page(items, next_cursor)
+
+    async def approval_requirements(self, principal: Principal) -> tuple[UUID, list[str]]:
+        tenant_id = _tenant(principal)
+        async with self._store.transaction() as tx:
+            return tenant_id, sorted(await tx.approval_requirements(tenant_id))
+
+    async def set_approval_requirements(
+        self, principal: Principal, actions: Sequence[str]
+    ) -> tuple[UUID, list[str]]:
+        tenant_id = _tenant(principal)
+        canonical = sorted(set(actions))
+        async with self._store.transaction() as tx:
+            await tx.set_approval_requirements(
+                tenant_id, canonical, principal.user_id, datetime.now(UTC)
+            )
+        return tenant_id, canonical
+
+    async def tenant_approval_requirements(self, tenant_id: UUID) -> list[str]:
+        async with self._store.transaction() as tx:
+            if not await tx.tenant_exists(tenant_id):
+                raise ApiError(404, "not_found", "Tenant not found.")
+            return sorted(await tx.approval_requirements(tenant_id))

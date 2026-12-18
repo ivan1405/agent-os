@@ -12,7 +12,9 @@ from sqlalchemy import (
     Uuid,
     false,
     func,
+    text,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 
 metadata = MetaData(
     naming_convention={
@@ -92,4 +94,13 @@ refresh_tokens = Table(
     _timestamp("created_at", default=True),
     _timestamp("used_at", nullable=True),
     Index(None, "session_id"),
+)
+
+approval_requirements = Table(
+    "approval_requirements",
+    metadata,
+    Column("tenant_id", Uuid, ForeignKey("tenants.id", ondelete="CASCADE"), primary_key=True),
+    Column("required_actions", JSONB, nullable=False, server_default=text("'[]'::jsonb")),
+    _timestamp("updated_at", default=True),
+    Column("updated_by", Uuid, nullable=True),
 )

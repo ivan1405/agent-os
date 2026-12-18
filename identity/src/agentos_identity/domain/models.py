@@ -4,6 +4,7 @@ from typing import Literal
 from uuid import UUID
 
 Role = Literal["viewer", "builder", "admin"]
+ApprovableAction = Literal["agent.distribute", "agent.execute", "agent.list"]
 ROLES: tuple[Role, ...] = ("viewer", "builder", "admin")
 
 

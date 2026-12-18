@@ -16,6 +16,7 @@ routes:
     public: true
   - prefix: /api/v1/me
   - prefix: /api/v1/identity
+  - prefix: /api/v1/tenants
 dependencies:
   required: []
   optional: []
@@ -30,6 +31,12 @@ actions:
   - id: identity.tenants.read
     description: List every tenant on the platform.
     min_role: operator
+  - id: identity.approvals.read
+    description: Read which actions need a governance approval in the active tenant.
+    min_role: admin
+  - id: identity.approvals.manage
+    description: Choose which actions need a governance approval in the active tenant.
+    min_role: admin
 events:
   publishes: []
   consumes: []

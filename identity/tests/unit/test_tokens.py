@@ -88,7 +88,8 @@ async def test_operator_token_without_tenant(secrets_dir: Path) -> None:
         ttl_seconds=900,
         token_id="6c9a8f5e-0000-4000-8000-000000000002",
     )
-    assert "tid" not in claims and "role" not in claims
+    assert (claims["tid"], claims["role"]) == (None, None)
+    jsonschema.validate(claims, json.loads(CLAIMS_SCHEMA.read_text()))
     principal = await verifier(keys).verify(keys.sign(claims))
     assert (principal.tenant_id, principal.role, principal.platform_operator) == (None, None, True)
     assert principal.satisfies("operator") is True

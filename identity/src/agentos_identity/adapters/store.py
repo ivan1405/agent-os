@@ -9,6 +9,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from agentos_identity.adapters.tables import (
+    approval_requirements,
     memberships,
     refresh_tokens,
     sessions,
@@ -284,6 +285,37 @@ class IdentityTx:
             .returning(memberships.c.user_id)
         )
         return result.first() is not None
+
+    async def tenant_exists(self, tenant_id: UUID) -> bool:
+        query = select(tenants.c.id).where(tenants.c.id == tenant_id)
+        return (await self._conn.execute(query)).first() is not None
+
+    async def approval_requirements(self, tenant_id: UUID) -> list[str]:
+        row = (
+            await self._conn.execute(
+                select(approval_requirements.c.required_actions).where(
+                    approval_requirements.c.tenant_id == tenant_id
+                )
+            )
+        ).first()
+        return list(row.required_actions) if row else []
+
+    async def set_approval_requirements(
+        self, tenant_id: UUID, actions: Sequence[str], user_id: UUID, now: datetime
+    ) -> None:
+        statement = insert(approval_requirements).values(
+            tenant_id=tenant_id, required_actions=list(actions), updated_at=now, updated_by=user_id
+        )
+        await self._conn.execute(
+            statement.on_conflict_do_update(
+                index_elements=[approval_requirements.c.tenant_id],
+                set_={
+                    "required_actions": statement.excluded.required_actions,
+                    "updated_at": statement.excluded.updated_at,
+                    "updated_by": statement.excluded.updated_by,
+                },
+            )
+        )
 
 
 class IdentityStore:
