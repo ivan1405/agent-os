@@ -177,6 +177,9 @@ def test_new_public_url_invalidates_external_evidence() -> None:
         "https://agents.example.com/mcp#frag",
         "ftp://agents.example.com/mcp",
         "agents.example.com/mcp",
+        "https://[::1/mcp",
+        "https://agents.example.com:99999/mcp",
+        "https://agents.example.com:port/mcp",
     ],
 )
 def test_rejects_urls_that_are_not_public_https(url: str) -> None:

@@ -163,7 +163,13 @@ def revoked(channel: Channel, reason: str, now: datetime) -> Channel:
 
 def validate_public_url(url: str) -> str:
     """An externally reachable MCP endpoint: absolute HTTPS, no credentials, query or fragment."""
-    parts = urlsplit(url.strip())
+    try:
+        parts = urlsplit(url.strip())
+        _ = parts.port
+    except ValueError as exc:
+        raise ChannelRuleError(
+            "invalid_public_url", "The public MCP URL is not a valid URL."
+        ) from exc
     host = (parts.hostname or "").lower()
     if parts.scheme != "https" or not host:
         raise ChannelRuleError("invalid_public_url", "The public MCP URL must be an https:// URL.")
