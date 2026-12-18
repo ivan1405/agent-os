@@ -315,6 +315,11 @@ function StartRunDialog({
   const create = useCreateEvalRun();
   const toast = useToast();
   const errors = fieldErrors(create.error);
+  const unshownErrors = Object.entries(errors).filter(
+    ([field]) =>
+      !["dataset_id", "agent_version"].includes(field) &&
+      !(mode === "live" && field === "authorize_live_execution"),
+  );
 
   const template = useMemo(
     () =>
@@ -382,8 +387,19 @@ function StartRunDialog({
       }
     >
       <div className="flex flex-col gap-3">
-        {create.isError && !Object.keys(errors).length ? (
-          <InlineNotice tone="bad">{errorMessage(create.error)}</InlineNotice>
+        {create.isError && (!Object.keys(errors).length || unshownErrors.length) ? (
+          <InlineNotice tone="bad">
+            {errorMessage(create.error)}
+            {unshownErrors.length ? (
+              <ul className="mt-1 list-disc pl-5 text-xs">
+                {unshownErrors.map(([field, issue]) => (
+                  <li key={field}>
+                    <span className="code">{field}</span>: {issue}
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+          </InlineNotice>
         ) : null}
         <div className="grid gap-3 sm:grid-cols-[1fr_140px]">
           <Field label="Dataset" required error={errors.dataset_id}>
