@@ -17,8 +17,8 @@ routes:
 dependencies:
   # Uses identity and licensing (required), ingestion and runtime (optional usage exports).
   # Listed here once their manifests are on integration; catalog.py rejects unknown ids.
-  required: []
-  optional: []
+  required: [identity, licensing]
+  optional: [ingestion]
 actions:
   - id: observability.read
     description: Read session, run and usage projections, trends, metrics, freshness and coverage.

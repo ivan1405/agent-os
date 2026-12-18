@@ -4,6 +4,7 @@ import asyncio
 from collections.abc import Callable
 from datetime import datetime
 from decimal import Decimal
+from typing import Any
 from uuid import UUID
 
 import httpx
@@ -127,7 +128,9 @@ async def test_concurrent_replay_reimport_and_backfill_keep_the_total(
     job = await get_json(api, f"/backfills/{claimed}", headers())
     assert job["inserted"] + job["duplicates"] == 2
 
-    response = await api.post("/api/v1/finops/backfills", headers=headers(), json=BACKFILL_WINDOW)
+    response = await api.post(
+        "/api/v1/finops/backfills", headers=headers(), json={**BACKFILL_WINDOW, "mode": "full"}
+    )
     assert await runner.run_pending() == 1
     again = await get_json(api, f"/backfills/{response.json()['id']}", headers())
     assert (again["status"], again["inserted"], again["duplicates"]) == ("completed", 0, 2)
@@ -228,11 +231,7 @@ async def test_backfill_reports_incomplete_coverage_and_stops_without_license(
     licensing.statuses[TENANT_A] = "none"
     assert await consumer.handle(usage_event()) == "skipped"
     licensing.statuses[TENANT_A] = "active"
-    ingestion = FakeExport(
-        "ingestion",
-        {TENANT_A: [usage_data()]},
-        available_from=datetime.fromisoformat("2026-12-05T00:00:00+00:00"),
-    )
+    ingestion = FakeExport("ingestion", {TENANT_A: [usage_data()]}, complete=False)
     runtime = FakeExport("runtime", fail="unreachable")
     runner = BackfillRunner(engine, gate, [ingestion, runtime], lambda: clock[0])
     first = await api.post("/api/v1/finops/backfills", headers=headers(), json=BACKFILL_WINDOW)
@@ -249,6 +248,10 @@ async def test_backfill_reports_incomplete_coverage_and_stops_without_license(
         ("ingestion", "incomplete", None),
         ("runtime", "unavailable", "unreachable"),
     ]
+    assert (job["sources"][0]["coverage_complete"], job["sources"][0]["coverage_reasons"]) == (
+        False,
+        ["last_import_failed"],
+    )
     summary = await december_summary(api, headers())
     assert summary["freshness"]["partial"] is True
     assert summary["freshness"]["missing_sources"] == ["ingestion", "runtime"]
@@ -340,3 +343,50 @@ async def test_licensing_outage_and_bad_events_never_block_the_consumer(
     assert [tuple(row) for row in skipped] == [("licensing_unavailable", 1)]
     assert reasons == ["invalid_payload", "unexpected_producer"]
     assert lines == 0
+
+
+async def test_incremental_backfill_reads_only_usage_recorded_after_the_last_boundary(
+    api: httpx.AsyncClient,
+    engine: AsyncEngine,
+    gate: EntitlementGate,
+    headers: Callable[..., dict[str, str]],
+    licensing: FakeLicensing,
+    clock: list[datetime],
+) -> None:
+    licensing.statuses[TENANT_A] = "active"
+    await create_price(api, headers())
+    ingestion = FakeExport("ingestion", {TENANT_A: [usage_data()]})
+    runtime = FakeExport("runtime", {TENANT_A: []})
+    runner = BackfillRunner(engine, gate, [ingestion, runtime], lambda: clock[0])
+
+    async def backfill(body: dict[str, str]) -> dict[str, Any]:
+        response = await api.post("/api/v1/finops/backfills", headers=headers(), json=body)
+        assert response.status_code == 202, response.text
+        assert await runner.run_pending() == 1
+        return await get_json(api, f"/backfills/{response.json()['id']}", headers())
+
+    def sources(job: dict[str, Any]) -> list[tuple[Any, ...]]:
+        return [
+            (s["source"], s["since_boundary"], s["boundary"], s["records"], s["inserted"])
+            for s in job["sources"]
+        ]
+
+    first = await backfill(BACKFILL_WINDOW)
+    assert (first["mode"], first["status"]) == ("incremental", "completed")
+    assert sources(first) == [("ingestion", None, "1", 1, 1), ("runtime", None, "0", 0, 0)]
+
+    ingestion.records[TENANT_A].append(
+        usage_data("native:run-0002:step-1", occurred_at="2026-12-11T09:00:00Z")
+    )
+    second = await backfill(BACKFILL_WINDOW)
+    assert sources(second) == [("ingestion", "1", "2", 1, 1), ("runtime", "0", "0", 0, 0)]
+    assert [request[3] for request in ingestion.requests] == [None, "1"]
+
+    narrower = await backfill({"from": "2026-12-10T00:00:00Z", "until": "2026-12-12T00:00:00Z"})
+    assert sources(narrower)[0] == ("ingestion", "2", "2", 0, 0)
+    wider = await backfill({"from": "2026-11-01T00:00:00Z", "until": "2026-12-18T00:00:00Z"})
+    assert sources(wider)[0] == ("ingestion", None, "2", 2, 0)
+    full = await backfill({**BACKFILL_WINDOW, "mode": "full"})
+    assert (full["mode"], sources(full)[0]) == ("full", ("ingestion", None, "2", 2, 0))
+    summary = await december_summary(api, headers())
+    assert [cost["total"] for cost in summary["totals"]["costs"]] == ["0.008"]

@@ -14,7 +14,7 @@ from uuid import UUID
 from agentos_messaging import EventEnvelope, durable_name
 from agentos_messaging.outbox import claim
 from pydantic import BaseModel, ValidationError
-from sqlalchemy import func
+from sqlalchemy import and_, func
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
@@ -137,6 +137,20 @@ async def touch_telemetry(
     )
 
 
+# A later delivery of the same usage key replaces the stored record only when it reports a
+# strict subset of the missing token categories (a more complete record of the same call).
+UPGRADE_COLUMNS = (
+    "input_uncached",
+    "cache_read",
+    "cache_write",
+    "output",
+    "reasoning",
+    "missing_categories",
+    "incomplete",
+    "pricing_status",
+)
+
+
 async def store_usage(
     conn: AsyncConnection,
     tenant_id: UUID,
@@ -145,39 +159,46 @@ async def store_usage(
     via: str,
     now: datetime,
 ) -> bool:
-    """Insert keyed by (tenant_id, usage_id): replays, reimports and backfills converge."""
-    inserted = (
-        await conn.execute(
-            pg_insert(usage_records)
-            .values(
-                tenant_id=tenant_id,
-                usage_id=payload.usage_id,
-                occurred_at=payload.occurred_at,
-                source_kind=payload.source.kind,
-                producer=producer,
-                provider=payload.provider,
-                model=payload.model,
-                agent_id=payload.source.agent_id,
-                agent_version=payload.source.agent_version,
-                run_id=payload.source.run_id,
-                session_id=payload.source.session_id,
-                simulated=payload.source.simulated,
-                input_uncached=payload.tokens.input_uncached,
-                cache_read=payload.tokens.cache_read,
-                cache_write=payload.tokens.cache_write,
-                output=payload.tokens.output,
-                reasoning=payload.tokens.reasoning,
-                pricing_status=payload.pricing.status,
-                ingested_via=via,
-                received_at=now,
-            )
-            .on_conflict_do_nothing(index_elements=["tenant_id", "usage_id"])
-            .returning(usage_records.c.usage_id)
-        )
-    ).first()
-    if inserted is not None:
+    """Insert keyed by (tenant_id, usage_id): replays, reimports and backfills converge. True for
+    a new record or a completeness upgrade; unreported categories stay null, never zero."""
+    statement = pg_insert(usage_records).values(
+        tenant_id=tenant_id,
+        usage_id=payload.usage_id,
+        occurred_at=payload.occurred_at,
+        source_kind=payload.source.kind,
+        producer=producer,
+        provider=payload.provider,
+        model=payload.model,
+        agent_id=payload.source.agent_id,
+        agent_version=payload.source.agent_version,
+        run_id=payload.source.run_id,
+        session_id=payload.source.session_id,
+        simulated=payload.source.simulated,
+        input_uncached=payload.reported("input_uncached"),
+        cache_read=payload.reported("cache_read"),
+        cache_write=payload.reported("cache_write"),
+        output=payload.reported("output"),
+        reasoning=payload.reported("reasoning"),
+        missing_categories=list(payload.missing()),
+        incomplete=payload.incomplete,
+        pricing_status=payload.pricing.status,
+        ingested_via=via,
+        received_at=now,
+    )
+    excluded = statement.excluded
+    statement = statement.on_conflict_do_update(
+        index_elements=["tenant_id", "usage_id"],
+        set_={name: excluded[name] for name in UPGRADE_COLUMNS},
+        where=and_(
+            usage_records.c.missing_categories.contains(excluded.missing_categories),
+            func.cardinality(usage_records.c.missing_categories)
+            > func.cardinality(excluded.missing_categories),
+        ),
+    )
+    stored = (await conn.execute(statement.returning(usage_records.c.usage_id))).first()
+    if stored is not None:
         await touch_telemetry(conn, tenant_id, payload.source.kind, payload.occurred_at, now)
-    return inserted is not None
+    return stored is not None
 
 
 async def _store_run(

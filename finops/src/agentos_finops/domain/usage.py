@@ -1,4 +1,8 @@
-"""The parts of a usage.recorded.v1 payload FinOps needs, parsed and validated."""
+"""The parts of a usage.recorded.v1 payload FinOps needs, parsed and validated.
+
+Version 1.1: a token category is null when the source did not report it. Null is never zero:
+FinOps keeps it null and does not estimate a cost for the line (see `domain/pricing.py`).
+"""
 
 from dataclasses import dataclass
 from datetime import datetime
@@ -11,9 +15,14 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstrai
 from agentos_finops.domain.money import parse_amount
 
 SourceKind = Literal["native", "claude_code", "codex"]
+TokenCategory = Literal["input_uncached", "cache_read", "cache_write", "output", "reasoning"]
 USAGE_PRODUCERS = frozenset({"runtime", "ingestion"})
+BILLABLE_CATEGORIES: tuple[str, ...] = ("input_uncached", "cache_read", "cache_write", "output")
+CATEGORIES: tuple[str, ...] = (*BILLABLE_CATEGORIES, "reasoning")
 
 DecimalText = Annotated[str, StringConstraints(pattern=r"^-?[0-9]+(\.[0-9]{1,12})?$")]
+CurrencyCode = Annotated[str, StringConstraints(pattern=r"^[A-Z]{3}$")]
+Count = Annotated[int, Field(ge=0)]
 
 
 class _Model(BaseModel):
@@ -30,11 +39,11 @@ class UsageSource(_Model):
 
 
 class UsageTokens(_Model):
-    input_uncached: Annotated[int, Field(ge=0)]
-    cache_read: Annotated[int, Field(ge=0)]
-    cache_write: Annotated[int, Field(ge=0)]
-    output: Annotated[int, Field(ge=0)]
-    reasoning: Annotated[int, Field(ge=0)] | None = None
+    input_uncached: Count | None
+    cache_read: Count | None
+    cache_write: Count | None
+    output: Count | None
+    reasoning: Count | None = None
 
 
 class UsagePricing(_Model):
@@ -42,8 +51,11 @@ class UsagePricing(_Model):
     currency: Literal["USD"]
     rate_version: str | None = None
     estimated_cost: DecimalText | None = None
-    # Proposed additive field (contract request): cost reported by the provider itself.
-    provider_reported_cost: DecimalText | None = None
+
+
+class ProviderReportedCost(_Model):
+    amount: DecimalText
+    currency: CurrencyCode
 
 
 class UsageRecordedV1(_Model):
@@ -55,7 +67,22 @@ class UsageRecordedV1(_Model):
     provider: Annotated[str, StringConstraints(min_length=1, max_length=100)]
     model: Annotated[str, StringConstraints(min_length=1, max_length=200)]
     tokens: UsageTokens
+    missing_categories: tuple[TokenCategory, ...] = ()
+    provider_reported_cost: ProviderReportedCost | None = None
     pricing: UsagePricing
+
+    def missing(self) -> tuple[str, ...]:
+        """Categories the source did not report, in canonical order.
+
+        A billable category is missing when it is null or declared missing. Reasoning is
+        optional (a subset of output), so it is missing only when declared."""
+        declared = set(self.missing_categories)
+        return tuple(
+            category
+            for category in CATEGORIES
+            if category in declared
+            or (category != "reasoning" and getattr(self.tokens, category) is None)
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -74,19 +101,23 @@ class UsageFact:
     run_id: str | None
     session_id: str | None
     simulated: bool
-    input_uncached: int
-    cache_read: int
-    cache_write: int
-    output: int
+    input_uncached: int | None
+    cache_read: int | None
+    cache_write: int | None
+    output: int | None
     reasoning: int | None
+    missing_categories: tuple[str, ...]
     provider_reported_cost: Decimal | None
+    provider_reported_currency: str | None
     producer_rate_version: str | None
     producer_estimated_cost: Decimal | None
 
     @classmethod
     def from_payload(cls, tenant_id: UUID, producer: str, payload: UsageRecordedV1) -> "UsageFact":
-        reported = payload.pricing.provider_reported_cost
+        reported = payload.provider_reported_cost
         estimated = payload.pricing.estimated_cost
+        missing = payload.missing()
+        tokens = payload.tokens
         return cls(
             tenant_id=tenant_id,
             usage_id=payload.usage_id,
@@ -100,17 +131,22 @@ class UsageFact:
             run_id=payload.source.run_id,
             session_id=payload.source.session_id,
             simulated=payload.source.simulated,
-            input_uncached=payload.tokens.input_uncached,
-            cache_read=payload.tokens.cache_read,
-            cache_write=payload.tokens.cache_write,
-            output=payload.tokens.output,
-            reasoning=payload.tokens.reasoning,
-            provider_reported_cost=parse_amount(reported) if reported is not None else None,
+            input_uncached=None if "input_uncached" in missing else tokens.input_uncached,
+            cache_read=None if "cache_read" in missing else tokens.cache_read,
+            cache_write=None if "cache_write" in missing else tokens.cache_write,
+            output=None if "output" in missing else tokens.output,
+            reasoning=None if "reasoning" in missing else tokens.reasoning,
+            missing_categories=missing,
+            provider_reported_cost=parse_amount(reported.amount) if reported else None,
+            provider_reported_currency=reported.currency if reported else None,
             producer_rate_version=payload.pricing.rate_version,
             producer_estimated_cost=Decimal(estimated) if estimated is not None else None,
         )
 
-    def billable_tokens(self) -> dict[str, int]:
+    def missing_billable(self) -> tuple[str, ...]:
+        return tuple(c for c in BILLABLE_CATEGORIES if c in self.missing_categories)
+
+    def billable_tokens(self) -> dict[str, int | None]:
         """Token categories that carry a price. Reasoning is a subset of output and never billed twice."""
         return {
             "input_uncached": self.input_uncached,

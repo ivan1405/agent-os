@@ -5,6 +5,7 @@ from datetime import datetime
 
 import httpx
 import pytest
+from agentos_messaging import EventEnvelope
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from agentos_finops.adapters.licensing import EntitlementGate
@@ -74,6 +75,7 @@ async def test_price_change_keeps_applied_version_until_audited_repricing(
     assert audit["totals"] == {
         "currencies": {"USD": {"before": "0.01", "after": "0.012"}},
         "missing_rate_records": {"before": 0, "after": 0},
+        "missing_token_records": {"before": 0, "after": 0},
     }
     line = await get_json(api, f"/cost-lines/{first}", headers())
     assert (line["amount"], line["rate_version"], line["repricing_id"]) == (
@@ -168,6 +170,72 @@ async def test_unknown_rates_are_counted_not_guessed_until_priced(
     summary = await december_summary(api, headers())
     assert summary["totals"]["costs"][0]["total"] == "0.0098"
     assert summary["totals"]["missing_rate_records"] == 1
+
+
+async def test_unreported_token_categories_are_never_priced_as_zero(
+    api: httpx.AsyncClient,
+    consumer: UsageConsumer,
+    headers: Callable[..., dict[str, str]],
+) -> None:
+    await create_price(api, headers())
+
+    def partial(**tokens: None) -> EventEnvelope:
+        return usage_event(producer="ingestion", usage_id="u-partial", **tokens)
+
+    assert await consumer.handle(partial(cache_read=None, cache_write=None)) == "stored"
+    assert await consumer.handle(partial(cache_read=None, cache_write=None)) == "duplicate_usage"
+    line = await get_json(api, "/cost-lines/u-partial", headers())
+    assert (line["basis"], line["amount"], line["currency"], line["unpriced_reason"]) == (
+        "unpriced",
+        None,
+        None,
+        "missing_tokens:cache_read,cache_write",
+    )
+    assert line["missing_categories"] == ["cache_read", "cache_write"]
+    assert line["tokens"] == {
+        "input_uncached": 1000,
+        "cache_read": None,
+        "cache_write": None,
+        "output": 250,
+        "reasoning": None,
+    }
+    totals = (await december_summary(api, headers()))["totals"]
+    assert (
+        totals["records"],
+        totals["missing_token_records"],
+        totals["missing_rate_records"],
+        totals["costs"],
+    ) == (1, 1, 0, [])
+
+    response = await api.post(
+        "/api/v1/finops/repricings",
+        headers=headers(),
+        json={**DECEMBER, "reason": "Unreported categories stay unpriced"},
+    )
+    audit = response.json()
+    assert (response.status_code, audit["examined"], audit["changed"]) == (201, 1, 0)
+    assert audit["totals"] == {
+        "currencies": {},
+        "missing_rate_records": {"before": 0, "after": 0},
+        "missing_token_records": {"before": 1, "after": 1},
+    }
+
+    # A complete record of the same call upgrades the line; a less complete one never downgrades it.
+    assert await consumer.handle(usage_event(usage_id="u-partial")) == "stored"
+    assert await consumer.handle(partial(output=None)) == "duplicate_usage"
+    line = await get_json(api, "/cost-lines/u-partial", headers())
+    assert (line["basis"], line["amount"], line["unpriced_reason"], line["missing_categories"]) == (
+        "estimated",
+        "0.004",
+        None,
+        [],
+    )
+    totals = (await december_summary(api, headers()))["totals"]
+    assert (totals["records"], totals["missing_token_records"], totals["costs"][0]["total"]) == (
+        1,
+        0,
+        "0.004",
+    )
 
 
 async def test_provider_reported_cost_is_kept_apart_from_estimates(
