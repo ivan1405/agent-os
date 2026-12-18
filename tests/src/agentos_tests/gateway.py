@@ -66,11 +66,15 @@ class Client:
         path: dict[str, Any] | None = None,
         json: Any = None,
         params: dict[str, Any] | None = None,
+        headers: dict[str, str] | None = None,
     ) -> httpx.Response:
         method, template = operation(module, operation_id)
-        headers = (
-            {"Idempotency-Key": str(uuid.uuid4())} if method in ("POST", "PUT", "PATCH") else {}
-        )
+        headers = {
+            **(
+                {"Idempotency-Key": str(uuid.uuid4())} if method in ("POST", "PUT", "PATCH") else {}
+            ),
+            **(headers or {}),
+        }
         return self.http.request(
             method, template.format(**(path or {})), json=json, params=params, headers=headers
         )

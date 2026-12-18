@@ -5,13 +5,17 @@ Operations on modules whose contracts are not on integration yet use the operati
 """
 
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
+from decimal import Decimal
 from typing import Any
 
 from agentos_tests.gateway import Client, eventually, expect, tenant_id
 
 T0 = "2026-12-01T09:00:00Z"
 T1 = "2026-12-01T09:00:05Z"
-SYNTHETIC_RATES = {"input_uncached_per_million": "2", "output_per_million": "8"}
+SYNTHETIC_RATES = {"input_uncached": "2", "output": "8"}
+USAGE_WINDOW = {"from": "2026-12-01T00:00:00Z", "until": "2026-12-02T00:00:00Z"}
 TERMINAL = ("succeeded", "failed", "cancelled", "timed_out")
 
 
@@ -103,13 +107,45 @@ def import_sessions(admin: Client, run: str) -> dict[str, Any]:
 
 
 def grant(operator: Client, tenant: str, module: str) -> dict[str, Any]:
-    body: dict[str, Any] = expect(
-        operator.call(
-            "licensing", "createGrant", json={"tenant_id": tenant_id(tenant), "module": module}
-        ),
-        201,
+    """Make the tenant's grant for `module` active: create it, or reactivate the one a previous
+    run left revoked or suspended, so journeys can rerun on a live stack."""
+    return _activate(operator, tenant, module)[1]
+
+
+def _activate(operator: Client, tenant: str, module: str) -> tuple[bool, dict[str, Any]]:
+    created = operator.call(
+        "licensing", "createGrant", json={"tenant_id": tenant_id(tenant), "module": module}
     )
-    return body
+    if created.status_code != 409:
+        return True, expect(created, 201)
+    grants = expect(
+        operator.call("licensing", "listGrants", params={"tenant_id": tenant_id(tenant)}), 200
+    )["items"]
+    existing: dict[str, Any] = next(g for g in grants if g["entitlement"] == module)
+    if existing["status"] == "active":
+        return False, existing
+    reactivated: dict[str, Any] = expect(
+        operator.call(
+            "licensing",
+            "reactivateGrant",
+            path={"grant_id": existing["id"]},
+            json={"reason": "Synthetic test run"},
+        ),
+        200,
+    )
+    return True, reactivated
+
+
+@contextmanager
+def licensed(operator: Client, tenant: str, module: str) -> Iterator[dict[str, Any]]:
+    """`module` is licensed for the tenant inside the block; a grant this activated is revoked
+    afterwards, and one that was already active is left as it was."""
+    activated, body = _activate(operator, tenant, module)
+    try:
+        yield body
+    finally:
+        if activated:
+            revoke(operator, body["id"])
 
 
 def revoke(operator: Client, grant_id: str) -> None:
@@ -120,24 +156,36 @@ def price_model(admin: Client, run: str) -> None:
     expect(
         admin.call(
             "finops",
-            "createPriceTable",
+            "create_price_version",
             json={
+                "provider": "synthetic",
+                "model": priced_model(run),
                 "currency": "USD",
                 "effective_from": "2026-01-01T00:00:00Z",
-                "rates": [{"provider": "synthetic", "model": priced_model(run), **SYNTHETIC_RATES}],
+                "rates": SYNTHETIC_RATES,
             },
         ),
         201,
     )
 
 
-def model_cost(admin: Client, run: str) -> str | None:
-    """Estimated cost for this run's priced model, once FinOps has seen its usage."""
+def model_cost(admin: Client, run: str) -> Decimal | None:
+    """Estimated USD cost of this run's priced model, once FinOps has priced its usage."""
     response = admin.call(
-        "finops", "getCostBreakdown", params={"group_by": "model", "model": priced_model(run)}
+        "finops",
+        "get_breakdown",
+        params={"dimension": "model", "model": priced_model(run), **USAGE_WINDOW},
     )
     rows = expect(response, 200)["items"]
-    return str(rows[0]["estimated_cost"]) if rows else None
+    costs = [cost for row in rows for cost in row["costs"] if cost["currency"] == "USD"]
+    return Decimal(costs[0]["estimated"]) if costs else None
+
+
+def backfill(admin: Client, mode: str) -> dict[str, Any]:
+    body: dict[str, Any] = expect(
+        admin.call("finops", "request_backfill", json={**USAGE_WINDOW, "mode": mode}), 202
+    )
+    return body
 
 
 def publish_native(builder: Client, name: str, instructions: str) -> dict[str, Any]:
@@ -169,12 +217,16 @@ def publish_native(builder: Client, name: str, instructions: str) -> dict[str, A
 
 
 def publish_revision(builder: Client, draft_id: str, instructions: str) -> dict[str, Any]:
+    """Edit the draft (optimistic concurrency: If-Match with its current ETag) and publish it."""
+    current = builder.call("studio", "getDraft", path={"draft_id": draft_id})
+    expect(current, 200)
     expect(
         builder.call(
             "studio",
             "updateDraft",
             path={"draft_id": draft_id},
             json={"instructions": instructions},
+            headers={"If-Match": current.headers["ETag"]},
         ),
         200,
     )
