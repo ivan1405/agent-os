@@ -107,7 +107,6 @@ export const ACTIONS: Record<string, [string, Role | "operator"][]> = {
   ],
 };
 
-
 const RANK: Record<Role, number> = { viewer: 0, builder: 1, admin: 2 };
 
 export function roleIn(userId: string, tenantId: string | null): Role | null {
@@ -127,7 +126,9 @@ export function computeCapabilities(userId: string, tenantId: string | null): Ca
       kind === "core" || (tenantId !== null && activeGrant(db.grants, tenantId, id) !== null);
     // Operator actions need a platform operator; the rest need a tenant role at or above the minimum.
     const granted = (ACTIONS[id] ?? [])
-      .filter(([, min]) => (min === "operator" ? operator : role !== null && RANK[role] >= RANK[min]))
+      .filter(([, min]) =>
+        min === "operator" ? operator : role !== null && RANK[role] >= RANK[min],
+      )
       .map(([action]) => action);
     const usable = available && licensed;
     const reason = !available

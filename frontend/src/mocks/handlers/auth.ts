@@ -54,8 +54,7 @@ export const authHandlers = [
     if (!db.session) return errorResponse(401, "unauthenticated", "Sign in to continue.");
     const { tenant_id } = (await request.json()) as { tenant_id: string };
     const me = meFor(db.session.userId, tenant_id);
-    if (!me.tenant)
-      return errorResponse(403, "forbidden", "You are not a member of that tenant.");
+    if (!me.tenant) return errorResponse(403, "forbidden", "You are not a member of that tenant.");
     db.session = { ...db.session, tenantId: tenant_id };
     return HttpResponse.json(me);
   }),
