@@ -1,5 +1,6 @@
-"""Clients for sibling services' internal APIs. The paths and bodies are the shapes proposed under
-"Contract requests" in the README until registry, governance and runtime publish theirs."""
+"""Clients for sibling services' internal APIs, shaped by their contracts under contracts/http:
+identity's approval requirements, registry's internal agents, versions and access checks,
+governance's decisions and runtime's service runs."""
 
 import logging
 from typing import Any, Literal
@@ -15,23 +16,60 @@ from agentos_distribution.application.ports import (
     AgentVersion,
     DependencyUnavailableError,
     GovernanceDecision,
+    LaunchDecision,
+    OnBehalfOf,
     RunRequest,
     RunState,
+    RunStatus,
 )
 
 _log = logging.getLogger("agentos.distribution.clients")
+ANY_OBJECT: dict[str, Any] = {"type": "object"}
+"""A version without an input schema accepts any JSON object (runtime's `input`)."""
 
 
-class _AgentVersionBody(BaseModel):
+class _AgentBody(BaseModel):
+    """Registry `Agent` (`getInternalAgent`); only the fields MCP discovery shows."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    id: UUID
+    tenant_id: UUID
+    name: str
+    description: str = ""
+
+
+class _SnapshotBody(BaseModel):
+    """The snapshot also holds private instructions, which are never read."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    input_schema: dict[str, Any] | None
+
+
+class _VersionBody(BaseModel):
+    """Registry `InternalVersion` (`getInternalVersion`)."""
+
     model_config = ConfigDict(extra="ignore")
 
     agent_id: UUID
     version: int
-    name: str
-    description: str = ""
-    digest: str
+    tenant_id: UUID
     status: str
-    input_schema: dict[str, Any]
+    digest: str
+    snapshot: _SnapshotBody
+
+
+class _AccessDecisionBody(BaseModel):
+    """Registry `AccessDecision` (`checkAccess`)."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    decision: Literal["allow", "deny"]
+    reason: str = Field(max_length=64)
+    agent_id: UUID
+    version: int | None
+    digest: str | None
 
 
 DECISION_TIMEOUT = 2.0
@@ -51,24 +89,33 @@ class _RequirementsBody(BaseModel):
     required_actions: list[str]
 
 
-class _RunBody(BaseModel):
+class _RunErrorBody(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
-    run_id: str
+    code: str = Field(max_length=64)
+
+
+class _RunBody(BaseModel):
+    """Runtime `Run`. Its input and steps are never read."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    id: str
     agent_id: UUID
     agent_version: int
-    status: Literal["queued", "running", "succeeded", "failed", "cancelled", "timed_out"]
-    output: Any = None
-    error_code: str | None = None
+    status: RunStatus
+    output: dict[str, Any] | None = None
+    error: _RunErrorBody | None = None
+    error_code: str | None = Field(default=None, max_length=64)
 
     def state(self) -> RunState:
         return RunState(
-            run_id=self.run_id,
+            run_id=self.id,
             agent_id=self.agent_id,
             agent_version=self.agent_version,
             status=self.status,
             output=self.output,
-            error_code=self.error_code,
+            error_code=self.error.code if self.error is not None else self.error_code,
         )
 
 
@@ -135,22 +182,62 @@ class RegistryClient(_InternalClient):
     async def agent_version(
         self, tenant_id: UUID, agent_id: UUID, version: int
     ) -> AgentVersion | None:
-        response = await self._request(
-            "GET", f"/internal/v1/tenants/{tenant_id}/agents/{agent_id}/versions/{version}"
+        params = {"tenant_id": str(tenant_id)}
+        found = await self._request(
+            "GET", f"/internal/v1/agents/{agent_id}/versions/{version}", params=params
         )
-        if response is None:
+        if found is None:
             return None
-        body = self._parse(_AgentVersionBody, response)
-        if body.agent_id != agent_id or body.version != version:
+        body = self._parse(_VersionBody, found)
+        described = await self._request("GET", f"/internal/v1/agents/{agent_id}", params=params)
+        if described is None:
+            return None
+        agent = self._parse(_AgentBody, described)
+        if (body.agent_id, body.version, body.tenant_id, agent.id, agent.tenant_id) != (
+            agent_id,
+            version,
+            tenant_id,
+            agent_id,
+            tenant_id,
+        ):
+            self._warn("dependency answered for another resource")
             raise DependencyUnavailableError(self._dependency)
+        schema = body.snapshot.input_schema
         return AgentVersion(
-            agent_id=body.agent_id,
-            version=body.version,
-            name=body.name,
-            description=body.description,
+            agent_id=agent_id,
+            version=version,
+            name=agent.name,
+            description=agent.description,
             digest=body.digest,
             status=body.status,
-            input_schema=body.input_schema,
+            input_schema=dict(ANY_OBJECT) if schema is None else schema,
+        )
+
+    async def check_launch(
+        self, tenant_id: UUID, on_behalf_of: OnBehalfOf, agent_id: UUID, version: int
+    ) -> LaunchDecision:
+        response = await self._request(
+            "POST",
+            "/internal/v1/access-checks",
+            body={
+                "tenant_id": str(tenant_id),
+                "principal": {"user_id": str(on_behalf_of.user_id), "role": on_behalf_of.role},
+                "action": "launch",
+                "agent_id": str(agent_id),
+                "version": version,
+            },
+        )
+        if response is None:
+            raise DependencyUnavailableError(self._dependency)
+        body = self._parse(_AccessDecisionBody, response)
+        if body.agent_id != agent_id:
+            self._warn("dependency answered for another resource")
+            raise DependencyUnavailableError(self._dependency)
+        return LaunchDecision(
+            allowed=body.decision == "allow",
+            reason=body.reason,
+            version=body.version,
+            digest=body.digest,
         )
 
 
@@ -208,31 +295,36 @@ class RuntimeClient(_InternalClient):
     def __init__(self, base_url: str, tokens: ServiceTokenProvider, http: httpx.AsyncClient):
         super().__init__(base_url, "runtime", tokens, http)
 
-    async def start_run(self, request: RunRequest) -> RunState:
+    async def start_run(self, request: RunRequest) -> RunState | None:
+        """`createRunForService`: runtime repeats the access checks for `on_behalf_of` and runs
+        the exact version in mode `mcp`."""
         response = await self._request(
             "POST",
-            f"/internal/v1/tenants/{request.tenant_id}/runs",
+            "/internal/v1/runs",
             body={
+                "tenant_id": str(request.tenant_id),
+                "on_behalf_of": {
+                    "user_id": str(request.on_behalf_of.user_id),
+                    "role": request.on_behalf_of.role,
+                },
                 "agent_id": str(request.agent_id),
                 "agent_version": request.agent_version,
-                "digest": request.digest,
-                "mode": "mcp",
                 "input": request.input,
-                "requested_by": request.requested_by,
-                "wait_seconds": request.wait_seconds,
             },
             headers={"Idempotency-Key": str(request.idempotency_key)},
-            read_timeout=request.wait_seconds + 5.0,
         )
         if response is None:
-            raise DependencyUnavailableError(self._dependency)
+            return None
         state = self._parse(_RunBody, response).state()
         if (state.agent_id, state.agent_version) != (request.agent_id, request.agent_version):
+            self._warn("dependency answered for another resource")
             raise DependencyUnavailableError(self._dependency)
         return state
 
     async def run(self, tenant_id: UUID, run_id: str) -> RunState | None:
-        response = await self._request("GET", f"/internal/v1/tenants/{tenant_id}/runs/{run_id}")
+        response = await self._request(
+            "GET", f"/internal/v1/runs/{run_id}", params={"tenant_id": str(tenant_id)}
+        )
         return None if response is None else self._parse(_RunBody, response).state()
 
 

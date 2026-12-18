@@ -645,7 +645,8 @@
           "agent.registered.v1",
           "agent.updated.v1",
           "agent.version.published.v1",
-          "agent.version.withdrawn.v1"
+          "agent.version.withdrawn.v1",
+          "approval.decided.v1"
         ]
       },
       "ui": {

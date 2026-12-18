@@ -1,30 +1,61 @@
-"""Fake identity, licensing, registry, governance and runtime, shaped like the internal contracts
-distribution relies on (identity and licensing from contracts/auth, the rest as proposed in the
-README's contract requests). They run as a real HTTP server so distribution's adapters are tested.
+"""Fake identity, licensing, registry, governance and runtime, run as a real HTTP server so
+distribution's adapters are tested. Registry and runtime follow their OpenAPI contracts: every
+payload the fakes accept or answer is checked against `contracts/http/<module>/v1/openapi.yaml`
+when that file is present (runtime's lands with workstream E).
 """
 
 import hashlib
 import socket
 import threading
 import time
+from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
 import jwt
 import uvicorn
+import yaml
 from fastapi import FastAPI, Header, HTTPException, Request
+from jsonschema import Draft202012Validator
 
 from tests.tokens import TokenMinter
 
 SERVICE_SECRET = "synthetic-service-secret"
+REPO_ROOT = Path(__file__).resolve().parents[3]
+NOW = "2026-12-18T19:00:00Z"
+RUN_CREATE_FIELDS = {"tenant_id", "on_behalf_of", "agent_id", "agent_version", "input"}
 Key = tuple[UUID, UUID, int]
+
+
+class Contract:
+    def __init__(self, module: str) -> None:
+        path = REPO_ROOT / "contracts" / "http" / module / "v1" / "openapi.yaml"
+        self.components = yaml.safe_load(path.read_text())["components"] if path.exists() else None
+
+    def errors(self, schema: str, payload: Any) -> list[str]:
+        if self.components is None:
+            return []
+        document = {"$ref": f"#/components/schemas/{schema}", "components": self.components}
+        return [error.message for error in Draft202012Validator(document).iter_errors(payload)]
+
+    def answer(self, schema: str, payload: dict[str, Any]) -> dict[str, Any]:
+        problems = self.errors(schema, payload)
+        assert not problems, f"fake {schema} breaks the contract: {problems[:3]}"
+        return payload
+
+
+REGISTRY = Contract("registry")
+RUNTIME = Contract("runtime")
 
 
 class Siblings:
     def __init__(self, tokens: TokenMinter) -> None:
         self.tokens = tokens
         self.url = ""
+        self.agents: dict[tuple[UUID, UUID], dict[str, Any]] = {}
         self.versions: dict[Key, dict[str, Any]] = {}
+        self.launch_denials: dict[tuple[UUID, UUID], str] = {}
+        self.access_checks: list[dict[str, Any]] = []
         self.decisions: dict[tuple[UUID, UUID, int, str], str] = {}
         self.decision_requests: list[dict[str, Any]] = []
         self.no_rule: set[UUID] = set()
@@ -32,13 +63,14 @@ class Siblings:
         self.governance_down: set[UUID] = set()
         self.unlicensed: set[UUID] = set()
         self.outputs: dict[Key, Any] = {}
+        self.pending: set[tuple[UUID, UUID]] = set()
         self.runs: dict[tuple[UUID, str], dict[str, Any]] = {}
         self.run_requests: list[dict[str, Any]] = []
 
     def publish_version(
         self,
         tenant_id: UUID,
-        input_schema: dict[str, Any],
+        input_schema: dict[str, Any] | None,
         *,
         name: str = "Synthetic agent",
         version: int = 1,
@@ -46,19 +78,67 @@ class Siblings:
         agent_id: UUID | None = None,
     ) -> UUID:
         agent = agent_id or uuid4()
+        owner = str(uuid4())
         self.versions[(tenant_id, agent, version)] = {
             "agent_id": str(agent),
             "version": version,
-            "name": name,
-            "description": "Synthetic test agent",
-            "digest": "sha256:" + hashlib.sha256(f"{agent}:{version}".encode()).hexdigest(),
             "status": status,
-            "input_schema": input_schema,
+            "digest": "sha256:" + hashlib.sha256(f"{agent}:{version}".encode()).hexdigest(),
+            "source": "studio",
+            "published_by": owner,
+            "published_at": NOW,
+            "withdrawn_at": NOW if status == "withdrawn" else None,
+            "tenant_id": str(tenant_id),
+            "kind": "native",
+            "snapshot": {
+                "model": {"provider": "local", "name": "synthetic-model"},
+                "tools": [],
+                "input_schema": input_schema,
+                "pricing_ref": None,
+                "endpoint": None,
+                "capabilities": [],
+                "has_instructions": True,
+                "instructions": "Synthetic private instructions.",
+            },
         }
+        self.agents.setdefault(
+            (tenant_id, agent),
+            {
+                "id": str(agent),
+                "tenant_id": str(tenant_id),
+                "kind": "native",
+                "name": name,
+                "description": "Synthetic test agent",
+                "owner_id": owner,
+                "team": None,
+                "tags": [],
+                "capabilities": [],
+                "provider": None,
+                "protocol": None,
+                "endpoint_url": None,
+                "visibility": "tenant",
+                "lifecycle": "active",
+                "provenance": {
+                    "source": "studio",
+                    "registered_by": owner,
+                    "import_id": None,
+                    "card_digest": None,
+                    "untrusted_fields": [],
+                },
+                "execution": {"mode": "hosted", "endpoint_verified": False},
+                "latest_version": version,
+                "revision": 1,
+                "created_at": NOW,
+                "updated_at": NOW,
+            },
+        )
         return agent
 
     def requests_for(self, tenant_id: UUID) -> list[dict[str, Any]]:
         return [item for item in self.run_requests if item["tenant_id"] == str(tenant_id)]
+
+    def checks_for(self, tenant_id: UUID) -> list[dict[str, Any]]:
+        return [item for item in self.access_checks if item["tenant_id"] == str(tenant_id)]
 
     def decisions_for(self, tenant_id: UUID) -> list[dict[str, Any]]:
         return [item for item in self.decision_requests if item["tenant_id"] == str(tenant_id)]
@@ -74,6 +154,80 @@ class Siblings:
             return True, "approved"
         latest = next((status for status in statuses if status), None)
         return False, f"approval_{latest}" if latest else "approval_missing"
+
+    def _access(self, body: dict[str, Any]) -> dict[str, Any]:
+        """Registry's launch rule: visible agent, exact version, `published`."""
+        tenant, agent = UUID(body["tenant_id"]), UUID(body["agent_id"])
+        version = body.get("version")
+        found = self.versions.get((tenant, agent, version)) if version else None
+        if (tenant, agent) not in self.agents:
+            reason = "not_found"
+        elif (tenant, agent) in self.launch_denials:
+            reason = self.launch_denials[(tenant, agent)]
+        elif found is None:
+            reason = "version_not_found"
+        elif found["status"] != "published":
+            reason = "version_withdrawn"
+        else:
+            reason = "allowed"
+        return {
+            "decision": "allow" if reason == "allowed" else "deny",
+            "reason": reason,
+            "agent_id": body["agent_id"],
+            "version": version,
+            "version_status": found["status"] if found else None,
+            "digest": found["digest"] if found else None,
+            "kind": "native" if found else None,
+        }
+
+    def _run(self, tenant_id: UUID, run_id: str) -> dict[str, Any]:
+        state = self.runs[(tenant_id, run_id)]
+        _, agent, version = key = state["key"]
+        done = state["polls"] > 0 and (tenant_id, agent) not in self.pending
+        status = "succeeded" if done else "running" if state["polls"] else "queued"
+        fallback = {"text": f"handled {len(state['input'])} fields"}
+        return RUNTIME.answer(
+            "Run",
+            {
+                "id": run_id,
+                "agent_id": str(agent),
+                "agent_version": version,
+                "status": status,
+                "mode": "mcp",
+                "execution": {
+                    "digest": state["digest"],
+                    "provider": "local",
+                    "model": "synthetic-model",
+                    "simulated": True,
+                    "rate_version": None,
+                },
+                "created_by": state["user_id"],
+                "created_at": NOW,
+                "started_at": None if status == "queued" else NOW,
+                "finished_at": NOW if done else None,
+                "latency_ms": 5 if done else None,
+                "error_code": None,
+                "input": state["input"],
+                "output": self.outputs.get(key, fallback) if done else None,
+                "error": None,
+                "usage": {
+                    "tokens": {
+                        "input_uncached": None,
+                        "cache_read": None,
+                        "cache_write": None,
+                        "output": None,
+                    },
+                    "pricing_status": "unpriced",
+                    "currency": "USD",
+                    "estimated_cost": None,
+                    "usage_ids": [],
+                },
+                "steps": [],
+                "tool_call_count": 0,
+                "deadline_at": NOW,
+                "cancel_requested": False,
+            },
+        )
 
     def _service(self, authorization: str | None) -> str:
         scheme, _, token = (authorization or "").partition(" ")
@@ -110,15 +264,43 @@ class Siblings:
             active = entitlement == "distribution" and tenant_id not in self.unlicensed
             return {"status": "active" if active else "none"}
 
-        @app.get("/internal/v1/tenants/{tenant_id}/agents/{agent_id}/versions/{version}")
-        async def agent_version(
-            tenant_id: UUID, agent_id: UUID, version: int, authorization: str | None = Header(None)
+        @app.get("/internal/v1/agents/{agent_id}")
+        async def internal_agent(
+            agent_id: UUID, tenant_id: UUID, authorization: str | None = Header(None)
+        ) -> dict[str, Any]:
+            self._service(authorization)
+            agent = self.agents.get((tenant_id, agent_id))
+            if agent is None:
+                raise HTTPException(404)
+            versions = sorted(
+                (item for key, item in self.versions.items() if key[:2] == (tenant_id, agent_id)),
+                key=lambda item: -int(item["version"]),
+            )
+            private = {"tenant_id", "kind", "snapshot"}
+            summaries = [{k: v for k, v in item.items() if k not in private} for item in versions]
+            return REGISTRY.answer("InternalAgent", {**agent, "grants": [], "versions": summaries})
+
+        @app.get("/internal/v1/agents/{agent_id}/versions/{version}")
+        async def internal_version(
+            agent_id: UUID, version: int, tenant_id: UUID, authorization: str | None = Header(None)
         ) -> dict[str, Any]:
             self._service(authorization)
             found = self.versions.get((tenant_id, agent_id, version))
             if found is None:
                 raise HTTPException(404)
-            return found
+            return REGISTRY.answer("InternalVersion", found)
+
+        @app.post("/internal/v1/access-checks")
+        async def access_check(
+            request: Request, authorization: str | None = Header(None)
+        ) -> dict[str, Any]:
+            caller = self._service(authorization)
+            body = await request.json()
+            problems = REGISTRY.errors("AccessCheckRequest", body)
+            if problems:
+                raise HTTPException(422, problems)
+            self.access_checks.append({"caller": caller, **body})
+            return REGISTRY.answer("AccessDecision", self._access(body))
 
         @app.get("/internal/v1/tenants/{tenant_id}/approval-requirements")
         async def approval_requirements(
@@ -148,50 +330,46 @@ class Siblings:
                 "checked_at": "2026-12-18T19:30:00Z",
             }
 
-        @app.post("/internal/v1/tenants/{tenant_id}/runs")
-        async def start_run(
-            tenant_id: UUID,
+        @app.post("/internal/v1/runs", status_code=202)
+        async def create_run(
             request: Request,
             authorization: str | None = Header(None),
             idempotency_key: str | None = Header(None),
         ) -> dict[str, Any]:
             caller = self._service(authorization)
             body = await request.json()
-            key = (tenant_id, UUID(body["agent_id"]), int(body["agent_version"]))
+            problems = RUNTIME.errors("InternalRunCreate", body)
+            if set(body) != RUN_CREATE_FIELDS or set(body["on_behalf_of"]) != {"user_id", "role"}:
+                problems.append(f"unexpected fields {sorted(body)}")
+            if not idempotency_key:
+                problems.append("Idempotency-Key is required")
+            if problems:
+                raise HTTPException(422, problems)
+            tenant = UUID(body["tenant_id"])
+            key = (tenant, UUID(body["agent_id"]), int(body["agent_version"]))
             version = self.versions.get(key)
             if version is None:
                 raise HTTPException(404)
-            if version["digest"] != body["digest"]:
-                raise HTTPException(409)
-            self.run_requests.append(
-                {
-                    "tenant_id": str(tenant_id),
-                    "caller": caller,
-                    "idempotency_key": idempotency_key,
-                    **body,
-                }
-            )
+            self.run_requests.append({"caller": caller, "idempotency_key": idempotency_key, **body})
             run_id = f"run_{uuid4().hex}"
-            run = {
-                "run_id": run_id,
-                "agent_id": body["agent_id"],
-                "agent_version": key[2],
-                "status": "succeeded",
-                "output": self.outputs.get(key, {"answer": f"handled {len(body['input'])} fields"}),
-                "error_code": None,
+            self.runs[(tenant, run_id)] = {
+                "key": key,
+                "digest": version["digest"],
+                "user_id": body["on_behalf_of"]["user_id"],
+                "input": body["input"],
+                "polls": 0,
             }
-            self.runs[(tenant_id, run_id)] = run
-            return run
+            return self._run(tenant, run_id)
 
-        @app.get("/internal/v1/tenants/{tenant_id}/runs/{run_id}")
+        @app.get("/internal/v1/runs/{run_id}")
         async def get_run(
-            tenant_id: UUID, run_id: str, authorization: str | None = Header(None)
+            run_id: str, tenant_id: UUID, authorization: str | None = Header(None)
         ) -> dict[str, Any]:
             self._service(authorization)
-            run = self.runs.get((tenant_id, run_id))
-            if run is None:
+            if (tenant_id, run_id) not in self.runs:
                 raise HTTPException(404)
-            return run
+            self.runs[(tenant_id, run_id)]["polls"] += 1
+            return self._run(tenant_id, run_id)
 
         return app
 

@@ -12,6 +12,8 @@ from agentos_registry.api.deps import Cursor, RequiredIdempotencyKey, Service
 from agentos_registry.api.serializers import decision_out, internal_agent, internal_version
 from agentos_registry.domain.model import AccessAction
 
+REPLAY = "Idempotent replay: the resource the original request created."
+
 STUDIO = {"studio"}
 AGENT_READERS = {
     "marketplace",
@@ -38,7 +40,10 @@ def internal_router(auth: Auth) -> APIRouter:
         return Depends(auth.require_service(allowed))
 
     @router.post(
-        "/agents", response_model=schemas.InternalAgentOut, status_code=status.HTTP_201_CREATED
+        "/agents",
+        response_model=schemas.InternalAgentOut,
+        status_code=status.HTTP_201_CREATED,
+        responses={200: {"model": schemas.InternalAgentOut, "description": REPLAY}},
     )
     async def create_native_agent(
         body: schemas.NativeAgentCreate,
@@ -66,6 +71,7 @@ def internal_router(auth: Auth) -> APIRouter:
         "/agents/{agent_id}/versions",
         response_model=schemas.InternalVersionOut,
         status_code=status.HTTP_201_CREATED,
+        responses={200: {"model": schemas.InternalVersionOut, "description": REPLAY}},
     )
     async def create_native_version(
         agent_id: UUID,

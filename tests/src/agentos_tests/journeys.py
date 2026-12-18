@@ -4,19 +4,25 @@ Operations on modules whose contracts are not on integration yet use the operati
 `gateway.operation` fails with a pointer to this file when a reviewed contract differs.
 """
 
+import uuid
+from collections.abc import Iterator
+from contextlib import ExitStack, contextmanager
+from decimal import Decimal
 from typing import Any
 
 from agentos_tests.gateway import Client, eventually, expect, tenant_id
 
 T0 = "2026-12-01T09:00:00Z"
 T1 = "2026-12-01T09:00:05Z"
-SYNTHETIC_RATES = {"input_uncached_per_million": "2", "output_per_million": "8"}
+SYNTHETIC_RATES = {"input_uncached": "2", "output": "8"}
+USAGE_WINDOW = {"from": "2026-12-01T00:00:00Z", "until": "2026-12-02T00:00:00Z"}
 TERMINAL = ("succeeded", "failed", "cancelled", "timed_out")
 
 
 def coding_sessions_batch(source_id: str, run: str) -> dict[str, Any]:
-    """One Claude Code and one Codex session: 1,000 uncached input + 250 output tokens on a
-    priced model (USD 0.004 at the synthetic rates), and 400 + 100 on an unpriced model."""
+    """One Claude Code session reporting every token category (1,000 uncached input, no cache,
+    250 output) on a priced model: USD 0.004 at the synthetic rates. One Codex session reporting
+    only 400 input + 100 output on an unpriced model, so its cache categories stay unknown."""
     claude, codex = f"cc-{run}", f"cx-{run}"
     return {
         "schema_version": 1,
@@ -67,7 +73,12 @@ def coding_sessions_batch(source_id: str, run: str) -> dict[str, Any]:
                 "occurred_at": T1,
                 "provider": "synthetic",
                 "model": priced_model(run),
-                "tokens": {"input_uncached": 1000, "output": 250},
+                "tokens": {
+                    "input_uncached": 1000,
+                    "cache_read": 0,
+                    "cache_write": 0,
+                    "output": 250,
+                },
             },
             {
                 "kind": "codex",
@@ -102,13 +113,134 @@ def import_sessions(admin: Client, run: str) -> dict[str, Any]:
 
 
 def grant(operator: Client, tenant: str, module: str) -> dict[str, Any]:
-    body: dict[str, Any] = expect(
-        operator.call(
-            "licensing", "createGrant", json={"tenant_id": tenant_id(tenant), "module": module}
-        ),
-        201,
+    """Make the tenant's grant for `module` active: create it, or reactivate the one a previous
+    run left revoked or suspended, so journeys can rerun on a live stack."""
+    return _activate(operator, tenant, module)[1]
+
+
+def _activate(operator: Client, tenant: str, module: str) -> tuple[bool, dict[str, Any]]:
+    created = operator.call(
+        "licensing", "createGrant", json={"tenant_id": tenant_id(tenant), "module": module}
     )
-    return body
+    if created.status_code != 409:
+        return True, expect(created, 201)
+    grants = expect(
+        operator.call("licensing", "listGrants", params={"tenant_id": tenant_id(tenant)}), 200
+    )["items"]
+    existing: dict[str, Any] = next(g for g in grants if g["entitlement"] == module)
+    if existing["status"] == "active":
+        return False, existing
+    reactivated: dict[str, Any] = expect(
+        operator.call(
+            "licensing",
+            "reactivateGrant",
+            path={"grant_id": existing["id"]},
+            json={"reason": "Synthetic test run"},
+        ),
+        200,
+    )
+    return True, reactivated
+
+
+@contextmanager
+def licensed(operator: Client, tenant: str, module: str) -> Iterator[dict[str, Any]]:
+    """`module` is licensed for the tenant inside the block; a grant this activated is revoked
+    afterwards, and one that was already active is left as it was."""
+    activated, body = _activate(operator, tenant, module)
+    try:
+        yield body
+    finally:
+        if activated:
+            revoke(operator, body["id"])
+
+
+POLICY_FIELDS = ("name", "require_passing_evaluation", "evaluation_suite_id", "enabled")
+
+
+@contextmanager
+def policy_in_force(admin: Client, body: dict[str, Any]) -> Iterator[dict[str, Any]]:
+    """Governance keeps one policy per action and scope: create it, or update the one a previous
+    run left, and afterwards restore what was there before (or disable the one created)."""
+    created = admin.call("governance", "createPolicy", json=body)
+    previous: dict[str, Any] | None = None
+    if created.status_code == 409:
+        scope = body.get("scope", "*")
+        existing = next(
+            item
+            for item in _policies(admin)
+            if (item["action"], item["scope"]) == (body["action"], scope)
+        )
+        previous = {key: existing[key] for key in POLICY_FIELDS}
+        current = expect(
+            admin.call(
+                "governance",
+                "updatePolicy",
+                path={"policy_id": existing["id"]},
+                json={key: body.get(key, existing[key]) for key in POLICY_FIELDS},
+            ),
+            200,
+        )
+    else:
+        current = expect(created, 201)
+    try:
+        yield current
+    finally:
+        restore = previous or {**{key: current[key] for key in POLICY_FIELDS}, "enabled": False}
+        expect(
+            admin.call(
+                "governance", "updatePolicy", path={"policy_id": current["id"]}, json=restore
+            ),
+            200,
+        )
+
+
+def _policies(admin: Client) -> Iterator[dict[str, Any]]:
+    cursor = None
+    while True:
+        page = expect(
+            admin.call("governance", "listPolicies", params={"cursor": cursor} if cursor else None),
+            200,
+        )
+        yield from page["items"]
+        cursor = page["next_cursor"]
+        if not cursor:
+            return
+
+
+@contextmanager
+def licensed_modules(operator: Client, tenant: str, *modules: str) -> Iterator[None]:
+    """Every module in `modules` is licensed for the tenant inside the block (see `licensed`)."""
+    with ExitStack() as stack:
+        for module in modules:
+            stack.enter_context(licensed(operator, tenant, module))
+        yield
+
+
+@contextmanager
+def approvals_required(admin: Client, action: str) -> Iterator[None]:
+    """Turn on the tenant's Core setting that makes `action` need a governance approval inside
+    the block, and restore the previous setting afterwards."""
+    before = expect(admin.call("identity", "getCurrentTenantApprovalRequirements"), 200)
+    previous = before["required_actions"]
+    expect(
+        admin.call(
+            "identity",
+            "setCurrentTenantApprovalRequirements",
+            json={"required_actions": sorted({*previous, action})},
+        ),
+        200,
+    )
+    try:
+        yield
+    finally:
+        expect(
+            admin.call(
+                "identity",
+                "setCurrentTenantApprovalRequirements",
+                json={"required_actions": previous},
+            ),
+            200,
+        )
 
 
 def revoke(operator: Client, grant_id: str) -> None:
@@ -119,24 +251,36 @@ def price_model(admin: Client, run: str) -> None:
     expect(
         admin.call(
             "finops",
-            "createPriceTable",
+            "create_price_version",
             json={
+                "provider": "synthetic",
+                "model": priced_model(run),
                 "currency": "USD",
                 "effective_from": "2026-01-01T00:00:00Z",
-                "rates": [{"provider": "synthetic", "model": priced_model(run), **SYNTHETIC_RATES}],
+                "rates": SYNTHETIC_RATES,
             },
         ),
         201,
     )
 
 
-def model_cost(admin: Client, run: str) -> str | None:
-    """Estimated cost for this run's priced model, once FinOps has seen its usage."""
+def model_cost(admin: Client, run: str) -> Decimal | None:
+    """Estimated USD cost of this run's priced model, once FinOps has priced its usage."""
     response = admin.call(
-        "finops", "getCostBreakdown", params={"group_by": "model", "model": priced_model(run)}
+        "finops",
+        "get_breakdown",
+        params={"dimension": "model", "model": priced_model(run), **USAGE_WINDOW},
     )
     rows = expect(response, 200)["items"]
-    return str(rows[0]["estimated_cost"]) if rows else None
+    costs = [cost for row in rows for cost in row["costs"] if cost["currency"] == "USD"]
+    return Decimal(costs[0]["estimated"]) if costs else None
+
+
+def backfill(admin: Client, mode: str) -> dict[str, Any]:
+    body: dict[str, Any] = expect(
+        admin.call("finops", "request_backfill", json={**USAGE_WINDOW, "mode": mode}), 202
+    )
+    return body
 
 
 def publish_native(builder: Client, name: str, instructions: str) -> dict[str, Any]:
@@ -168,12 +312,16 @@ def publish_native(builder: Client, name: str, instructions: str) -> dict[str, A
 
 
 def publish_revision(builder: Client, draft_id: str, instructions: str) -> dict[str, Any]:
+    """Edit the draft (optimistic concurrency: If-Match with its current ETag) and publish it."""
+    current = builder.call("studio", "getDraft", path={"draft_id": draft_id})
+    expect(current, 200)
     expect(
         builder.call(
             "studio",
             "updateDraft",
             path={"draft_id": draft_id},
             json={"instructions": instructions},
+            headers={"If-Match": current.headers["ETag"]},
         ),
         200,
     )
@@ -207,36 +355,53 @@ def run_to_completion(user: Client, agent_id: str, version: int, text: str) -> d
     return eventually(finished)
 
 
-def evaluate(builder: Client, agent_id: str, version: int) -> dict[str, Any]:
-    """Run a two-case synthetic suite against one exact version and wait for the result."""
-    suite = expect(
+EXPENSE_CASES = {"taxi": ("Taxi receipt 12.50", "travel"), "lunch": ("Team lunch 48.00", "meals")}
+
+
+def create_dataset(builder: Client, agent_id: str) -> dict[str, Any]:
+    """A two-case exact_match@1 dataset; returns its id and the case id per case name."""
+    dataset = expect(
         builder.call(
             "evaluations",
-            "createSuite",
+            "createDataset",
+            json={"agent_id": agent_id, "name": f"Expense categories {uuid.uuid4().hex[:8]}"},
+        ),
+        201,
+    )
+    cases = {}
+    for name, (text, expected) in EXPENSE_CASES.items():
+        check = {"kind": "exact_match", "version": 1, "spec": {"expected": expected, "trim": True}}
+        case = expect(
+            builder.call(
+                "evaluations",
+                "addCase",
+                path={"dataset_id": dataset["id"]},
+                json={"name": name, "input": {"text": text}, "check": check},
+            ),
+            201,
+        )
+        cases[name] = case["id"]
+    return {"id": dataset["id"], "cases": cases}
+
+
+def score(
+    builder: Client, dataset: dict[str, Any], version: int, outputs: dict[str, str]
+) -> dict[str, Any]:
+    """Score supplied outputs (by case name) for one exact version; the run finishes synchronously."""
+    run: dict[str, Any] = expect(
+        builder.call(
+            "evaluations",
+            "createRun",
             json={
-                "name": f"Expense categories {agent_id[:8]}",
-                "agent_id": agent_id,
-                "cases": [
-                    {"id": "taxi", "input": {"text": "Taxi receipt 12.50"}},
-                    {"id": "lunch", "input": {"text": "Team lunch 48.00"}},
+                "dataset_id": dataset["id"],
+                "agent_version": version,
+                "mode": "supplied",
+                "outputs": [
+                    {"case_id": dataset["cases"][name], "output": text}
+                    for name, text in outputs.items()
                 ],
             },
         ),
         201,
     )
-    started = expect(
-        builder.call(
-            "evaluations",
-            "startEvaluation",
-            json={"suite_id": suite["id"], "agent_id": agent_id, "agent_version": version},
-        ),
-        202,
-    )
-
-    def completed() -> dict[str, Any] | None:
-        body: dict[str, Any] = expect(
-            builder.call("evaluations", "getEvaluation", path={"evaluation_id": started["id"]}), 200
-        )
-        return body if body["status"] in ("completed", "failed") else None
-
-    return eventually(completed, within=120)
+    return run

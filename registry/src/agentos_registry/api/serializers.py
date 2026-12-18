@@ -112,6 +112,19 @@ def import_out(item: CardImport) -> dict[str, Any]:
     }
 
 
+def launch_endpoint(agent: Agent | None, version: Version) -> dict[str, Any] | None:
+    """The resolved version's own endpoint, else the agent's current default."""
+    endpoint: dict[str, Any] | None = version.snapshot.get("endpoint")
+    if endpoint is None and agent is not None and agent.endpoint_url and agent.protocol:
+        endpoint = {
+            "url": agent.endpoint_url,
+            "protocol": agent.protocol,
+            "protocol_binding": None,
+            "protocol_version": None,
+        }
+    return endpoint
+
+
 def decision_out(decision: Decision, agent: Agent | None, agent_id: Any) -> dict[str, Any]:
     version = decision.version
     return {
@@ -122,5 +135,5 @@ def decision_out(decision: Decision, agent: Agent | None, agent_id: Any) -> dict
         "version_status": version.status.value if version else None,
         "digest": version.digest if version and decision.allowed else None,
         "kind": agent.kind if agent else None,
-        "endpoint": version.snapshot.get("endpoint") if version and decision.allowed else None,
+        "endpoint": launch_endpoint(agent, version) if version and decision.allowed else None,
     }

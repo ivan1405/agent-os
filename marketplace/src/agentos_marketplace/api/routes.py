@@ -19,6 +19,8 @@ from agentos_marketplace.application.ports import ListingFilters
 from agentos_marketplace.application.service import MarketplaceService
 from agentos_marketplace.domain.model import Actor, Category
 
+REPLAY = "Idempotent replay: the resource the original request created."
+
 PREFIX = "/api/v1/marketplace"
 Limit = Annotated[int, Query(ge=1, le=100)]
 Cursor = Annotated[str | None, Query(max_length=512)]
@@ -68,7 +70,12 @@ def marketplace_router(auth: Auth) -> APIRouter:
             "next_cursor": page.next_cursor,
         }
 
-    @router.post("/listings", response_model=schemas.ListingDetailOut, status_code=201)
+    @router.post(
+        "/listings",
+        response_model=schemas.ListingDetailOut,
+        status_code=201,
+        responses={200: {"model": schemas.ListingDetailOut, "description": REPLAY}},
+    )
     async def publish_listing(
         body: schemas.PublishListingRequest, service: Service, actor: Manager, response: Response
     ) -> dict[str, Any]:

@@ -1,6 +1,6 @@
 """Gateway boundary and licensing rules that every journey relies on (brief section 9)."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 
 import httpx
 import pytest
@@ -11,6 +11,7 @@ from agentos_tests.gateway import (
     CORE,
     GRACE,
     MAYA,
+    OPERATOR,
     Client,
     error,
     expect,
@@ -18,10 +19,23 @@ from agentos_tests.gateway import (
     tenant_id,
     unique,
 )
-from agentos_tests.journeys import publish_native
+from agentos_tests.journeys import (
+    approvals_required,
+    licensed_modules,
+    policy_in_force,
+    publish_native,
+)
 
 pytestmark = pytest.mark.requires_stack
 core = [pytest.mark.requires_modules(*CORE), pytest.mark.requires_contracts("identity", "registry")]
+
+
+@pytest.fixture
+def execution_licensed(sign_in: Callable[[str], Client]) -> Iterator[None]:
+    with licensed_modules(
+        sign_in(OPERATOR), "northwind", "studio", "runtime", "model-gateway", "governance"
+    ):
+        yield
 
 
 def apply(
@@ -82,7 +96,7 @@ def test_core_modules_are_available_and_licensed_for_every_tenant(
 @pytest.mark.requires_modules(*CORE, "studio", "runtime", "governance")
 @pytest.mark.requires_contracts("identity", "studio", "runtime", "governance")
 def test_a_required_policy_service_outage_denies_execution(
-    sign_in: Callable[[str], Client], own_stack: ComposeProject
+    sign_in: Callable[[str], Client], own_stack: ComposeProject, execution_licensed: None
 ) -> None:
     ada, grace = sign_in(ADA), sign_in(GRACE)
     agent = publish_native(grace, unique("Outage probe"), "Answer briefly.")
@@ -92,20 +106,24 @@ def test_a_required_policy_service_outage_denies_execution(
         "scope": "*",
         "enabled": True,
     }
-    expect(ada.call("governance", "createPolicy", json=policy), 201)
-    run = {
-        "agent_id": agent["agent_id"],
-        "agent_version": agent["version"],
-        "input": {"text": "hello"},
-    }
+    with policy_in_force(ada, policy):
+        run = {
+            "agent_id": agent["agent_id"],
+            "agent_version": agent["version"],
+            "input": {"text": "hello"},
+        }
 
-    unapproved = grace.call("runtime", "createRun", json=run)
-    assert (error(unapproved), issues(unapproved)) == ((403, "forbidden"), ["approval_required"])
-    own_stack.run("stop", "governance")
-    try:
-        assert error(grace.call("runtime", "createRun", json=run)) == (
-            503,
-            "dependency_unavailable",
-        )
-    finally:
-        own_stack.up(services=["governance"], build=False, no_deps=True)
+        with approvals_required(ada, "agent.execute"):
+            unapproved = grace.call("runtime", "createRun", json=run)
+            assert (error(unapproved), issues(unapproved)) == (
+                (403, "forbidden"),
+                ["approval_required", "approval_missing"],
+            )
+            own_stack.run("stop", "governance")
+            try:
+                assert error(grace.call("runtime", "createRun", json=run)) == (
+                    503,
+                    "dependency_unavailable",
+                )
+            finally:
+                own_stack.up(services=["governance"], build=False, no_deps=True)

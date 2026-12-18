@@ -21,6 +21,7 @@ from agentos_marketplace.application.errors import (
 )
 from agentos_marketplace.application.ports import (
     ApprovalGate,
+    GateResult,
     ListingFilters,
     RegistryGateway,
     Repository,
@@ -33,6 +34,7 @@ from agentos_marketplace.domain.model import (
     Category,
     Listing,
     ListingStatus,
+    WithdrawalReason,
 )
 from agentos_marketplace.domain.projection import from_registry
 from agentos_marketplace.domain.visibility import can_inspect, can_view, discoverable
@@ -113,6 +115,17 @@ class MarketplaceService:
         if listing is None or agent is None or not discoverable(listing, agent, actor):
             raise NotFound(LISTING_NOT_FOUND)
         return listing, agent
+
+    @staticmethod
+    def _require_approval(gate: GateResult, action: str) -> None:
+        if gate.allowed:
+            return
+        details = [{"field": "approval", "issue": gate.reason}]
+        if gate.status == 503:
+            raise DependencyUnavailable(
+                f"Listing approval could not be verified; the {action} is denied.", details
+            )
+        raise Forbidden("This version has no approval to be listed.", details)
 
     async def _require_manage(self, actor: Actor, agent_id: UUID, missing: str) -> None:
         decision = await self._ask(actor, "manage", agent_id, None)
@@ -199,13 +212,7 @@ class MarketplaceService:
         gate = await self._approvals.check_listing(
             actor.tenant_id, agent_id, candidate["version"], candidate["digest"]
         )
-        if not gate.allowed:
-            details = [{"field": "approval", "issue": gate.reason}]
-            if gate.status == 503:
-                raise DependencyUnavailable(
-                    "Listing approval could not be verified; the listing is denied.", details
-                )
-            raise Forbidden("This version has no approval to be listed.", details)
+        self._require_approval(gate, "listing")
         if gate.required:
             # Approvals bind to one exact version, so an approved listing never floats to a newer one.
             version = candidate["version"]
@@ -235,6 +242,7 @@ class MarketplaceService:
                 listing.updated_at = now
                 listing.withdrawn_by = None
                 listing.withdrawn_at = None
+                listing.withdrawal_reason = None
                 await repo.save_listing(listing)
         _log.info(
             "listing published",
@@ -261,6 +269,7 @@ class MarketplaceService:
                 current.withdrawn_by = actor.user_id
                 current.withdrawn_at = now
                 current.updated_at = now
+                current.withdrawal_reason = WithdrawalReason.MANUAL
                 await repo.save_listing(current)
         return current, agent
 
@@ -291,11 +300,22 @@ class MarketplaceService:
             raise Conflict(
                 "This version cannot be launched.", [{"field": "version", "issue": reason}]
             )
+        version, digest = int(decision["version"]), str(decision["digest"])
+        # A listing approval can be revoked after publication: check it again for this exact version.
+        gate = await self._approvals.check_listing(
+            actor.tenant_id, listing.agent_id, version, digest
+        )
+        if not gate.allowed:
+            _log.info(
+                "launch denied by approval gate",
+                extra={"fields": {"listing_id": str(listing.id), "reason": gate.reason}},
+            )
+        self._require_approval(gate, "launch")
         return LaunchHandoff(
             listing=listing,
             agent=agent,
-            version=int(decision["version"]),
-            digest=str(decision["digest"]),
+            version=version,
+            digest=digest,
             kind=str(decision["kind"]),
             authorized_at=self._clock(),
             endpoint=decision.get("endpoint"),

@@ -12,12 +12,10 @@ from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from agentos_marketplace.adapters.repository import SqlUnitOfWork
 from agentos_marketplace.application.errors import RegistryUnavailable
+from agentos_marketplace.application.events import APPROVAL_DECIDED, REGISTRY_EVENTS
 from agentos_marketplace.application.ports import RegistryGateway
-from agentos_marketplace.application.sync import (
-    CONSUMED_EVENTS,
-    CatalogSync,
-    RegistryEventHandler,
-)
+from agentos_marketplace.application.revocations import ApprovalRevocationHandler
+from agentos_marketplace.application.sync import CatalogSync, RegistryEventHandler
 from agentos_marketplace.config import MODULE_ID, Settings
 from agentos_marketplace.main import build_registry_client
 
@@ -84,9 +82,12 @@ async def run_projection(
     sync = CatalogSync(registry, uow)
     if not await sync_until_done(sync, stop, retry_seconds):
         return
-    handler = RegistryEventHandler(registry, uow)
+    registry_events = RegistryEventHandler(registry, uow)
+    handlers: dict[str, EventHandler] = {ref: registry_events for ref in REGISTRY_EVENTS}
+    handlers[APPROVAL_DECIDED] = ApprovalRevocationHandler(uow)
     tasks = [
-        asyncio.create_task(broker.consume(ref, handler, stop=stop)) for ref in CONSUMED_EVENTS
+        asyncio.create_task(broker.consume(ref, handler, stop=stop))
+        for ref, handler in handlers.items()
     ]
     tasks.append(asyncio.create_task(_periodic(sync, stop, resync_seconds)))
     await asyncio.gather(*tasks)

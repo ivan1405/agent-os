@@ -16,7 +16,7 @@ for ChatGPT, Claude, Microsoft 365 Copilot (Copilot Studio) and custom MCP clien
 | Tool | What it does |
 | --- | --- |
 | `list_agents` | Versions with an active channel in the caller's tenant that registry reports as `published` and, if the tenant requires it, governance approves for scope `mcp`. A channel-bound credential sees only its version. |
-| `invoke_agent` | Starts a run of one exact version through runtime. Checks again: credential, channel, publication, approval and digest. Arguments must match that version's input schema. Input, schema and output sizes are bounded. |
+| `invoke_agent` | Starts a run of one exact version through runtime's `createRunForService`, on behalf of the caller's user. Checks again: credential, channel, publication, registry's launch access check, approval and digest. Arguments must match that version's input schema. Input, schema and output sizes are bounded. Runtime queues runs; the tool waits up to 20 s for a final state, then returns the current one. |
 | `get_run_status` | Status of a run started by the same caller in the same tenant. |
 
 Every request is authenticated before the SDK sees it. Every tool call writes an audit record.
@@ -35,6 +35,10 @@ envelope.
   `X-API-Key: ...`. They are off when `AGENTOS_ENV=production` unless
   `AGENTOS_DISTRIBUTION_LOCAL_CREDENTIALS=true`. They are not a production authorization
   integration.
+- **Runs act for a user**: a session's user and role, or a credential's issuer with the role
+  `distribution.credentials.manage` requires (admin). Registry's `checkAccess` (`launch`) and
+  runtime's `createRunForService` check access as that user. Registry versions and agents are
+  read with `getInternalVersion` and `getInternalAgent`; private instructions are never read.
 
 ## Approval (governance contract)
 
@@ -78,7 +82,7 @@ then `make up PROFILES=distribution`.
 | `AGENTOS_DISTRIBUTION_LOCAL_CREDENTIALS` | `true` outside production | Local test credentials |
 | `AGENTOS_DISTRIBUTION_PUBLIC_MCP_URL` | `http://localhost:8080/mcp/v1` | URL shown to administrators |
 | `AGENTOS_DISTRIBUTION_LOCAL_MCP_URL` | `http://127.0.0.1:8000/mcp/v1` | Target of local connection tests |
-| `AGENTOS_DISTRIBUTION_ALLOWED_HOSTS` | `127.0.0.1:*,localhost:*,[::1]:*,distribution:*,api-gateway:*` | MCP DNS-rebinding allow-list; add public or tunnel hosts |
+| `AGENTOS_DISTRIBUTION_ALLOWED_HOSTS` | `127.0.0.1:*,localhost:*,[::1]:*,distribution:*,api-gateway:*` | MCP DNS-rebinding allow-list; add public or tunnel hosts (`host:*` also admits the bare host) |
 | `AGENTOS_DISTRIBUTION_EVENTS` | `true` | Consume `approval.decided.v1` |
 
 The common variables (`AGENTOS_ENV`, database, NATS, identity, licensing, secrets) follow
@@ -93,4 +97,5 @@ uv run ruff format --check . && uv run ruff check . && uv run mypy src && uv run
 Integration tests use real PostgreSQL 17 and NATS 2.11. They read `AGENTOS_TEST_DATABASE_URL`
 and `AGENTOS_TEST_NATS_URL` when set. Otherwise they start `tests/compose.test.yaml` (project
 `agentos-distribution-test`, host ports 55437 and 54227). Sibling services are fakes that serve
-the contracts' HTTP shapes, and the acceptance tests drive the official MCP SDK client over HTTP.
+the contracts' HTTP shapes; registry and runtime payloads are validated against their OpenAPI
+files when present, and the acceptance tests drive the official MCP SDK client over HTTP.

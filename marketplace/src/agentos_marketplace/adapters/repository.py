@@ -23,6 +23,7 @@ from agentos_marketplace.domain.model import (
     Category,
     Listing,
     ListingStatus,
+    WithdrawalReason,
 )
 
 _PROJECTION_COLUMNS = (
@@ -78,6 +79,9 @@ def _listing(row: Row[Any], prefix: str = "") -> Listing:
         updated_at=value("updated_at"),
         withdrawn_by=value("withdrawn_by"),
         withdrawn_at=value("withdrawn_at"),
+        withdrawal_reason=WithdrawalReason(reason)
+        if (reason := value("withdrawal_reason"))
+        else None,
     )
 
 
@@ -278,6 +282,9 @@ class SqlRepository(Repository):
             "updated_at": listing.updated_at,
             "withdrawn_by": listing.withdrawn_by,
             "withdrawn_at": listing.withdrawn_at,
+            "withdrawal_reason": listing.withdrawal_reason.value
+            if listing.withdrawal_reason
+            else None,
         }
 
     async def claim(self, envelope: EventEnvelope, consumer: str) -> bool:

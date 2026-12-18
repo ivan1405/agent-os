@@ -3,10 +3,12 @@
 import json
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from agentos_tests.compose import ComposeProject
+from agentos_tests.gateway import eventually
 from agentos_tests.params import each
 from agentos_tests.repo import load_modules
 from agentos_tests.topology import included, module_services
@@ -45,11 +47,12 @@ def test_progressive_release_adds_finops_without_touching_the_running_stack(
     stack: Callable[..., ComposeProject],
 ) -> None:
     project = stack()
-    project.up(("ingestion",))
+    project.build(("ingestion", "finops"))
+    project.up(("ingestion",), build=False)
     before = project.started_at()
     existing = {container.service: container.id for container in project.containers()}
 
-    project.up(("ingestion", "finops"))
+    project.up(("ingestion", "finops"), build=False)
 
     after = project.started_at()
     assert {service: after[service] for service in before} == before
@@ -57,6 +60,64 @@ def test_progressive_release_adds_finops_without_touching_the_running_stack(
     finops = next(module for module in MODULES if module.id == "finops")
     assert created == module_services(finops)
     assert "finops" in after
+
+
+def nats_monitor(project: ComposeProject, endpoint: str) -> dict[str, Any]:
+    result = project.run("exec", "-T", "nats", "wget", "-qO-", f"http://127.0.0.1:8222/{endpoint}")
+    data: dict[str, Any] = json.loads(result.stdout)
+    return data
+
+
+def broker_clients(project: ComposeProject, user: str) -> tuple[list[str], list[str]]:
+    """(client IPs authenticated as the broker user, that module's durable consumers)."""
+    connections = nats_monitor(project, "connz?auth=true").get("connections") or []
+    ips = sorted(str(c["ip"]) for c in connections if c.get("authorized_user") == user)
+    accounts = nats_monitor(project, "jsz?consumers=true").get("account_details") or []
+    consumers = sorted(
+        str(consumer["name"])
+        for account in accounts
+        for stream in account.get("stream_detail") or []
+        for consumer in stream.get("consumer_detail") or []
+        if str(consumer["name"]).startswith(f"{user}__")
+    )
+    return ips, consumers
+
+
+def container_ip(project: ComposeProject, service: str) -> str:
+    container = next(c for c in project.containers() if c.service == service)
+    networks = project.inspect([container.id])[0]["NetworkSettings"]["Networks"]
+    return str(next(iter(networks.values()))["IPAddress"])
+
+
+@pytest.mark.requires_modules("governance")
+def test_adding_a_profile_to_running_core_creates_only_its_containers(
+    stack: Callable[..., ComposeProject],
+) -> None:
+    governance = next(module for module in MODULES if module.id == "governance")
+    project = stack()
+    project.build(("governance",))
+    project.up(build=False)
+    existing = {container.service: container.id for container in project.containers()}
+    running = project.started_at()
+    assert broker_clients(project, "governance") == ([], [])
+
+    project.up(("governance",), build=False)
+
+    now = {container.service: container.id for container in project.containers()}
+    assert {service: now.get(service) for service in existing} == existing
+    assert sorted(set(now) - set(existing)) == sorted(module_services(governance))
+    assert {service: project.started_at()[service] for service in running} == running
+
+    def worker_connected() -> tuple[list[str], list[str]] | None:
+        ips, consumers = broker_clients(project, "governance")
+        return (ips, consumers) if len(consumers) == 2 else None
+
+    ips, consumers = eventually(worker_connected, within=90)
+    assert container_ip(project, "governance-worker") in ips
+    assert consumers == [
+        "governance__agent_version_published_v1",
+        "governance__evaluation_completed_v1",
+    ]
 
 
 @pytest.mark.parametrize(

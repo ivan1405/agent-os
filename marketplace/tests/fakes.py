@@ -14,6 +14,7 @@ from agentos_messaging import EventEnvelope
 
 LAUNCHABLE = {"active", "deprecated"}
 SERVICE_TOKEN = "svc-marketplace-token"
+REVIEWER = UUID("5f0c2a8e-3b7d-4c1e-9a64-2d8b7e1f0c93")
 _AGENT = re.compile(r"/internal/v1/agents/([0-9a-f-]{36})")
 
 
@@ -264,3 +265,30 @@ class FakeRegistry:
 
             return httpx.Response(200, json=self.decide(json.loads(request.content)))
         return _error(404, "not_found", "No such route.")
+
+
+def approval_event(
+    tenant_id: UUID,
+    agent_id: str,
+    version: int,
+    *,
+    digest: str | None,
+    decision: str = "revoked",
+    action: str | None = "agent.list",
+    scope: str = "general",
+) -> EventEnvelope:
+    """`approval.decided.v1` as governance publishes it (`action` and `digest` are optional)."""
+    data: dict[str, Any] = {
+        "approval_id": str(uuid4()),
+        "agent_id": agent_id,
+        "agent_version": version,
+        "decision": decision,
+        "scope": scope,
+        "decided_by": str(REVIEWER),
+        "digest": digest,
+    }
+    if action is not None:
+        data["action"] = action
+    return EventEnvelope.new(
+        "approval.decided.v1", producer="governance", tenant_id=tenant_id, data=data
+    )

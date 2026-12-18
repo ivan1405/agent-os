@@ -15,6 +15,11 @@ class ListingStatus(StrEnum):
     WITHDRAWN = "withdrawn"
 
 
+class WithdrawalReason(StrEnum):
+    MANUAL = "manual"
+    APPROVAL_REVOKED = "approval_revoked"
+
+
 class Category(StrEnum):
     PRODUCTIVITY = "productivity"
     FINANCE = "finance"
@@ -81,3 +86,4 @@ class Listing:
     updated_at: datetime
     withdrawn_by: UUID | None = None
     withdrawn_at: datetime | None = None
+    withdrawal_reason: WithdrawalReason | None = None
