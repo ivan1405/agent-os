@@ -44,6 +44,7 @@ def listing_out(listing: Listing, agent: AgentProjection, actor: Actor) -> dict[
         "status": listing.status,
         "category": listing.category,
         "pinned_version": listing.version,
+        "version": offered["version"] if offered else None,
         "available": discoverable(listing, agent, actor),
         "offered_version": version_out(offered) if offered else None,
         "agent": agent_summary(agent),

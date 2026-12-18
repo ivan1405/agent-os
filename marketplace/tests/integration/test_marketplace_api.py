@@ -362,6 +362,7 @@ async def test_publish_withdraw_and_version_rules(
     assert created.headers["location"] == f"{API}/listings/{listing['id']}"
     assert [v["version"] for v in listing["versions"]] == [2]
     assert listing["pinned_version"] == 2
+    assert listing["version"] == 2
     version = await marketplace.get(f"{API}/listings/{listing['id']}/versions/2", headers=alan)
     assert version.status_code == 200
     assert version.json()["model"] == {"provider": "local", "name": "echo"}
@@ -460,7 +461,7 @@ async def test_listing_needs_governance_approval_only_where_core_requires_it(
     fake_governance.decision = {"allowed": True, "reason": "approved"}
     approved = await marketplace.post(f"{API}/listings", json=body, headers=grace)
     assert approved.status_code == 201
-    assert approved.json()["pinned_version"] == 2
+    assert (approved.json()["pinned_version"], approved.json()["version"]) == (2, 2)
 
     fake_governance.core_down = True
     core = await marketplace.post(f"{API}/listings", json={**body, "version": 1}, headers=grace)

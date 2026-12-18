@@ -56,6 +56,7 @@ class ListingOut(BaseModel):
     status: ListingStatus
     category: Category
     pinned_version: int | None
+    version: int | None
     available: bool
     offered_version: VersionOut | None
     agent: AgentSummaryOut

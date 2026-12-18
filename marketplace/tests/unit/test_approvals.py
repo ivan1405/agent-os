@@ -117,7 +117,6 @@ async def test_static_requirements_for_local_development() -> None:
     assert await static.required_actions(CONTOSO) == frozenset()
 
 
-@pytest.mark.skipif(not GOVERNANCE_CONTRACT.exists(), reason="governance contract not merged yet")
 def test_decision_query_matches_the_governance_contract() -> None:
     document = yaml.safe_load(GOVERNANCE_CONTRACT.read_text())
     uri = "urn:agentos:governance-openapi"

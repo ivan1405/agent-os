@@ -15,7 +15,7 @@ routes:
   - prefix: /api/v1/marketplace
 dependencies:
   required: [registry]
-  optional: []
+  optional: [governance]
 entitlement: marketplace
 actions:
   - id: marketplace.listings.read

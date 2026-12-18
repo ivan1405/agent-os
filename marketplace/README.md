@@ -39,6 +39,16 @@ uv run agentos-marketplace worker   # sync + event consumers
 In the stack: `make catalog`, add `- marketplace/compose.yaml` to the root include locally, then
 `make up PROFILES=marketplace`. Services: `marketplace-migrate`, `marketplace`, `marketplace-worker`.
 
+## End-to-end stack
+
+`tests/e2e/run.sh` boots the real infrastructure (secrets, PostgreSQL 17, NATS 2.11 with
+provisioned users), the registry and marketplace images, and test stubs for identity and licensing
+(`tests/e2e/stubs.py`, until those modules land). It seeds the registry first, starts marketplace
+afterwards and checks over HTTP: workflow 1, tenant isolation in both modules, late initial sync,
+launch hand-off, withdrawn-version denial and event delivery. It provisions from a generated
+`tests/e2e/catalog.json` mounted into the bootstrap jobs, so the committed catalog is untouched.
+`KEEP=1` leaves the stack (project `agentos-e2e-b`) running.
+
 ## Checks
 
 ```bash

@@ -240,7 +240,7 @@ components:
         capabilities: {type: array, items: {type: string}}
     Listing:
       type: object
-      required: [id, tenant_id, agent_id, status, category, pinned_version, available, offered_version, agent, published_by, published_at, withdrawn_at]
+      required: [id, tenant_id, agent_id, status, category, pinned_version, version, available, offered_version, agent, published_by, published_at, withdrawn_at]
       properties:
         id: {type: string, format: uuid}
         tenant_id: {type: string, format: uuid}
@@ -248,6 +248,7 @@ components:
         status: {$ref: "#/components/schemas/ListingStatus"}
         category: {$ref: "#/components/schemas/Category"}
         pinned_version: {type: [integer, "null"]}
+        version: {type: [integer, "null"], description: "Number of the version offered to this caller right now (the pinned or latest published one); null when none is launchable."}
         available: {type: boolean, description: Shown in discovery to this caller right now.}
         offered_version: {oneOf: [{$ref: "#/components/schemas/Version"}, {type: "null"}]}
         agent: {$ref: "#/components/schemas/AgentSummary"}
