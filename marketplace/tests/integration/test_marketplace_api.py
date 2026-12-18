@@ -556,6 +556,7 @@ async def test_revoked_listing_approval_withdraws_only_the_listing_it_covered(
         revocation(action="agent.execute"),
         revocation(action=None),
         revocation(decision="approved"),
+        revocation(scope="mcp"),
         revocation(digest=first["digest"]),
         approval_event(NORTHWIND, agent["id"], 1, digest=first["digest"]),
         approval_event(CONTOSO, agent["id"], 2, digest=second["digest"]),
@@ -574,7 +575,7 @@ async def test_revoked_listing_approval_withdraws_only_the_listing_it_covered(
     assert names(await search(marketplace, alan)) == ["Untouched Agent"]
     async with engine.connect() as conn:
         claimed = (await conn.execute(select(func.count()).select_from(event_inbox))).scalar_one()
-    assert claimed == 7
+    assert claimed == 8
     launch = await marketplace.post(f"{API}/listings/{listing['id']}/launch", headers=alan)
     assert launch.status_code == 404
 

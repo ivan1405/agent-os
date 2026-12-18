@@ -275,6 +275,7 @@ def approval_event(
     digest: str | None,
     decision: str = "revoked",
     action: str | None = "agent.list",
+    scope: str = "general",
 ) -> EventEnvelope:
     """`approval.decided.v1` as governance publishes it (`action` and `digest` are optional)."""
     data: dict[str, Any] = {
@@ -282,7 +283,7 @@ def approval_event(
         "agent_id": agent_id,
         "agent_version": version,
         "decision": decision,
-        "scope": "general",
+        "scope": scope,
         "decided_by": str(REVIEWER),
         "digest": digest,
     }

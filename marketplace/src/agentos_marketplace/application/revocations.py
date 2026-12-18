@@ -20,6 +20,7 @@ from agentos_marketplace.domain.model import (
 
 _log = logging.getLogger("agentos.marketplace.revocations")
 LIST_ACTION = "agent.list"
+GENERAL_SCOPE = "general"
 
 
 def _utcnow() -> datetime:
@@ -49,6 +50,9 @@ class ApprovalRevocationHandler:
                 return
             # `action` is optional (approval.decided 1.1); without it the launch gate still applies.
             if data.get("decision") != "revoked" or data.get("action") != LIST_ACTION:
+                return
+            # Listings are approved for the general scope; a channel-scoped revocation leaves it valid.
+            if data.get("scope", GENERAL_SCOPE) != GENERAL_SCOPE:
                 return
             agent_id = UUID(str(data["agent_id"]))
             listing = await repo.get_listing_for_agent(envelope.tenant_id, agent_id, lock=True)

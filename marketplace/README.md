@@ -28,7 +28,7 @@ Consumes `agent.registered.v1`, `agent.updated.v1`, `agent.version.published.v1`
   a listing and every launch ask governance `POST /internal/v1/decisions` for the exact version and
   digest: `allowed: false` answers `403`, governance or Core unreachable answers `503`. Other
   tenants never call governance. The worker also consumes `approval.decided.v1`: a `revoked`
-  decision with `action: agent.list` withdraws the listing offering that version
+  decision (scope `general`) with `action: agent.list` withdraws the listing offering that version
   (`withdrawal_reason: approval_revoked`); decisions without `action` are left to the launch check.
   `AGENTOS_APPROVAL_REQUIREMENTS=static` with `AGENTOS_APPROVAL_STATIC` fakes the Core setting.
 - **Hand-off.** `POST /listings/{id}/launch` returns the authorized version and digest and where to
