@@ -285,8 +285,8 @@ function RecentEvalRuns({
   );
 }
 
-function versionFromLabel(label: string | null | undefined): string {
-  return /^v(\d+)$/.exec(label ?? "")?.[1] ?? "1";
+function versionFromLabel(latest: number | null | undefined): string {
+  return String(latest ?? 1);
 }
 
 function StartRunDialog({

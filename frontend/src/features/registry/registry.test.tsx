@@ -24,7 +24,9 @@ describe("Registry", () => {
 
   it("shows a retryable error when the registry fails", async () => {
     server.use(
-      http.get(`${API}/agents`, () => errorResponse(500, "internal_error", "Registry exploded.")),
+      http.get(`${API}/registry/agents`, () =>
+        errorResponse(500, "internal_error", "Registry exploded."),
+      ),
     );
     signInAs("ada@northwind.example");
     renderApp("/registry");
@@ -41,6 +43,34 @@ describe("Registry", () => {
     await user.click(screen.getByRole("button", { name: /^Register/ }));
     expect(await screen.findAllByText(/required|Enter|Choose/i)).not.toHaveLength(0);
     expect(screen.getByLabelText(/Name/)).toHaveValue("Partner Desk");
+  });
+
+  it("imports an A2A Agent Card only after review and approval", async () => {
+    signInAs("grace@northwind.example");
+    const { user } = renderApp("/registry/import");
+    await findPage("Import Agent Card");
+    const card = {
+      name: "Partner Desk",
+      description: "Answers partner support questions.",
+      url: "https://partner.example/a2a",
+      version: "1.2.0",
+      protocolVersion: "0.3.0",
+      provider: { organization: "Partner Co" },
+      capabilities: { streaming: true },
+      securitySchemes: { bearer: { type: "http", scheme: "bearer" } },
+      skills: [{ id: "triage", name: "Triage", description: "Routes tickets.", tags: ["support"] }],
+    };
+    await user.upload(
+      screen.getByLabelText("Agent Card file"),
+      new File([JSON.stringify(card)], "agent-card.json", { type: "application/json" }),
+    );
+    await user.click(screen.getByRole("button", { name: "Upload for review" }));
+    expect(await screen.findByRole("heading", { name: "Partner Desk" })).toBeInTheDocument();
+    expect(screen.getAllByText("Pending review").length).toBeGreaterThan(1);
+    expect(screen.getByText("Triage")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Approve and register" }));
+    await findPage("Partner Desk");
+    expect(await screen.findByText(/Imported from an A2A Agent Card/)).toBeInTheDocument();
   });
 
   it("agent detail links versions, evaluations and cost", async () => {
