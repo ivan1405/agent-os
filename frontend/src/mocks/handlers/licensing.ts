@@ -25,6 +25,12 @@ const TRANSITIONS: Record<string, { from: MockGrant["status"][]; to: MockGrant["
 
 const audit: L["AuditOut"][] = [];
 
+const PAST_TENSE = {
+  suspend: "suspended",
+  revoke: "revoked",
+  reactivate: "reactivated",
+} as const;
+
 function record(grant: MockGrant, action: string, from: string | null, reason: string | null) {
   audit.unshift({
     id: crypto.randomUUID(),
@@ -148,7 +154,7 @@ export const licensingHandlers = [
       updated_by: OPERATOR_ACTOR,
     };
     db.grants.push(grant);
-    record(grant, "grant.created", null, grant.reason);
+    record(grant, "granted", null, grant.reason);
     return HttpResponse.json(grant, { status: 201 });
   }),
 
@@ -179,7 +185,7 @@ export const licensingHandlers = [
         updated_at: now(),
         updated_by: OPERATOR_ACTOR,
       });
-      record(grant, `grant.${action}d`.replace("eed", "ed"), from, body.reason ?? null);
+      record(grant, PAST_TENSE[action as keyof typeof PAST_TENSE], from, body.reason ?? null);
       return HttpResponse.json(grant);
     }),
   ),

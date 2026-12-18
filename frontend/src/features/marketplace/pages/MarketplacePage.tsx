@@ -197,7 +197,7 @@ export function MarketplacePage() {
             </ul>
             <Panel>
               <Pagination
-                summary={`${data.items.length} listings on this page`}
+                summary={`${data.items.length} ${data.items.length === 1 ? "listing" : "listings"} on this page`}
                 hasPrevious={hasPrevious}
                 nextCursor={data.next_cursor}
                 onPrevious={previous}

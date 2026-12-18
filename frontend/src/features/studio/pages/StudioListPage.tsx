@@ -104,6 +104,17 @@ export function StudioListPage() {
   );
 }
 
+/** New drafts start publishable: the deterministic local model and a single text input. */
+const STARTER = {
+  model: { provider: "local", model: "deterministic" },
+  input_schema: {
+    type: "object",
+    properties: { text: { type: "string", description: "What the agent should work on." } },
+    required: ["text"],
+    additionalProperties: false,
+  },
+};
+
 function NewAgentDialog({ onClose }: { onClose: () => void }) {
   const [form, setForm] = useState({
     name: "",
@@ -117,13 +128,16 @@ function NewAgentDialog({ onClose }: { onClose: () => void }) {
   const errors = fieldErrors(create.error);
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    create.mutate(form, {
-      onSuccess: (draft) => {
-        toast.success(`Draft created for ${draft.name}.`);
-        onClose();
-        navigate(`/studio/${draft.id}`);
+    create.mutate(
+      { ...STARTER, ...form },
+      {
+        onSuccess: (draft) => {
+          toast.success(`Draft created for ${draft.name}.`);
+          onClose();
+          navigate(`/studio/${draft.id}`);
+        },
       },
-    });
+    );
   };
   return (
     <Dialog

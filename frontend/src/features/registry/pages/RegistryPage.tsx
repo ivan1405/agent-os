@@ -194,7 +194,7 @@ export function RegistryPage() {
             <Pagination
               summary={
                 <>
-                  {`${data.items.length} agents on this page`}
+                  {`${data.items.length} ${data.items.length === 1 ? "agent" : "agents"} on this page`}
                   {costs.enabled ? " · tokens and estimated cost over the last 30 days" : ""}
                 </>
               }

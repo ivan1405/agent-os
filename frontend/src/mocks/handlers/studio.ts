@@ -108,7 +108,7 @@ export const studioHandlers = [
       name: body.name.trim(),
       description: body.description ?? "",
       instructions: body.instructions ?? "",
-      model: body.model ?? { provider: "local", model: "deterministic" },
+      model: body.model ?? null,
       tools: body.tools ?? [],
       input_schema: body.input_schema ?? null,
       test_inputs: body.test_inputs ?? [],

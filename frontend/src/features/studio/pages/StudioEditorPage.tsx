@@ -134,6 +134,8 @@ function Editor({ draft, onReload }: { draft: Draft; onReload: () => void }) {
   const [view, setView] = useState<"form" | "yaml">("form");
   const [confirmPublish, setConfirmPublish] = useState(false);
   const dirty = JSON.stringify(local) !== JSON.stringify(fromDraft(draft));
+  // A draft saved without a model shows the default choice; saving it must stay possible.
+  const unsavedModel = !draft.model;
   const blocker = useUnsavedChanges(dirty);
   const options = useStudioOptions();
   const tools = useRuntimeTools(useModuleState("runtime") === "available");
@@ -223,7 +225,7 @@ function Editor({ draft, onReload }: { draft: Draft; onReload: () => void }) {
               <Button
                 icon={<Save aria-hidden="true" />}
                 onClick={doSave}
-                disabled={!dirty || !!schemaError}
+                disabled={(!dirty && !unsavedModel) || !!schemaError}
                 loading={save.isPending}
               >
                 Save draft
