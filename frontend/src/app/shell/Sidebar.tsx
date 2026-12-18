@@ -13,6 +13,8 @@ import {
   MenuTrigger,
 } from "@/components/ui/Menu";
 import { cn } from "@/components/ui/cn";
+import { useToast } from "@/components/ui/Toast";
+import { errorMessage } from "@/lib/api/errors";
 import { useSession } from "@/lib/auth/session";
 import { MODULE_STATE_LABEL } from "@/lib/capabilities/state";
 import { useTheme } from "@/styles/ThemeProvider";
@@ -168,6 +170,7 @@ function UserMenu({ collapsed }: { collapsed: boolean }) {
   const { me, signOut } = useSession();
   const { theme, setTheme } = useTheme();
   const navigate = useNavigate();
+  const toast = useToast();
   if (!me) return null;
   return (
     <div className={cn("border-t border-nav-line py-3", collapsed ? "px-2" : "px-3")}>
@@ -214,7 +217,11 @@ function UserMenu({ collapsed }: { collapsed: boolean }) {
           <MenuSeparator />
           <MenuItem
             onSelect={() => {
-              void signOut().then(() => navigate("/sign-in", { replace: true }));
+              void signOut()
+                .then(() => navigate("/sign-in", { replace: true }))
+                .catch((error: unknown) =>
+                  toast.error(`You're still signed in. ${errorMessage(error)}`),
+                );
             }}
           >
             <LogOut aria-hidden="true" /> Sign out

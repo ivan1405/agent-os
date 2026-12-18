@@ -1,7 +1,9 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { DEV_TENANTS } from "@/features/identity/devAccounts";
+import { http, HttpResponse } from "msw";
 import { db } from "@/mocks/db";
+import { server } from "@/mocks/node";
 import { findPage, renderApp, signInAs } from "@/test/render";
 
 const [northwind, contoso] = DEV_TENANTS;
@@ -83,6 +85,19 @@ describe("tenant switching", () => {
     expect(
       await screen.findByRole("button", { name: /Tenant: Contoso Retail/ }),
     ).toBeInTheDocument();
+  });
+});
+
+describe("sign-out", () => {
+  it("keeps the user signed in when the sign-out request fails", async () => {
+    signInAs("ada@northwind.example");
+    const { user } = renderApp("/registry");
+    await findPage("Registry");
+    server.use(http.post("/api/v1/auth/logout", () => HttpResponse.error()));
+    await user.click(screen.getByRole("button", { name: /^Account:/ }));
+    await user.click(await screen.findByRole("menuitem", { name: /Sign out/ }));
+    expect(await screen.findByText(/still signed in/)).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "Registry" })).toBeInTheDocument();
   });
 });
 
