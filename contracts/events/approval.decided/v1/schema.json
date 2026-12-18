@@ -59,6 +59,22 @@
         "decided_by": {
           "type": "string",
           "format": "uuid"
+        },
+        "action": {
+          "enum": [
+            "agent.execute",
+            "agent.distribute",
+            "agent.list"
+          ],
+          "description": "Governed action the approval covers. Optional, added in 1.1."
+        },
+        "digest": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "description": "Content digest of the approved version. Optional, added in 1.1."
         }
       }
     }

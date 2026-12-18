@@ -25,11 +25,11 @@ def nats_server_factory(tmp_path: Path) -> Iterator[Callable[[Path], str]]:
         pytest.skip("docker is required for broker integration tests")
     started: list[str] = []
 
-    def start(config_path: Path) -> str:
-        config_path.chmod(0o644)
+    def start(config_dir: Path) -> str:
+        config_dir.chmod(0o755)
         container = subprocess.check_output(
             ["docker", "run", "-d", "--rm", "-p", "127.0.0.1::4222",
-             "-v", f"{config_path}:/etc/nats/nats.json:ro",
+             "-v", f"{config_dir}:/etc/nats:ro",
              NATS_IMAGE, "-c", "/etc/nats/nats.json"],
             text=True,
         ).strip()  # fmt: skip

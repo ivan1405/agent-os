@@ -1,0 +1,43 @@
+{
+  "dataset": {
+    "name": "Refund triage",
+    "description": "Synthetic support tickets. The gift-card case deliberately fails on version 2."
+  },
+  "cases": [
+    {
+      "name": "Broken item gets a refund",
+      "input": {"ticket": "Order 1001 arrived broken."},
+      "check": {"kind": "exact_match", "version": 1, "spec": {"expected": "Refund approved"}}
+    },
+    {
+      "name": "Double charge is refunded in EUR",
+      "input": {"ticket": "I was charged twice for order 1002."},
+      "check": {
+        "kind": "structured_fields",
+        "version": 1,
+        "spec": {"fields": {"decision": "refund", "refund.amount": 42.5, "refund.currency": "EUR"}}
+      }
+    },
+    {
+      "name": "Gift cards escalate to a human",
+      "input": {"ticket": "Please refund my gift card."},
+      "check": {
+        "kind": "exact_match",
+        "version": 1,
+        "spec": {"expected": "Escalate to a human", "case_sensitive": false}
+      }
+    }
+  ],
+  "outputs": {
+    "1": [
+      "Refund approved",
+      "{\"decision\": \"refund\", \"refund\": {\"amount\": 42.50, \"currency\": \"EUR\"}}",
+      "escalate to a human"
+    ],
+    "2": [
+      "Refund approved",
+      {"decision": "refund", "refund": {"amount": 42.5, "currency": "EUR"}, "note": "v2 adds notes"},
+      "Refund approved"
+    ]
+  }
+}

@@ -42,11 +42,16 @@ def nats_config(
     users: Iterable[BrokerUser],
     admin_password: str,
     *,
+    system_password: str | None = None,
     store_dir: str = "/data",
     max_file_store: int = 2 * 1024**3,
     max_memory_store: int = 256 * 1024**2,
 ) -> str:
-    """Render a nats-server configuration (JSON is valid NATS config syntax)."""
+    """Render a nats-server configuration (JSON is valid NATS config syntax).
+
+    With `system_password`, a `system` user in the SYS account can trigger a
+    configuration reload, so new module users apply without a broker restart.
+    """
     accounts_users: list[dict[str, Any]] = [{"user": "admin", "password": admin_password}]
     accounts_users += [
         {
@@ -56,7 +61,7 @@ def nats_config(
         }
         for user in sorted(users, key=lambda item: item.service_id)
     ]
-    config = {
+    config: dict[str, Any] = {
         "port": 4222,
         "http_port": 8222,
         "max_payload": 1024 * 1024,
@@ -67,4 +72,7 @@ def nats_config(
         },
         "accounts": {"AGENTOS": {"jetstream": "enabled", "users": accounts_users}},
     }
+    if system_password is not None:
+        config["accounts"]["SYS"] = {"users": [{"user": "system", "password": system_password}]}
+        config["system_account"] = "SYS"
     return json.dumps(config, indent=2)

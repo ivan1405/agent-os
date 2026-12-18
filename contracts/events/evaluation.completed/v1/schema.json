@@ -63,11 +63,29 @@
         },
         "failed": {
           "type": "integer",
-          "minimum": 0
+          "minimum": 0,
+          "description": "Cases whose checks failed. Cases that could not be scored are counted in errored."
         },
         "simulated": {
           "type": "boolean",
           "default": false
+        },
+        "errored": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Cases that could not be scored, for example a missing output. Optional, added in 1.1."
+        },
+        "pass_rate": {
+          "type": "string",
+          "pattern": "^(0|1)(\\.[0-9]{1,4})?$",
+          "description": "passed / total as a decimal string with 4 places. Optional, added in 1.1."
+        },
+        "mode": {
+          "enum": [
+            "supplied",
+            "live"
+          ],
+          "description": "supplied: scored outputs provided by the caller; live: outputs produced by runtime. Optional, added in 1.1."
         }
       }
     }
