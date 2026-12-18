@@ -18,7 +18,7 @@ from agentos_tests.gateway import (
     tenant_id,
     unique,
 )
-from agentos_tests.journeys import publish_native
+from agentos_tests.journeys import approvals_required, publish_native
 
 pytestmark = pytest.mark.requires_stack
 core = [pytest.mark.requires_modules(*CORE), pytest.mark.requires_contracts("identity", "registry")]
@@ -99,13 +99,17 @@ def test_a_required_policy_service_outage_denies_execution(
         "input": {"text": "hello"},
     }
 
-    unapproved = grace.call("runtime", "createRun", json=run)
-    assert (error(unapproved), issues(unapproved)) == ((403, "forbidden"), ["approval_required"])
-    own_stack.run("stop", "governance")
-    try:
-        assert error(grace.call("runtime", "createRun", json=run)) == (
-            503,
-            "dependency_unavailable",
+    with approvals_required(ada, "agent.execute"):
+        unapproved = grace.call("runtime", "createRun", json=run)
+        assert (error(unapproved), issues(unapproved)) == (
+            (403, "forbidden"),
+            ["approval_required", "approval_missing"],
         )
-    finally:
-        own_stack.up(services=["governance"], build=False, no_deps=True)
+        own_stack.run("stop", "governance")
+        try:
+            assert error(grace.call("runtime", "createRun", json=run)) == (
+                503,
+                "dependency_unavailable",
+            )
+        finally:
+            own_stack.up(services=["governance"], build=False, no_deps=True)

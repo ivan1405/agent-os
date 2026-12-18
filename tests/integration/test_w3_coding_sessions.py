@@ -51,16 +51,23 @@ def test_sessions_are_normalized_once_with_exact_token_categories(
         ] == []
 
         usage = expect(ada.call("ingestion", "exportUsage"), 200)["items"]
-        claude = [u for u in usage if u["source"]["session_id"] == f"cc-{run}"]
-        assert [u["tokens"] for u in claude] == [
+        tokens = {u["source"]["session_id"]: u["tokens"] for u in usage}
+        assert (tokens[f"cc-{run}"], tokens[f"cx-{run}"]) == (
             {
                 "input_uncached": 1000,
-                "cache_read": None,
-                "cache_write": None,
+                "cache_read": 0,
+                "cache_write": 0,
                 "output": 250,
                 "reasoning": None,
-            }
-        ]
+            },
+            {
+                "input_uncached": 400,
+                "cache_read": None,
+                "cache_write": None,
+                "output": 100,
+                "reasoning": None,
+            },
+        ), "reported zeros stay zero and unreported categories stay unknown"
         other_tenant = expect(
             maya.call("ingestion", "listSessions", params={"source_id": source_id}), 200
         )

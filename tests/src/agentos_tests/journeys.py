@@ -20,8 +20,9 @@ TERMINAL = ("succeeded", "failed", "cancelled", "timed_out")
 
 
 def coding_sessions_batch(source_id: str, run: str) -> dict[str, Any]:
-    """One Claude Code and one Codex session: 1,000 uncached input + 250 output tokens on a
-    priced model (USD 0.004 at the synthetic rates), and 400 + 100 on an unpriced model."""
+    """One Claude Code session reporting every token category (1,000 uncached input, no cache,
+    250 output) on a priced model: USD 0.004 at the synthetic rates. One Codex session reporting
+    only 400 input + 100 output on an unpriced model, so its cache categories stay unknown."""
     claude, codex = f"cc-{run}", f"cx-{run}"
     return {
         "schema_version": 1,
@@ -72,7 +73,12 @@ def coding_sessions_batch(source_id: str, run: str) -> dict[str, Any]:
                 "occurred_at": T1,
                 "provider": "synthetic",
                 "model": priced_model(run),
-                "tokens": {"input_uncached": 1000, "output": 250},
+                "tokens": {
+                    "input_uncached": 1000,
+                    "cache_read": 0,
+                    "cache_write": 0,
+                    "output": 250,
+                },
             },
             {
                 "kind": "codex",
@@ -146,6 +152,33 @@ def licensed(operator: Client, tenant: str, module: str) -> Iterator[dict[str, A
     finally:
         if activated:
             revoke(operator, body["id"])
+
+
+@contextmanager
+def approvals_required(admin: Client, action: str) -> Iterator[None]:
+    """Turn on the tenant's Core setting that makes `action` need a governance approval inside
+    the block, and restore the previous setting afterwards."""
+    before = expect(admin.call("identity", "getCurrentTenantApprovalRequirements"), 200)
+    previous = before["required_actions"]
+    expect(
+        admin.call(
+            "identity",
+            "setCurrentTenantApprovalRequirements",
+            json={"required_actions": sorted({*previous, action})},
+        ),
+        200,
+    )
+    try:
+        yield
+    finally:
+        expect(
+            admin.call(
+                "identity",
+                "setCurrentTenantApprovalRequirements",
+                json={"required_actions": previous},
+            ),
+            200,
+        )
 
 
 def revoke(operator: Client, grant_id: str) -> None:

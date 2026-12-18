@@ -49,7 +49,7 @@ removed with their volumes after the test unless `AGENTOS_TEST_KEEP_STACK=1`.
 | `AGENTOS_TEST_NATS_IMAGE`, `AGENTOS_TEST_POSTGRES_IMAGE` | Override container images |
 | `AGENTOS_TEST_BASE_REF` | Git ref for compatibility checks (default `origin/integration`) |
 | `AGENTOS_TEST_UI_URL` | Frontend URL for e2e journeys |
-| `AGENTOS_TEST_MCP_PATH` | MCP endpoint path on the gateway (default `/mcp`) |
+| `AGENTOS_TEST_MCP_PATH` | MCP endpoint path on the gateway (default `/mcp/v1`) |
 
 ## Data
 
