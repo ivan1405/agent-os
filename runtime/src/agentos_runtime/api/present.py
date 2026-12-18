@@ -39,10 +39,10 @@ def summary(row: Any) -> dict[str, Any]:
 
 
 def usage_summary(rows: list[Any]) -> dict[str, Any]:
-    tokens = {
-        name: sum(getattr(row, name) for row in rows)
-        for name in ("input_uncached", "cache_read", "cache_write", "output")
-    }
+    tokens: dict[str, int | None] = {}
+    for name in ("input_uncached", "cache_read", "cache_write", "output"):
+        values = [getattr(row, name) for row in rows]
+        tokens[name] = None if None in values else sum(values)
     reasoning = [row.reasoning for row in rows if row.reasoning is not None]
     if reasoning:
         tokens["reasoning"] = sum(reasoning)

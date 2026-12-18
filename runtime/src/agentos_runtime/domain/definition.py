@@ -30,14 +30,19 @@ class AgentDefinition:
 
     @classmethod
     def parse(cls, data: Mapping[str, Any]) -> "AgentDefinition":
+        """Registry's native snapshot: `model` is `{provider, name, parameters}`; execution limits
+        (`timeout_ms`, `max_output_tokens`, `max_steps`, `max_tool_calls`) are model parameters."""
         try:
             model = data["model"]
-            limits = data.get("limits") or {}
+            limits = {**(model.get("parameters") or {}), **(data.get("limits") or {})}
+            instructions = data["instructions"]
+            if not isinstance(instructions, str) or not instructions:
+                raise TypeError("instructions are required")
             definition = cls(
-                name=str(data["name"]),
-                instructions=str(data["instructions"]),
+                name=str(data.get("name") or ""),
+                instructions=instructions,
                 provider=str(model["provider"]),
-                model=str(model["model"]),
+                model=str(model["name"] if "name" in model else model["model"]),
                 tools=tuple(str(tool) for tool in data.get("tools") or ()),
                 input_schema=dict(data.get("input_schema") or {"type": "object"}),
                 limits=Limits(

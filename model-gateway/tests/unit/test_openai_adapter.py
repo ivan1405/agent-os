@@ -259,3 +259,26 @@ async def test_unusable_success_responses_are_uncertain(response: httpx.Response
 
     assert caught.value.outcome is Outcome.UNKNOWN
     assert caught.value.retryable is False
+
+
+@pytest.mark.parametrize(
+    ("usage", "expected"),
+    [
+        (
+            {"input_tokens": 1000, "output_tokens": 120},
+            Usage(input_uncached=None, cache_read=None, cache_write=0, output=120, reasoning=None),
+        ),
+        (
+            {"input_tokens_details": {"cached_tokens": 400}},
+            Usage(input_uncached=None, cache_read=400, cache_write=0, output=None, reasoning=None),
+        ),
+    ],
+)
+async def test_unreported_usage_categories_stay_null(
+    usage: dict[str, Any], expected: Usage
+) -> None:
+    provider, _ = provider_for(lambda _: httpx.Response(200, json={**COMPLETED, "usage": usage}))
+
+    completion = await provider.complete(REQUEST)
+
+    assert completion.usage == expected

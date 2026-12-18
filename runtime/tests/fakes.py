@@ -29,11 +29,14 @@ def definition(
     tools: list[str] | None = None,
     timeout_ms: int = 30_000,
 ) -> dict[str, Any]:
+    """Registry's native snapshot shape (`build_snapshot` in the registry contract)."""
     return {
-        "schema_version": 1,
-        "name": "Catalog helper",
         "instructions": instructions,
-        "model": {"provider": "local", "model": model},
+        "model": {
+            "provider": "local",
+            "name": model,
+            "parameters": {"timeout_ms": timeout_ms, "max_output_tokens": 256},
+        },
         "tools": tools or [],
         "input_schema": {
             "type": "object",
@@ -41,7 +44,10 @@ def definition(
             "properties": {"question": {"type": "string", "maxLength": 500}},
             "additionalProperties": False,
         },
-        "limits": {"timeout_ms": timeout_ms, "max_output_tokens": 256},
+        "pricing_ref": None,
+        "endpoint": None,
+        "capabilities": [],
+        "external_version": None,
     }
 
 

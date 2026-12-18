@@ -42,24 +42,54 @@ def route(core: FakeCore, host: str, handler: Callable[[httpx.Request], httpx.Re
     core.others[host] = handler
 
 
-def launch_body(**overrides: Any) -> dict[str, Any]:
+def decision(**overrides: Any) -> dict[str, Any]:
     body = {
+        "decision": "allow",
+        "reason": "allowed",
         "agent_id": str(AGENT),
         "version": 1,
-        "status": "published",
+        "version_status": "published",
         "digest": DIGEST,
-        "definition": definition(),
+        "kind": "native",
     }
     body.update(overrides)
     return body
 
 
-async def test_registry_launch_sends_exact_version_and_actor(
+def version_body(**overrides: Any) -> dict[str, Any]:
+    body = {
+        "agent_id": str(AGENT),
+        "version": 1,
+        "status": "published",
+        "digest": DIGEST,
+        "source": "studio",
+        "published_by": BUILDER,
+        "published_at": "2026-12-18T19:00:00Z",
+        "withdrawn_at": None,
+        "tenant_id": str(TENANT),
+        "kind": "native",
+        "snapshot": definition() | {"has_instructions": True},
+    }
+    body.update(overrides)
+    return body
+
+
+def registry(
+    core: FakeCore, check: httpx.Response | None = None, found: httpx.Response | None = None
+) -> None:
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/internal/v1/access-checks":
+            return check or httpx.Response(200, json=decision())
+        return found or httpx.Response(200, json=version_body())
+
+    route(core, "registry.test", handle)
+
+
+async def test_registry_launch_checks_access_then_loads_the_exact_snapshot(
     core: FakeCore, upstream: httpx.AsyncClient, tokens: ServiceTokenProvider
 ) -> None:
-    route(core, "registry.test", lambda _: httpx.Response(200, json=launch_body()))
-    registry = HttpRegistry(upstream, "http://registry.test", tokens)
-    published = await registry.launch(
+    registry(core)
+    published = await HttpRegistry(upstream, "http://registry.test", tokens).launch(
         TENANT, AGENT, 1, Actor(UUID(BUILDER), "viewer", "distribution")
     )
     assert (published.version, published.digest, published.definition.model) == (
@@ -67,46 +97,63 @@ async def test_registry_launch_sends_exact_version_and_actor(
         DIGEST,
         "sim-small",
     )
-    request = core.requests[-1]
-    assert request.url.path == f"/internal/v1/agents/{AGENT}/versions/1/launch"
-    assert dict(request.url.params) == {
+    assert (published.definition.limits.timeout_ms, published.definition.limits.max_steps) == (
+        30_000,
+        4,
+    )
+    check, load = core.requests[-2:]
+    assert (check.method, check.url.path) == ("POST", "/internal/v1/access-checks")
+    assert json.loads(check.content) == {
         "tenant_id": str(TENANT),
-        "user_id": BUILDER,
-        "role": "viewer",
-        "via": "distribution",
+        "principal": {"user_id": BUILDER, "role": "viewer"},
+        "action": "launch",
+        "agent_id": str(AGENT),
+        "version": 1,
     }
-    assert request.headers["authorization"].startswith("Bearer ")
+    assert (load.method, load.url.path, dict(load.url.params)) == (
+        "GET",
+        f"/internal/v1/agents/{AGENT}/versions/1",
+        {"tenant_id": str(TENANT)},
+    )
+    assert all(r.headers["authorization"].startswith("Bearer ") for r in (check, load))
+
+
+def deny(reason: str) -> httpx.Response:
+    return httpx.Response(200, json=decision(decision="deny", reason=reason, digest=None))
 
 
 @pytest.mark.parametrize(
-    ("response", "expected", "reason"),
+    ("check", "found", "expected", "reason"),
     [
-        (
-            httpx.Response(
-                403,
-                json={"error": {"code": "forbidden", "message": "x", "details": [{"field": "agent_version", "issue": "version_withdrawn"}]}},
-            ),
-            LaunchDenied,
-            "version_withdrawn",
-        ),
-        (httpx.Response(403, json={"error": {"code": "forbidden", "message": "x"}}), LaunchDenied, "access_denied"),
-        (httpx.Response(200, json=launch_body(status="withdrawn")), LaunchDenied, "version_withdrawn"),
-        (httpx.Response(200, json=launch_body(status="draft")), LaunchDenied, "version_not_published"),
-        (httpx.Response(404, json={}), AgentNotFound, None),
-        (httpx.Response(500), DependencyUnavailable, None),
-        (httpx.Response(200, json={"status": "published"}), DependencyUnavailable, None),
-        (httpx.Response(200, json=launch_body(definition={"name": "x"})), DependencyUnavailable, None),
+        (deny("not_found"), None, AgentNotFound, None),
+        (deny("not_visible"), None, AgentNotFound, None),
+        (deny("version_withdrawn"), None, LaunchDenied, "version_withdrawn"),
+        (deny("version_not_found"), None, LaunchDenied, "version_not_published"),
+        (deny("role_insufficient"), None, LaunchDenied, "access_denied"),
+        (deny("agent_not_launchable"), None, LaunchDenied, "access_denied"),
+        (httpx.Response(200, json=decision(version=2)), None, DependencyUnavailable, None),
+        (httpx.Response(200, json={"decision": "maybe"}), None, DependencyUnavailable, None),
+        (httpx.Response(403, json={}), None, DependencyUnavailable, None),
+        (httpx.Response(500), None, DependencyUnavailable, None),
+        (None, httpx.Response(404, json={}), AgentNotFound, None),
+        (None, httpx.Response(500), DependencyUnavailable, None),
+        (None, httpx.Response(200, json=version_body(status="withdrawn")), LaunchDenied, "version_withdrawn"),
+        (None, httpx.Response(200, json=version_body(kind="external")), LaunchDenied, "access_denied"),
+        (None, httpx.Response(200, json=version_body(digest="sha256:" + "0" * 64)), DependencyUnavailable, None),
+        (None, httpx.Response(200, json=version_body(tenant_id=str(UUID(int=7)))), DependencyUnavailable, None),
+        (None, httpx.Response(200, json=version_body(snapshot={"model": None})), DependencyUnavailable, None),
     ],
 )  # fmt: skip
 async def test_registry_failures_deny(
     core: FakeCore,
     upstream: httpx.AsyncClient,
     tokens: ServiceTokenProvider,
-    response: httpx.Response,
+    check: httpx.Response | None,
+    found: httpx.Response | None,
     expected: type[Exception],
     reason: str | None,
 ) -> None:
-    route(core, "registry.test", lambda _: response)
+    registry(core, check, found)
     with pytest.raises(expected) as raised:
         await HttpRegistry(upstream, "http://registry.test", tokens).launch(TENANT, AGENT, 1, ACTOR)
     if reason is not None:
@@ -125,18 +172,17 @@ async def test_registry_unreachable_is_unavailable(
         await HttpRegistry(upstream, "http://registry.test", tokens).launch(TENANT, AGENT, 1, ACTOR)
 
 
-async def test_registry_launch_for_a_service_acting_alone(
+async def test_registry_launch_for_a_service_acting_alone_loads_only_the_version(
     core: FakeCore, upstream: httpx.AsyncClient, tokens: ServiceTokenProvider
 ) -> None:
-    route(core, "registry.test", lambda _: httpx.Response(200, json=launch_body()))
-    await HttpRegistry(upstream, "http://registry.test", tokens).launch(
+    registry(core)
+    published = await HttpRegistry(upstream, "http://registry.test", tokens).launch(
         TENANT, AGENT, 1, Actor(None, "service", "evaluations")
     )
-    assert dict(core.requests[-1].url.params) == {
-        "tenant_id": str(TENANT),
-        "role": "service",
-        "via": "evaluations",
-    }
+    assert published.digest == DIGEST
+    assert [(r.method, r.url.path) for r in core.requests] == [
+        ("GET", f"/internal/v1/agents/{AGENT}/versions/1")
+    ]
 
 
 def _decision(allowed: bool, reason: str) -> dict[str, Any]:

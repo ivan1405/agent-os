@@ -97,17 +97,27 @@ usage_records = Table(
     Column("simulated", Boolean, nullable=False),
     Column("occurred_at", DateTime(timezone=True), nullable=False),
     Column("recorded_at", DateTime(timezone=True), nullable=False),
-    Column("input_uncached", BigInteger, nullable=False),
-    Column("cache_read", BigInteger, nullable=False),
-    Column("cache_write", BigInteger, nullable=False),
-    Column("output", BigInteger, nullable=False),
+    Column("sequence", BigInteger, nullable=False),
+    Column("input_uncached", BigInteger),
+    Column("cache_read", BigInteger),
+    Column("cache_write", BigInteger),
+    Column("output", BigInteger),
     Column("reasoning", BigInteger),
     Column("pricing_status", String(16), nullable=False),
     Column("currency", String(3), nullable=False),
     Column("rate_version", String(64)),
     Column("estimated_cost", Numeric(24, 12)),
     UniqueConstraint("tenant_id", "usage_id", name="uq_usage_records_usage_id"),
-    Index("ix_usage_records_tenant_seq", "tenant_id", "seq"),
+    UniqueConstraint("tenant_id", "sequence", name="uq_usage_records_sequence"),
+)
+
+# Per-tenant export sequence. Incrementing the row locks it until commit, so sequences of a
+# tenant commit in order and an export boundary never skips a record committed later.
+usage_sequences = Table(
+    "usage_sequences",
+    metadata,
+    Column("tenant_id", Uuid, primary_key=True),
+    Column("last", BigInteger, nullable=False),
 )
 
 outbox = outbox_table(metadata)

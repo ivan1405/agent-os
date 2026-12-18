@@ -185,13 +185,15 @@ components:
     Usage:
       type: object
       additionalProperties: false
-      description: Token categories of `usage.recorded.v1`; `reasoning` is a subset of `output`.
+      description: |
+        Token categories of `usage.recorded.v1` (1.1); `reasoning` is a subset of `output`. null
+        means the provider did not report the category; it is never sent as 0.
       required: [input_uncached, cache_read, cache_write, output, reasoning]
       properties:
-        input_uncached: {type: integer, minimum: 0}
-        cache_read: {type: integer, minimum: 0}
-        cache_write: {type: integer, minimum: 0}
-        output: {type: integer, minimum: 0}
+        input_uncached: {type: [integer, 'null'], minimum: 0}
+        cache_read: {type: [integer, 'null'], minimum: 0}
+        cache_write: {type: [integer, 'null'], minimum: 0}
+        output: {type: [integer, 'null'], minimum: 0}
         reasoning: {type: [integer, 'null'], minimum: 0}
     Completion:
       type: object

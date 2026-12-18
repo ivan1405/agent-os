@@ -45,12 +45,13 @@ class CompletionRequest:
 
 @dataclass(frozen=True, slots=True)
 class Usage:
-    """Token counts in the categories of usage.recorded.v1. `reasoning` is a subset of `output`."""
+    """Token counts in the categories of usage.recorded.v1. `reasoning` is a subset of `output`.
+    None means the provider did not report the category; it is never a stand-in for zero."""
 
-    input_uncached: int
-    cache_read: int = 0
-    cache_write: int = 0
-    output: int = 0
+    input_uncached: int | None
+    cache_read: int | None = 0
+    cache_write: int | None = 0
+    output: int | None = 0
     reasoning: int | None = None
 
 

@@ -57,10 +57,10 @@ class CompletionIn(BaseModel):
 
 
 class UsageOut(BaseModel):
-    input_uncached: int
-    cache_read: int
-    cache_write: int
-    output: int
+    input_uncached: int | None
+    cache_read: int | None
+    cache_write: int | None
+    output: int | None
     reasoning: int | None
 
 

@@ -211,57 +211,70 @@ paths:
       tags: [usage]
       operationId: exportUsage
       summary: Export native usage records of the active tenant.
-      description: Requires `runtime.usage.read` (admin). Same semantics as the internal export.
+      description: Requires `runtime.usage.read` (admin). Same semantics as `exportUsageForService`.
       parameters:
+        - $ref: '#/components/parameters/ExportCursor'
+        - $ref: '#/components/parameters/ExportLimit'
         - $ref: '#/components/parameters/OccurredFrom'
         - $ref: '#/components/parameters/OccurredTo'
-        - $ref: '#/components/parameters/Cursor'
-        - $ref: '#/components/parameters/ExportLimit'
+        - $ref: '#/components/parameters/SinceBoundary'
       responses:
         '200':
-          description: One page of the export.
+          description: One page of usage records.
           content:
             application/json:
-              schema: {$ref: '#/components/schemas/UsageExportPage'}
+              schema: {$ref: '#/components/schemas/UsagePage'}
         '400': {$ref: '#/components/responses/Error'}
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
         '503': {$ref: '#/components/responses/Error'}
-  /internal/v1/usage:
+  /internal/v1/tenants/{tenant_id}/usage:
+    parameters:
+      - {name: tenant_id, in: path, required: true, schema: {type: string, format: uuid}}
     get:
       tags: [internal, usage]
       operationId: exportUsageForService
-      summary: Tenant-scoped, paginated usage export for FinOps and Observability backfill.
+      summary: Usage export for FinOps backfill and Observability.
       description: |
-        Service token from `finops` or `observability` only. Runtime checks that the tenant
-        holds an active `runtime` license before answering; the caller is responsible for its
-        own entitlement and historical entitlement windows (filter with `occurred_from` /
-        `occurred_to`). Records are ordered by an internal sequence, not by `occurred_at`.
+        Service token from `finops` or `observability` only. Runtime re-checks the tenant's
+        `runtime` license on every page and fails closed (`403 module_not_licensed`,
+        `503 dependency_unavailable`). Same path, parameters and `UsagePage` shape as every usage
+        source (`contracts/http/ingestion/v1/openapi.yaml`, "Usage export"):
 
-        The first request (no `cursor`) fixes a snapshot boundary reported in `snapshot`.
-        `next_cursor` is opaque, signed, and bound to the tenant, filters and boundary; using it
-        with a different tenant or different filters returns `400 bad_request`. `next_cursor` is
-        null on the last page. `coverage.complete` is false when the requested window starts
-        before `coverage.retained_from` (records older than the retention window are gone).
+        1. Every record gets a per-tenant `sequence` in commit order (a per-tenant counter row
+           stays locked until the recording transaction commits), so a reader never observes a
+           gap that is later filled.
+        2. The first page fixes `snapshot.boundary`, the tenant's highest committed sequence;
+           later pages of the same export only return `sequence <= boundary`. Start a new export
+           with `since_boundary=<previous boundary>` to continue incrementally.
+        3. Records are ordered by `sequence`. `next_cursor` is opaque, HMAC-signed and bound to
+           the tenant, boundary and filters; a tampered or foreign cursor answers
+           `400 bad_request`. `next_cursor` is null on the last page.
+        4. `usage_id` equals `data.usage_id` of the matching `usage.recorded.v1` event.
+        5. Token categories do not overlap. A category the provider did not report is `null`,
+           listed in `missing_categories`, and leaves the record `unpriced` and
+           `confirmed: false`; `null` never means zero.
+        6. Runtime prices with its versioned synthetic rate card (`pricing.rate_version`);
+           FinOps may reprice.
+        7. `coverage.complete` is always true: runtime is the only source of native usage and
+           never purges records, so `coverage.sources` is empty.
       security: [{bearer: []}]
       parameters:
-        - {name: tenant_id, in: query, required: true, schema: {type: string, format: uuid}}
+        - $ref: '#/components/parameters/ExportCursor'
+        - $ref: '#/components/parameters/ExportLimit'
         - $ref: '#/components/parameters/OccurredFrom'
         - $ref: '#/components/parameters/OccurredTo'
-        - $ref: '#/components/parameters/Cursor'
-        - $ref: '#/components/parameters/ExportLimit'
+        - $ref: '#/components/parameters/SinceBoundary'
       responses:
         '200':
-          description: One page of the export.
+          description: One page of usage records.
           content:
             application/json:
-              schema: {$ref: '#/components/schemas/UsageExportPage'}
+              schema: {$ref: '#/components/schemas/UsagePage'}
               example:
                 items:
-                  - event_id: e1000000-0000-4000-8000-000000000001
-                    tenant_id: 0b7d1c3e-5a40-4c5e-9a43-1f0a7c2e9b01
-                    recorded_at: '2026-12-18T19:29:58Z'
-                    usage_id: native:run_5f0c2d6e9a1b4c7d8e9f0a1b2c3d4e5f:step_1
+                  - usage_id: native:run_5f0c2d6e9a1b4c7d8e9f0a1b2c3d4e5f:step_1
+                    sequence: 1
                     source:
                       kind: native
                       run_id: run_5f0c2d6e9a1b4c7d8e9f0a1b2c3d4e5f
@@ -270,13 +283,17 @@ paths:
                       agent_version: 1
                       simulated: true
                     occurred_at: '2026-12-18T19:29:58Z'
+                    recorded_at: '2026-12-18T19:29:58Z'
                     provider: local
-                    model: sim-small-2026-12
-                    tokens: {input_uncached: 1000, cache_read: 0, cache_write: 0, output: 250, reasoning: 0}
+                    model: sim-small
+                    invocation_id: null
+                    tokens: {input_uncached: 1000, cache_read: 0, cache_write: 0, output: 250, reasoning: null}
+                    missing_categories: []
+                    confirmed: true
                     pricing: {status: priced, currency: USD, rate_version: runtime-sim-2026-12-01, estimated_cost: '0.004000'}
                 next_cursor: null
-                snapshot: {as_of: '2026-12-18T19:30:00Z'}
-                coverage: {complete: true, retained_from: null}
+                snapshot: {boundary: '1', as_of: '2026-12-18T19:30:00Z'}
+                coverage: {complete: true, sources: []}
         '400': {$ref: '#/components/responses/Error'}
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
@@ -422,6 +439,16 @@ components:
       name: limit
       in: query
       schema: {type: integer, minimum: 1, maximum: 100, default: 25}
+    ExportCursor:
+      name: cursor
+      in: query
+      description: Opaque cursor from `next_cursor`, signed and bound to the tenant, boundary and filters.
+      schema: {type: string, maxLength: 1024}
+    SinceBoundary:
+      name: since_boundary
+      in: query
+      description: Return only records recorded after a previous export's `snapshot.boundary`.
+      schema: {type: string, pattern: '^[0-9]{1,19}$'}
     ExportLimit:
       name: limit
       in: query
@@ -617,13 +644,16 @@ components:
     Tokens:
       type: object
       additionalProperties: false
+      description: |
+        Non-overlapping categories (`usage.recorded.v1` 1.1). null means the provider did not
+        report the category; it is never sent as 0. `reasoning` is a subset of `output`.
       required: [input_uncached, cache_read, cache_write, output]
       properties:
-        input_uncached: {type: integer, minimum: 0}
-        cache_read: {type: integer, minimum: 0}
-        cache_write: {type: integer, minimum: 0}
-        output: {type: integer, minimum: 0}
-        reasoning: {type: integer, minimum: 0, description: Subset of output.}
+        input_uncached: {type: [integer, 'null'], minimum: 0}
+        cache_read: {type: [integer, 'null'], minimum: 0}
+        cache_write: {type: [integer, 'null'], minimum: 0}
+        output: {type: [integer, 'null'], minimum: 0}
+        reasoning: {type: [integer, 'null'], minimum: 0}
     DecimalOrNull:
       anyOf:
         - {type: string, pattern: '^-?[0-9]+(\.[0-9]{1,12})?$'}
@@ -631,15 +661,13 @@ components:
     UsageRecord:
       type: object
       description: |
-        One native model call. Fields after `recorded_at` are exactly the `data` of
-        `usage.recorded.v1`; `event_id` is the id of the corresponding live event.
+        One native model call. `usage_id`, `source`, `occurred_at`, `provider`, `model`,
+        `tokens`, `missing_categories` and `pricing` equal the `usage.recorded.v1` data.
       additionalProperties: false
-      required: [event_id, tenant_id, recorded_at, usage_id, source, occurred_at, provider, model, tokens, pricing]
+      required: [usage_id, sequence, source, occurred_at, recorded_at, provider, model, invocation_id, tokens, missing_categories, confirmed, pricing]
       properties:
-        event_id: {type: string, format: uuid}
-        tenant_id: {type: string, format: uuid}
-        recorded_at: {type: string, format: date-time}
         usage_id: {type: string, examples: ['native:run_5f0c2d6e9a1b4c7d8e9f0a1b2c3d4e5f:step_1']}
+        sequence: {type: integer, minimum: 1, description: Per-tenant recording order.}
         source:
           type: object
           additionalProperties: false
@@ -652,9 +680,17 @@ components:
             agent_version: {type: integer, minimum: 1}
             simulated: {type: boolean}
         occurred_at: {type: string, format: date-time}
+        recorded_at: {type: string, format: date-time}
         provider: {type: string}
         model: {type: string}
-        tokens: {$ref: '#/components/schemas/Tokens'}
+        invocation_id: {type: 'null', description: Runtime's own records are authoritative; no external invocation id.}
+        tokens:
+          allOf: [{$ref: '#/components/schemas/Tokens'}]
+          required: [reasoning]
+        missing_categories:
+          type: array
+          items: {enum: [input_uncached, cache_read, cache_write, output]}
+        confirmed: {type: boolean, description: All four categories are known.}
         pricing:
           type: object
           additionalProperties: false
@@ -664,7 +700,7 @@ components:
             currency: {const: USD}
             rate_version: {type: [string, 'null']}
             estimated_cost: {$ref: '#/components/schemas/DecimalOrNull'}
-    UsageExportPage:
+    UsagePage:
       type: object
       additionalProperties: false
       required: [items, next_cursor, snapshot, coverage]
@@ -674,16 +710,14 @@ components:
         snapshot:
           type: object
           additionalProperties: false
-          required: [as_of]
+          required: [boundary, as_of]
           properties:
-            as_of: {type: string, format: date-time, description: Records written after this instant are not in this export.}
+            boundary: {type: string, pattern: '^[0-9]{1,19}$', description: Highest sequence included in this export.}
+            as_of: {type: string, format: date-time, description: When the boundary was fixed (first page).}
         coverage:
           type: object
           additionalProperties: false
-          required: [complete, retained_from]
+          required: [complete, sources]
           properties:
-            complete: {type: boolean}
-            retained_from:
-              type: [string, 'null']
-              format: date-time
-              description: Oldest occurred_at still retained; null when nothing has been purged.
+            complete: {type: boolean, const: true}
+            sources: {type: array, maxItems: 0}

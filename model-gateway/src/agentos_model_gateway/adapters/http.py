@@ -67,6 +67,12 @@ def retry_after(response: httpx.Response) -> float | None:
         return None
 
 
+def known(mapping: object, key: str) -> int | None:
+    """A reported token count, or None when the provider did not report it (never 0)."""
+    value = mapping.get(key) if isinstance(mapping, dict) else None
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+
+
 def count(mapping: object, key: str) -> int:
     value = mapping.get(key) if isinstance(mapping, dict) else None
     return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else 0

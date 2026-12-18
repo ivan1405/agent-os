@@ -10,9 +10,9 @@ from typing import Any
 import httpx
 
 from agentos_model_gateway.adapters.http import (
-    count,
     error_object,
     json_object,
+    known,
     post_json,
     retry_after,
     safe_code,
@@ -124,15 +124,17 @@ def _usage(data: dict[str, Any]) -> Usage | None:
     usage = data.get("usage")
     if not isinstance(usage, dict):
         return None
-    details = usage.get("input_tokens_details")
-    cached = count(details, "cached_tokens")
-    written = count(details, "cache_write_tokens")
+    total = known(usage, "input_tokens")
+    cached = known(usage.get("input_tokens_details"), "cached_tokens")
+    # Cached tokens are part of input_tokens; without them the split is unknown. The Responses
+    # API has no cache-write charge, so cache_write is a reported zero.
+    uncached = None if total is None or cached is None else max(total - cached, 0)
     return Usage(
-        input_uncached=max(count(usage, "input_tokens") - cached - written, 0),
+        input_uncached=uncached,
         cache_read=cached,
-        cache_write=written,
-        output=count(usage, "output_tokens"),
-        reasoning=count(usage.get("output_tokens_details"), "reasoning_tokens"),
+        cache_write=0,
+        output=known(usage, "output_tokens"),
+        reasoning=known(usage.get("output_tokens_details"), "reasoning_tokens"),
     )
 
 

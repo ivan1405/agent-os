@@ -166,7 +166,10 @@ async def engine(database_url: str) -> AsyncIterator[AsyncEngine]:
     engine = create_async_engine(database_url, poolclass=NullPool)
     async with engine.begin() as conn:
         await conn.execute(
-            text("TRUNCATE runs, run_steps, usage_records, event_outbox RESTART IDENTITY CASCADE")
+            text(
+                "TRUNCATE runs, run_steps, usage_records, usage_sequences, event_outbox"
+                " RESTART IDENTITY CASCADE"
+            )
         )
     yield engine
     await engine.dispose()

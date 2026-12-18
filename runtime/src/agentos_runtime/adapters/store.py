@@ -14,7 +14,13 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from agentos_runtime.adapters import events
-from agentos_runtime.adapters.tables import outbox, run_steps, runs, usage_records
+from agentos_runtime.adapters.tables import (
+    outbox,
+    run_steps,
+    runs,
+    usage_records,
+    usage_sequences,
+)
 from agentos_runtime.domain.pricing import Pricing, Tokens
 from agentos_runtime.domain.runs import ErrorCode, RunError, RunStatus
 
@@ -333,14 +339,14 @@ class RunStore:
             return await self._finish(conn, run_id, worker_id, finish, now)
 
     async def usage_boundary(self, tenant_id: UUID) -> tuple[int, datetime]:
+        """The tenant's highest committed usage sequence and the time it was read."""
+        last = (
+            select(usage_sequences.c.last)
+            .where(usage_sequences.c.tenant_id == tenant_id)
+            .scalar_subquery()
+        )
         async with self.engine.connect() as conn:
-            row = (
-                await conn.execute(
-                    select(func.coalesce(func.max(usage_records.c.seq), 0), func.now()).where(
-                        usage_records.c.tenant_id == tenant_id
-                    )
-                )
-            ).one()
+            row = (await conn.execute(select(func.coalesce(last, 0), func.now()))).one()
         return int(row[0]), row[1]
 
     async def usage_page(
@@ -355,8 +361,8 @@ class RunStore:
     ) -> list[Row[Any]]:
         query = select(usage_records).where(
             usage_records.c.tenant_id == tenant_id,
-            usage_records.c.seq > after,
-            usage_records.c.seq <= boundary,
+            usage_records.c.sequence > after,
+            usage_records.c.sequence <= boundary,
         )
         if occurred_from is not None:
             query = query.where(usage_records.c.occurred_at >= occurred_from)
@@ -364,7 +370,7 @@ class RunStore:
             query = query.where(usage_records.c.occurred_at < occurred_to)
         async with self.engine.connect() as conn:
             return list(
-                (await conn.execute(query.order_by(usage_records.c.seq).limit(limit))).all()
+                (await conn.execute(query.order_by(usage_records.c.sequence).limit(limit))).all()
             )
 
     async def ping(self) -> None:
@@ -396,11 +402,23 @@ class RunStore:
         self, conn: AsyncConnection, run: Row[Any], usage: UsageFact, now: datetime
     ) -> None:
         cost: Decimal | None = usage.pricing.estimated_cost
+        sequence = (
+            await conn.execute(
+                pg_insert(usage_sequences)
+                .values(tenant_id=run.tenant_id, last=1)
+                .on_conflict_do_update(
+                    index_elements=[usage_sequences.c.tenant_id],
+                    set_={"last": usage_sequences.c.last + 1},
+                )
+                .returning(usage_sequences.c.last)
+            )
+        ).scalar_one()
         row = (
             await conn.execute(
                 pg_insert(usage_records)
                 .values(
                     tenant_id=run.tenant_id,
+                    sequence=sequence,
                     usage_id=usage.usage_id,
                     event_id=uuid4(),
                     run_id=run.id,

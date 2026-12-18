@@ -18,11 +18,20 @@ PricingStatus = Literal["priced", "missing_rate", "unpriced"]
 
 @dataclass(frozen=True, slots=True)
 class Tokens:
-    input_uncached: int
-    cache_read: int = 0
-    cache_write: int = 0
-    output: int = 0
+    """Non-overlapping categories; None means the provider did not report it (never zero)."""
+
+    input_uncached: int | None
+    cache_read: int | None = 0
+    cache_write: int | None = 0
+    output: int | None = 0
     reasoning: int | None = None
+
+    @property
+    def missing(self) -> list[str]:
+        return [name for name in CATEGORIES if getattr(self, name) is None]
+
+
+UNREPORTED = Tokens(None, None, None, None)
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,7 +65,7 @@ class RateCard:
         return (provider, model) in self.rates
 
     def price(self, provider: str, model: str, tokens: Tokens | None) -> Pricing:
-        if tokens is None:
+        if tokens is None or tokens.missing:
             return Pricing("unpriced", None, None)
         rate = self.rates.get((provider, model))
         if rate is None:

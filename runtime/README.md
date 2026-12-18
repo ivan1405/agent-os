@@ -27,8 +27,11 @@ Executes an exact published agent version and owns native model usage. Optional 
   `native:{run_id}:step_{n}`, exact agent/version, Decimal cost, `pricing_status`,
   `rate_version`) and writes `usage.recorded.v1` to the outbox in the same transaction; the
   terminal transition writes `run.completed.v1`. The worker relays the outbox to NATS.
-  `GET /api/v1/runtime/usage` and `GET /internal/v1/usage` (finops, observability) export the
-  same records with signed, tenant-bound cursors over a fixed snapshot.
+  Tokens a provider did not report stay `null` (never 0), are listed in `missing_categories`
+  and leave the record unpriced. `GET /api/v1/runtime/usage` and
+  `GET /internal/v1/tenants/{id}/usage` (finops, observability) export the records in
+  ingestion's `UsagePage` shape: a per-tenant `sequence` committed in order, a fixed
+  `snapshot.boundary`, `since_boundary` for incremental exports and signed, tenant-bound cursors.
 - **Local inference.** `local` models (`deterministic`, `sim-small`, `sim-large`) run in-process,
   so runtime executes without model-gateway or keys; results are labelled `simulated`. Live
   providers go through model-gateway (optional dependency).

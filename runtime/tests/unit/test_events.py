@@ -71,6 +71,7 @@ def test_usage_recorded_matches_the_contract() -> None:
         "provider": "local",
         "model": "sim-small",
         "tokens": {"input_uncached": 1000, "cache_read": 0, "cache_write": 0, "output": 250},
+        "missing_categories": [],
         "pricing": {
             "status": "priced",
             "currency": "USD",
@@ -88,6 +89,31 @@ def test_unpriced_usage_matches_the_contract() -> None:
     assert list(validator("usage.recorded").iter_errors(body)) == []
     assert body["data"]["tokens"]["reasoning"] == 12
     assert body["data"]["pricing"]["estimated_cost"] is None
+
+
+def test_unreported_categories_are_published_as_null() -> None:
+    row = usage_row(
+        cache_read=None,
+        output=None,
+        pricing_status="unpriced",
+        rate_version=None,
+        estimated_cost=None,
+    )
+    body = json.loads(events.usage_recorded(row, None).encode())
+    assert list(validator("usage.recorded").iter_errors(body)) == []
+    assert body["data"]["tokens"] == {
+        "input_uncached": 1000,
+        "cache_read": None,
+        "cache_write": 0,
+        "output": None,
+    }
+    assert body["data"]["missing_categories"] == ["cache_read", "output"]
+    assert body["data"]["pricing"] == {
+        "status": "unpriced",
+        "currency": "USD",
+        "rate_version": None,
+        "estimated_cost": None,
+    }
 
 
 def test_run_completed_matches_the_contract() -> None:

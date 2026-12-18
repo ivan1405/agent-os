@@ -39,6 +39,8 @@ RETRYABLE_FAILURES = frozenset(
     {"provider_unavailable", "provider_rate_limited", "dependency_unavailable"}
 )
 USAGE_CALLERS = frozenset({"finops", "observability"})
+SinceBoundary = Annotated[str | None, Query(pattern=r"^[0-9]{1,19}$")]
+ExportCursor = Annotated[str | None, Query(max_length=1024)]
 Version = Annotated[StrictInt, Field(ge=1, description="Exact version; there is no 'latest'.")]
 
 
@@ -133,11 +135,12 @@ def _bad_cursor() -> ApiError:
 
 
 def _export_body(page: ExportPage) -> dict[str, Any]:
+    """`UsagePage`: runtime is the only source of native usage and never purges it."""
     return {
         "items": page.items,
         "next_cursor": page.next_cursor,
-        "snapshot": {"as_of": page.as_of},
-        "coverage": {"complete": page.complete, "retained_from": page.retained_from},
+        "snapshot": {"boundary": str(page.boundary), "as_of": page.as_of},
+        "coverage": {"complete": True, "sources": []},
     }
 
 
@@ -273,6 +276,7 @@ def build_router(auth: Auth, services: Services) -> APIRouter:
         tenant: UUID,
         occurred_from: datetime | None,
         occurred_to: datetime | None,
+        since_boundary: str | None,
         cursor: str | None,
         limit: int,
     ) -> dict[str, Any]:
@@ -284,6 +288,7 @@ def build_router(auth: Auth, services: Services) -> APIRouter:
                 tenant,
                 occurred_from=occurred_from,
                 occurred_to=occurred_to,
+                since_boundary=int(since_boundary) if since_boundary else None,
                 cursor=cursor,
                 limit=limit,
             )
@@ -296,22 +301,25 @@ def build_router(auth: Auth, services: Services) -> APIRouter:
         principal: Annotated[Principal, Depends(auth.require("runtime.usage.read"))],
         occurred_from: datetime | None = None,
         occurred_to: datetime | None = None,
-        cursor: Annotated[str | None, Query(max_length=512)] = None,
+        since_boundary: SinceBoundary = None,
+        cursor: ExportCursor = None,
         limit: Annotated[int, Query(ge=1, le=1000)] = 200,
     ) -> dict[str, Any]:
-        return await export(_tenant(principal), occurred_from, occurred_to, cursor, limit)
+        tenant = _tenant(principal)
+        return await export(tenant, occurred_from, occurred_to, since_boundary, cursor, limit)
 
-    @router.get("/internal/v1/usage", tags=["internal"])
+    @router.get("/internal/v1/tenants/{tenant_id}/usage", tags=["internal"])
     async def export_usage_for_service(
         _: Annotated[Principal, Depends(auth.require_service(USAGE_CALLERS))],
         tenant_id: UUID,
         occurred_from: datetime | None = None,
         occurred_to: datetime | None = None,
-        cursor: Annotated[str | None, Query(max_length=512)] = None,
+        since_boundary: SinceBoundary = None,
+        cursor: ExportCursor = None,
         limit: Annotated[int, Query(ge=1, le=1000)] = 200,
     ) -> dict[str, Any]:
         await services.entitlements.require(tenant_id, ENTITLEMENT)
-        return await export(tenant_id, occurred_from, occurred_to, cursor, limit)
+        return await export(tenant_id, occurred_from, occurred_to, since_boundary, cursor, limit)
 
     @router.post("/internal/v1/runs", tags=["internal"])
     async def create_run_for_service(

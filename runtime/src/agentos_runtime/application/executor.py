@@ -39,7 +39,7 @@ from agentos_runtime.application.ports import (
 from agentos_runtime.application.runs import utcnow
 from agentos_runtime.application.tools import BUILTIN_TOOLS, BuiltinTool, ToolArgumentsError
 from agentos_runtime.domain.definition import AgentDefinition
-from agentos_runtime.domain.pricing import RateCard, Tokens
+from agentos_runtime.domain.pricing import UNREPORTED, RateCard
 from agentos_runtime.domain.runs import ErrorCode, RunError, RunStatus, usage_id_for
 
 _log = logging.getLogger("agentos.runtime.executor")
@@ -349,7 +349,7 @@ class Executor:
             provider=result.provider,
             model=result.model,
             simulated=result.simulated,
-            tokens=tokens or Tokens(0),
+            tokens=tokens or UNREPORTED,
             pricing=pricing,
         )
 

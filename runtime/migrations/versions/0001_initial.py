@@ -95,18 +95,24 @@ def upgrade() -> None:
         sa.Column("simulated", sa.Boolean, nullable=False),
         sa.Column("occurred_at", TS, nullable=False),
         sa.Column("recorded_at", TS, nullable=False),
-        sa.Column("input_uncached", sa.BigInteger, nullable=False),
-        sa.Column("cache_read", sa.BigInteger, nullable=False),
-        sa.Column("cache_write", sa.BigInteger, nullable=False),
-        sa.Column("output", sa.BigInteger, nullable=False),
+        sa.Column("sequence", sa.BigInteger, nullable=False),
+        sa.Column("input_uncached", sa.BigInteger),
+        sa.Column("cache_read", sa.BigInteger),
+        sa.Column("cache_write", sa.BigInteger),
+        sa.Column("output", sa.BigInteger),
         sa.Column("reasoning", sa.BigInteger),
         sa.Column("pricing_status", sa.String(16), nullable=False),
         sa.Column("currency", sa.String(3), nullable=False),
         sa.Column("rate_version", sa.String(64)),
         sa.Column("estimated_cost", sa.Numeric(24, 12)),
         sa.UniqueConstraint("tenant_id", "usage_id", name="uq_usage_records_usage_id"),
+        sa.UniqueConstraint("tenant_id", "sequence", name="uq_usage_records_sequence"),
     )
-    op.create_index("ix_usage_records_tenant_seq", "usage_records", ["tenant_id", "seq"])
+    op.create_table(
+        "usage_sequences",
+        sa.Column("tenant_id", sa.Uuid, primary_key=True),
+        sa.Column("last", sa.BigInteger, nullable=False),
+    )
     op.create_table(
         "event_outbox",
         sa.Column("id", sa.Uuid, primary_key=True),

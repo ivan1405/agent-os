@@ -7,7 +7,7 @@ requests; until they land, tests use fakes that implement the same ports.
 
 import json
 from collections.abc import Mapping
-from typing import Any, cast
+from typing import Any
 from uuid import UUID
 
 import httpx
@@ -45,54 +45,101 @@ def _details(response: httpx.Response) -> dict[str, str]:
 
 
 class HttpRegistry:
+    """Registry's internal API (`contracts/http/registry/v1/openapi.yaml`, workstream B): a launch
+    access check for the exact version on behalf of the user, then the immutable snapshot.
+    A service acting alone (evaluations) has no user to check; it still needs a published
+    native version of the tenant (contract request: service principals in access checks)."""
+
     def __init__(
         self, http: httpx.AsyncClient, base_url: str, tokens: ServiceTokenProvider
     ) -> None:
         self._http = http
-        self._base = base_url.rstrip("/")
+        self._base = f"{base_url.rstrip('/')}/internal/v1"
         self._tokens = tokens
 
     async def launch(
         self, tenant_id: UUID, agent_id: UUID, version: int, actor: Actor
     ) -> PublishedVersion:
-        params = {"tenant_id": str(tenant_id), "role": actor.role}
+        digest = None
         if actor.user_id is not None:
-            params["user_id"] = str(actor.user_id)
-        if actor.service_id:
-            params["via"] = actor.service_id
+            digest = await self._check(tenant_id, agent_id, version, actor)
         try:
             response = await self._http.get(
-                f"{self._base}/internal/v1/agents/{agent_id}/versions/{version}/launch",
-                params=params,
+                f"{self._base}/agents/{agent_id}/versions/{version}",
+                params={"tenant_id": str(tenant_id)},
                 headers=await self._tokens.headers(),
                 timeout=3.0,
             )
-        except (httpx.HTTPError, KeyError, ValueError) as exc:
+        except httpx.HTTPError as exc:
             raise DependencyUnavailable("registry") from exc
         if response.status_code == 404:
             raise AgentNotFound()
-        if response.status_code == 403:
-            reason = _details(response).get("agent_version", "access_denied")
-            raise LaunchDenied(cast(DenyReason, reason if reason in _REASONS else "access_denied"))
         if response.status_code != 200:
             raise DependencyUnavailable("registry")
         try:
             body = response.json()
-            status = body["status"]
-            if status != "published":
+            same = (body["tenant_id"], body["agent_id"], body["version"]) == (
+                str(tenant_id),
+                str(agent_id),
+                version,
+            )
+            if not same or (digest is not None and body["digest"] != digest):
+                raise ValueError("registry answered for another version")
+            snapshot = dict(body["snapshot"])
+            if body["status"] != "published":
                 raise LaunchDenied(
-                    "version_withdrawn" if status == "withdrawn" else "version_not_published"
+                    "version_withdrawn"
+                    if body["status"] == "withdrawn"
+                    else "version_not_published"
                 )
-            definition = dict(body["definition"])
+            if body["kind"] != "native":
+                raise LaunchDenied("access_denied")
             return PublishedVersion(
-                agent_id=UUID(body["agent_id"]),
-                version=int(body["version"]),
+                agent_id=agent_id,
+                version=version,
                 digest=str(body["digest"]),
-                definition=AgentDefinition.parse(definition),
-                raw_definition=definition,
+                definition=AgentDefinition.parse(snapshot),
+                raw_definition=snapshot,
             )
         except (KeyError, TypeError, ValueError, DefinitionError) as exc:
             raise DependencyUnavailable("registry") from exc
+
+    async def _check(self, tenant_id: UUID, agent_id: UUID, version: int, actor: Actor) -> str:
+        """`POST /internal/v1/access-checks` (action `launch`); returns the allowed digest."""
+        query = {
+            "tenant_id": str(tenant_id),
+            "principal": {"user_id": str(actor.user_id), "role": actor.role},
+            "action": "launch",
+            "agent_id": str(agent_id),
+            "version": version,
+        }
+        try:
+            response = await self._http.post(
+                f"{self._base}/access-checks",
+                json=query,
+                headers=await self._tokens.headers(),
+                timeout=3.0,
+            )
+            if response.status_code != 200:
+                raise ValueError("access check failed")
+            body = response.json()
+            decision, reason = body["decision"], body["reason"]
+            if decision == "allow" and body["version"] == version:
+                return str(body["digest"])
+            if decision != "deny":
+                raise ValueError("unexpected decision")
+        except (httpx.HTTPError, KeyError, TypeError, ValueError) as exc:
+            raise DependencyUnavailable("registry") from exc
+        if reason in ("not_found", "not_visible"):
+            raise AgentNotFound()
+        raise LaunchDenied(_DENIALS.get(reason, "access_denied"))
+
+
+_DENIALS: dict[str, DenyReason] = {
+    "version_withdrawn": "version_withdrawn",
+    "version_not_found": "version_not_published",
+    "no_published_version": "version_not_published",
+}
 
 
 class HttpApprovalRequirements:
@@ -274,11 +321,11 @@ class HttpModelGateway:
                 ],
                 stop_reason=str(data["stop_reason"]),
                 tokens=Tokens(
-                    input_uncached=int(usage["input_uncached"]),
-                    cache_read=int(usage["cache_read"]),
-                    cache_write=int(usage["cache_write"]),
-                    output=int(usage["output"]),
-                    reasoning=usage.get("reasoning"),
+                    input_uncached=_count(usage["input_uncached"]),
+                    cache_read=_count(usage["cache_read"]),
+                    cache_write=_count(usage["cache_write"]),
+                    output=_count(usage["output"]),
+                    reasoning=_count(usage.get("reasoning")),
                 )
                 if usage
                 else None,
@@ -288,3 +335,12 @@ class HttpModelGateway:
             raise ModelFailure(
                 ErrorCode.PROVIDER_OUTCOME_UNKNOWN, processed=None, retryable=False
             ) from exc
+
+
+def _count(value: object) -> int | None:
+    """A reported token count, or None when the provider did not report the category."""
+    if value is None:
+        return None
+    if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+        raise TypeError("token counts are non-negative integers")
+    return value

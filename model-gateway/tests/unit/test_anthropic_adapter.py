@@ -293,3 +293,14 @@ async def test_spend_cap_keeps_safe_codes_and_retry_after() -> None:
     }
     assert caught.value.retry_after_seconds == 7.0
     assert str(caught.value) == "anthropic billing (not_processed)"
+
+
+async def test_unreported_usage_categories_stay_null() -> None:
+    usage = {"input_tokens": 50, "output_tokens": 30, "cache_read_input_tokens": None}
+    provider, _ = provider_for(lambda _: httpx.Response(200, json={**MESSAGE, "usage": usage}))
+
+    completion = await provider.complete(REQUEST)
+
+    assert completion.usage == Usage(
+        input_uncached=50, cache_read=None, cache_write=None, output=30, reasoning=None
+    )

@@ -7,7 +7,7 @@ from uuid import UUID
 
 from agentos_messaging import EventEnvelope
 
-from agentos_runtime.domain.pricing import money
+from agentos_runtime.domain.pricing import CATEGORIES, money
 
 PRODUCER = "runtime"
 
@@ -17,12 +17,8 @@ def iso(value: datetime) -> str:
 
 
 def usage_data(row: Any) -> dict[str, Any]:
-    tokens: dict[str, int] = {
-        "input_uncached": row.input_uncached,
-        "cache_read": row.cache_read,
-        "cache_write": row.cache_write,
-        "output": row.output,
-    }
+    """`usage.recorded.v1` 1.1 data: unreported categories are null and listed as missing."""
+    tokens: dict[str, int | None] = {name: getattr(row, name) for name in CATEGORIES}
     if row.reasoning is not None:
         tokens["reasoning"] = row.reasoning
     cost: Decimal | None = row.estimated_cost
@@ -40,6 +36,7 @@ def usage_data(row: Any) -> dict[str, Any]:
         "provider": row.provider,
         "model": row.model,
         "tokens": tokens,
+        "missing_categories": [name for name in CATEGORIES if tokens[name] is None],
         "pricing": {
             "status": row.pricing_status,
             "currency": row.currency,

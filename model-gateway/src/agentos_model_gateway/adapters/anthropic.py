@@ -11,9 +11,9 @@ from typing import Any
 import httpx
 
 from agentos_model_gateway.adapters.http import (
-    count,
     error_object,
     json_object,
+    known,
     post_json,
     retry_after,
     safe_code,
@@ -157,11 +157,11 @@ def parse_response(
     usage_data = data.get("usage")
     usage = (
         Usage(
-            input_uncached=count(usage_data, "input_tokens"),
-            cache_read=count(usage_data, "cache_read_input_tokens"),
-            cache_write=count(usage_data, "cache_creation_input_tokens"),
-            output=count(usage_data, "output_tokens"),
-            reasoning=count(usage_data.get("output_tokens_details"), "thinking_tokens"),
+            input_uncached=known(usage_data, "input_tokens"),
+            cache_read=known(usage_data, "cache_read_input_tokens"),
+            cache_write=known(usage_data, "cache_creation_input_tokens"),
+            output=known(usage_data, "output_tokens"),
+            reasoning=known(usage_data.get("output_tokens_details"), "thinking_tokens"),
         )
         if isinstance(usage_data, dict)
         else None
