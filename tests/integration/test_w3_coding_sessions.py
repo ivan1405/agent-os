@@ -1,0 +1,76 @@
+"""Workflow 3: import synthetic Claude Code and Codex sessions; inspect sessions, usage and cost."""
+
+import uuid
+from collections.abc import Callable
+
+import pytest
+
+from agentos_tests.gateway import ADA, CORE, MAYA, OPERATOR, Client, eventually, expect
+from agentos_tests.journeys import (
+    coding_sessions_batch,
+    grant,
+    import_sessions,
+    model_cost,
+    price_model,
+    revoke,
+)
+
+pytestmark = [
+    pytest.mark.requires_stack,
+    pytest.mark.requires_modules(*CORE, "ingestion", "observability", "finops"),
+    pytest.mark.requires_contracts("identity", "licensing", "ingestion", "finops"),
+]
+
+
+def test_sessions_are_normalized_once_with_exact_token_categories(
+    sign_in: Callable[[str], Client],
+) -> None:
+    ada, maya, run = sign_in(ADA), sign_in(MAYA), uuid.uuid4().hex[:8]
+    imported = import_sessions(ada, run)
+    source_id = imported["source"]["id"]
+    assert (imported["result"]["usage_recorded"], imported["result"]["rejected"]) == (2, [])
+
+    again = expect(
+        ada.call("ingestion", "submitBatch", json=coding_sessions_batch(source_id, run)), 200
+    )
+    assert (again["usage_recorded"], again["counts"]["accepted"]) == (0, 0)
+
+    sessions = expect(ada.call("ingestion", "listSessions", params={"source_id": source_id}), 200)[
+        "items"
+    ]
+    assert sorted(
+        (s["kind"], s["session_id"], s["usage_record_count"], s["tool_names"]) for s in sessions
+    ) == [
+        ("claude_code", f"cc-{run}", 1, []),
+        ("codex", f"cx-{run}", 1, ["shell"]),
+    ]
+    assert [
+        s["project_label"] for s in sessions if s["project_label"] == "synthetic-invoices"
+    ] == []
+
+    usage = expect(ada.call("ingestion", "exportUsage"), 200)["items"]
+    claude = [u for u in usage if u["source"]["session_id"] == f"cc-{run}"]
+    assert [u["tokens"] for u in claude] == [
+        {
+            "input_uncached": 1000,
+            "cache_read": None,
+            "cache_write": None,
+            "output": 250,
+            "reasoning": None,
+        }
+    ]
+    other_tenant = expect(
+        maya.call("ingestion", "listSessions", params={"source_id": source_id}), 200
+    )
+    assert other_tenant["items"] == []
+
+
+def test_cost_breakdown_prices_usage_at_synthetic_rates(sign_in: Callable[[str], Client]) -> None:
+    operator, ada, run = sign_in(OPERATOR), sign_in(ADA), uuid.uuid4().hex[:8]
+    license = grant(operator, "northwind", "finops")
+    try:
+        price_model(ada, run)
+        import_sessions(ada, run)
+        assert eventually(lambda: model_cost(ada, run)) == "0.004"
+    finally:
+        revoke(operator, license["id"])
