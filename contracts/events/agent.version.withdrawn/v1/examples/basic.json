@@ -1,0 +1,17 @@
+{
+  "id": "e1000000-0000-4000-8000-000000000021",
+  "type": "agent.version.withdrawn",
+  "version": 1,
+  "occurred_at": "2026-12-18T19:45:00Z",
+  "producer": "registry",
+  "tenant_id": "0b7d1c3e-5a40-4c5e-9a43-1f0a7c2e9b01",
+  "correlation_id": "c0ffee00-0000-4000-8000-000000000003",
+  "causation_id": null,
+  "data": {
+    "agent_id": "7a1b2c3d-0000-4000-8000-00000000000a",
+    "version": 3,
+    "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "withdrawn_by": "a1000000-0000-4000-8000-000000000001",
+    "revision": 7
+  }
+}
