@@ -42,3 +42,17 @@ def test_explicit_database_url_wins(tmp_path: Path) -> None:
         {"AGENTOS_SECRETS_DIR": str(tmp_path), "AGENTOS_DATABASE_URL": "postgresql+psycopg://x"}
     )
     assert settings.resolved_database_url() == "postgresql+psycopg://x"
+
+
+def test_empty_overrides_from_compose_keep_the_defaults() -> None:
+    settings = Settings.from_env(
+        {"AGENTOS_DISTRIBUTION_ALLOWED_HOSTS": "", "AGENTOS_DISTRIBUTION_LOCAL_CREDENTIALS": ""}
+    )
+    assert settings.local_credentials is True
+    assert settings.allowed_hosts == (
+        "127.0.0.1:*",
+        "localhost:*",
+        "[::1]:*",
+        "distribution:*",
+        "api-gateway:*",
+    )
