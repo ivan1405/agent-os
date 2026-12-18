@@ -1,320 +1,383 @@
 import { http, HttpResponse } from "msw";
-import type {
-  AgentCardPreview,
-  AgentDetail,
-  AgentSummary,
-  RegisterAgentRequest,
-} from "@/features/registry/api";
 import type { registry } from "@/lib/api/generated";
-import { errorResponse, guard, matches, paginate, API } from "../http";
+import { roleIn } from "../capabilities";
+import {
+  contractState,
+  digestOf,
+  type Agent,
+  type AgentVersion,
+  type CardImport,
+  type ContractState,
+} from "../data/state";
+import { errorResponse, guard, matches, paginate, API, type Ctx } from "../http";
 
-type RegistryAgent = registry.components["schemas"]["Agent"];
+type R = registry.components["schemas"];
+type Problem = { field: string; issue: string };
 
-const LIFECYCLE: Record<AgentDetail["status"], RegistryAgent["lifecycle"]> = {
-  draft: "draft",
-  in_review: "draft",
-  eval_failed: "draft",
-  approved: "active",
-  withdrawn: "retired",
-};
+const TAG = /^[a-z0-9][a-z0-9-]{0,39}$/;
+const now = () => new Date().toISOString();
 
-/** The seeded agent as contracts/http/registry/v1 returns it. */
-export function registryAgent(a: AgentDetail, tenantId: string): RegistryAgent {
-  const version = a.latest_version ? Number.parseInt(a.latest_version.replace(/^v/, ""), 10) : NaN;
+export function invalid(details: Problem[]) {
+  return errorResponse(422, "validation_failed", "Check the highlighted fields.", details);
+}
+
+/** The caller's effective access, as the registry adds it to public responses. */
+export function withAccess(a: Agent, ctx: Ctx): Agent {
+  const role = roleIn(ctx.userId, ctx.tenantId);
+  const manage = role === "admin" || (role === "builder" && a.owner_id === ctx.userId);
   return {
-    id: a.id,
-    tenant_id: tenantId,
-    name: a.name,
-    description: a.description,
-    kind: a.source,
-    protocol: a.protocol === "openapi" ? "rest" : a.protocol,
-    lifecycle: LIFECYCLE[a.status],
-    visibility: "tenant",
-    owner_id: a.owner.id,
-    team: a.owner.team,
-    provider: a.provider,
-    endpoint_url: a.endpoint_url,
-    tags: a.tags,
-    capabilities: a.skills.map((s) => s.id),
-    latest_version: Number.isNaN(version) ? null : version,
-    execution: {
-      mode: a.source === "native" ? "hosted" : "external",
-      endpoint_verified: a.source !== "native" && Boolean(a.endpoint_url),
+    ...a,
+    access: {
+      view: true,
+      launch: a.lifecycle === "active" && a.latest_version !== null,
+      manage,
+      publish: manage,
     },
-    provenance: {
-      source: a.source === "native" ? "studio" : a.card_url ? "a2a_card" : "manual",
-      registered_by: a.owner.id,
-      untrusted_fields: [],
-    },
-    revision: 1,
-    created_at: a.created_at,
-    updated_at: a.updated_at,
   };
 }
 
-function summary(agent: AgentDetail): AgentSummary {
-  const {
-    id,
-    name,
-    description,
-    source,
-    protocol,
-    status,
-    owner,
-    latest_version,
-    provider,
-    channels,
-    tags,
-    usage_30d,
-    updated_at,
-  } = agent;
-  return {
-    id,
-    name,
-    description,
-    source,
-    protocol,
-    status,
-    owner,
-    latest_version,
-    provider,
-    channels,
-    tags,
-    usage_30d,
-    updated_at,
+/** Appends an immutable version, as the registry does for Studio and external publishes. */
+export function publishVersion(
+  state: ContractState,
+  agent: Agent,
+  fields: Pick<AgentVersion, "source" | "published_by" | "model" | "tools" | "capabilities">,
+): AgentVersion {
+  const list = state.versions.get(agent.id) ?? [];
+  const version = (list[0]?.version ?? 0) + 1;
+  const at = now();
+  const created: AgentVersion = {
+    agent_id: agent.id,
+    version,
+    digest: digestOf(`${agent.id}:${version}:${at}`),
+    status: "published",
+    published_at: at,
+    withdrawn_at: null,
+    ...fields,
   };
+  state.versions.set(agent.id, [created, ...list]);
+  agent.latest_version = version;
+  agent.updated_at = at;
+  agent.revision += 1;
+  return created;
 }
 
-const SORTS: Record<string, (a: AgentDetail, b: AgentDetail) => number> = {
-  name: (a, b) => a.name.localeCompare(b.name),
-  "-runs": (a, b) => (b.usage_30d?.runs ?? 0) - (a.usage_30d?.runs ?? 0),
-  "-cost": (a, b) => Number(b.usage_30d?.cost ?? -1) - Number(a.usage_30d?.cost ?? -1),
-  "-updated": (a, b) => b.updated_at.localeCompare(a.updated_at),
-};
+function registrationProblems(body: Partial<R["AgentRegistration"]>): Problem[] {
+  const problems: Problem[] = [];
+  if (!body.name?.trim()) problems.push({ field: "name", issue: "Enter a name." });
+  if (!body.description?.trim())
+    problems.push({ field: "description", issue: "Enter a description." });
+  if (body.kind !== "external" && body.kind !== "partner")
+    problems.push({ field: "kind", issue: "Choose external or partner." });
+  if (body.endpoint_url && !/^https:\/\//.test(body.endpoint_url))
+    problems.push({ field: "endpoint_url", issue: "Use an https:// URL." });
+  const badTag = (body.tags ?? []).find((t) => !TAG.test(t));
+  if (badTag)
+    problems.push({
+      field: "tags",
+      issue: `"${badTag}" must be lowercase letters, digits or hyphens.`,
+    });
+  return problems;
+}
+
+interface AgentCard {
+  name?: unknown;
+  description?: unknown;
+  url?: unknown;
+  version?: unknown;
+  protocolVersion?: unknown;
+  documentationUrl?: unknown;
+  provider?: { organization?: unknown; url?: unknown };
+  capabilities?: { streaming?: unknown };
+  skills?: { id?: unknown; name?: unknown; description?: unknown; tags?: unknown }[];
+  securitySchemes?: Record<string, unknown>;
+  signatures?: unknown[];
+}
+
+const str = (value: unknown) => (typeof value === "string" ? value : "");
+
+function proposalOf(card: AgentCard): { proposal: R["CardProposal"]; warnings: Problem[] } {
+  const skills = (Array.isArray(card.skills) ? card.skills : []).map((s, i) => ({
+    id: str(s.id) || `skill-${i + 1}`,
+    name: str(s.name) || `Skill ${i + 1}`,
+    description: str(s.description),
+    tags: Array.isArray(s.tags) ? s.tags.filter((t): t is string => typeof t === "string") : [],
+  }));
+  const url = str(card.url);
+  const schemes = Object.keys(card.securitySchemes ?? {});
+  const warnings: Problem[] = [];
+  if (!url.startsWith("https://"))
+    warnings.push({ field: "url", issue: "The endpoint does not use HTTPS." });
+  if (!schemes.length)
+    warnings.push({ field: "securitySchemes", issue: "The card declares no authentication." });
+  if (!card.signatures?.length)
+    warnings.push({
+      field: "signatures",
+      issue: "The card is not signed; treat it as unverified.",
+    });
+  return {
+    warnings,
+    proposal: {
+      name: str(card.name),
+      description: str(card.description),
+      provider: str(card.provider?.organization) || null,
+      provider_url: str(card.provider?.url) || null,
+      documentation_url: str(card.documentationUrl) || null,
+      endpoint: { url, protocol: "a2a", protocol_version: str(card.protocolVersion) || null },
+      external_version: str(card.version),
+      skills,
+      capabilities: skills.map((s) => s.id),
+      tags: [...new Set(skills.flatMap((s) => s.tags.map((t) => t.toLowerCase())))]
+        .filter((t) => TAG.test(t))
+        .slice(0, 20),
+      streaming: card.capabilities?.streaming === true,
+      security_schemes: schemes,
+    },
+  };
+}
 
 export const registryHandlers = [
   http.get(`${API}/registry/agents`, async ({ request }) => {
     const ctx = await guard("registry.agents.read");
     if (ctx instanceof Response) return ctx;
-    const items = ctx.data.agents.map((a) => registryAgent(a, ctx.tenantId));
-    return HttpResponse.json(paginate(items, new URL(request.url), 50));
+    const url = new URL(request.url);
+    const q = (key: string) => url.searchParams.get(key);
+    const items = contractState(ctx.data)
+      .agents.filter(
+        (a) =>
+          matches(
+            `${a.name} ${a.description} ${a.tags.join(" ")} ${a.capabilities.join(" ")}`,
+            q("q"),
+          ) &&
+          (!q("kind") || a.kind === q("kind")) &&
+          (!q("team") || a.team === q("team")) &&
+          (!q("tag") || a.tags.includes(q("tag")!)) &&
+          (!q("lifecycle") || a.lifecycle === q("lifecycle")) &&
+          (!q("visibility") || a.visibility === q("visibility")) &&
+          (!q("owner_id") || a.owner_id === q("owner_id")),
+      )
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .map((a) => withAccess(a, ctx));
+    return HttpResponse.json(paginate(items, url));
   }),
-  http.get(`${API}/agents/facets`, async () => {
+
+  http.post(`${API}/registry/agents`, async ({ request }) => {
+    const ctx = await guard("registry.agents.register");
+    if (ctx instanceof Response) return ctx;
+    const body = (await request.json()) as Partial<R["AgentRegistration"]>;
+    const problems = registrationProblems(body);
+    if (problems.length) return invalid(problems);
+    const state = contractState(ctx.data);
+    const at = now();
+    const agent: Agent = {
+      id: crypto.randomUUID(),
+      tenant_id: state.tenantId,
+      kind: body.kind!,
+      name: body.name!.trim(),
+      description: body.description!.trim(),
+      owner_id: body.owner_id ?? ctx.userId,
+      team: body.team?.trim() || null,
+      tags: body.tags ?? [],
+      capabilities: body.capabilities ?? [],
+      provider: body.provider?.trim() || null,
+      protocol: body.protocol ?? null,
+      endpoint_url: body.endpoint_url || null,
+      visibility: body.visibility ?? "private",
+      lifecycle: body.lifecycle ?? "active",
+      execution: { mode: "external", endpoint_verified: false },
+      provenance: { source: "manual", registered_by: ctx.userId, untrusted_fields: [] },
+      latest_version: null,
+      revision: 1,
+      created_at: at,
+      updated_at: at,
+    };
+    state.agents.push(agent);
+    state.versions.set(agent.id, []);
+    return HttpResponse.json(withAccess(agent, ctx), { status: 201 });
+  }),
+
+  http.get(`${API}/registry/agents/:id`, async ({ params }) => {
     const ctx = await guard("registry.agents.read");
     if (ctx instanceof Response) return ctx;
-    const agents = ctx.data.agents;
-    return HttpResponse.json({
-      counts: {
-        all: agents.length,
-        native: agents.filter((a) => a.source === "native").length,
-        external: agents.filter((a) => a.source === "external").length,
-        partner: agents.filter((a) => a.source === "partner").length,
-        mine: agents.filter((a) => a.owner.id === ctx.userId).length,
-      },
-      teams: [...new Set(agents.map((a) => a.owner.team))].sort(),
-      channels: ctx.data.channels.map(({ id, kind, name }) => ({ id, kind, name })),
-      providers: [
-        ...new Set(agents.map((a) => a.provider).filter((p): p is string => Boolean(p))),
-      ].sort(),
-    });
+    const agent = contractState(ctx.data).agents.find((a) => a.id === params.id);
+    if (!agent) return errorResponse(404, "not_found", "Agent not found.");
+    return HttpResponse.json(withAccess(agent, ctx));
   }),
-  http.get(`${API}/agents`, async ({ request }) => {
+
+  http.get(`${API}/registry/agents/:id/versions`, async ({ params, request }) => {
     const ctx = await guard("registry.agents.read");
+    if (ctx instanceof Response) return ctx;
+    const state = contractState(ctx.data);
+    if (!state.agents.some((a) => a.id === params.id))
+      return errorResponse(404, "not_found", "Agent not found.");
+    return HttpResponse.json(
+      paginate(state.versions.get(String(params.id)) ?? [], new URL(request.url)),
+    );
+  }),
+
+  http.post(`${API}/registry/agents/:id/versions`, async ({ params, request }) => {
+    const ctx = await guard("registry.versions.publish");
+    if (ctx instanceof Response) return ctx;
+    const state = contractState(ctx.data);
+    const agent = state.agents.find((a) => a.id === params.id);
+    if (!agent) return errorResponse(404, "not_found", "Agent not found.");
+    if (agent.kind === "native")
+      return errorResponse(409, "conflict", "Native agents are published from Studio.");
+    const body = (await request.json().catch(() => ({}))) as R["ExternalVersionRequest"];
+    const endpoint =
+      body.endpoint ??
+      (agent.endpoint_url && agent.protocol
+        ? { url: agent.endpoint_url, protocol: agent.protocol }
+        : null);
+    if (!endpoint)
+      return invalid([
+        { field: "endpoint", issue: "Add the agent's endpoint URL and protocol first." },
+      ]);
+    const version = publishVersion(state, agent, {
+      source: agent.provenance.source === "a2a_card" ? "a2a_card" : "manual",
+      published_by: ctx.userId,
+      model: null,
+      tools: [],
+      capabilities: body.capabilities ?? agent.capabilities,
+    });
+    return HttpResponse.json(
+      {
+        ...version,
+        tenant_id: state.tenantId,
+        snapshot: {
+          capabilities: version.capabilities ?? [],
+          endpoint,
+          external_version: body.external_version ?? null,
+          has_instructions: false,
+          input_schema: null,
+          model: null,
+          pricing_ref: null,
+          tools: [],
+        },
+      },
+      { status: 201 },
+    );
+  }),
+
+  http.get(`${API}/registry/imports`, async ({ request }) => {
+    const ctx = await guard("registry.imports.manage");
     if (ctx instanceof Response) return ctx;
     const url = new URL(request.url);
-    const p = url.searchParams;
-    let items = ctx.data.agents.filter(
-      (a) =>
-        matches(`${a.name} ${a.description} ${a.tags.join(" ")} ${a.owner.name}`, p.get("q")) &&
-        (!p.get("source") || a.source === p.get("source")) &&
-        (p.get("owner") !== "me" || a.owner.id === ctx.userId) &&
-        (!p.get("team") || a.owner.team === p.get("team")) &&
-        (!p.get("status") || a.status === p.get("status")) &&
-        (!p.get("channel") || a.channels.some((c) => c.id === p.get("channel"))) &&
-        (!p.get("provider") || a.provider === p.get("provider")),
-    );
-    const sort = SORTS[p.get("sort") ?? ""];
-    if (sort) items = [...items].sort(sort);
-    const page = paginate(items.map(summary), url, 8);
-    return HttpResponse.json({ ...page, total: items.length });
+    const status = url.searchParams.get("status");
+    const items = contractState(ctx.data).imports.filter((i) => !status || i.status === status);
+    return HttpResponse.json(paginate(items, url));
   }),
-  http.post(`${API}/agents/card-preview`, async ({ request }) => {
-    const ctx = await guard("registry.agents.register");
+
+  http.post(`${API}/registry/imports/a2a`, async ({ request }) => {
+    const ctx = await guard("registry.imports.manage");
     if (ctx instanceof Response) return ctx;
-    const body = (await request.json().catch(() => ({}))) as { url?: string; card?: unknown };
-    let card: Record<string, unknown>;
-    let sourceUrl = "";
-    if (body.url !== undefined) {
-      sourceUrl = body.url.trim();
-      let parsed: URL;
-      try {
-        parsed = new URL(sourceUrl);
-      } catch {
-        return errorResponse(422, "validation_failed", "Enter a valid URL.", [
-          { field: "url", issue: "Not a URL." },
-        ]);
-      }
-      if (parsed.hostname.includes("unreachable")) {
-        return errorResponse(
-          502,
-          "dependency_unavailable",
-          "The Agent Card could not be fetched (connection timed out).",
-        );
-      }
-      const slug =
-        parsed.pathname
-          .split("/")
-          .filter(Boolean)
-          .find((s) => !s.startsWith(".")) ??
-        parsed.hostname.split(".")[0] ??
-        "agent";
-      const name = slug.replace(/[-_]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
-      card = {
-        name,
-        description: `${name} published by ${parsed.hostname}.`,
-        url: `${parsed.protocol}//${parsed.host}/a2a`,
-        version: "1.0.0",
-        protocolVersion: "0.3.0",
-        provider: {
-          organization: parsed.hostname.split(".").slice(-2, -1)[0] ?? parsed.hostname,
-          url: `${parsed.protocol}//${parsed.host}`,
-        },
-        capabilities: { streaming: true, pushNotifications: false },
-        securitySchemes: { bearer: { type: "http", scheme: "bearer" } },
-        skills: [
-          {
-            id: "answer",
-            name: "Answer questions",
-            description: `Answers questions about ${name.toLowerCase()}.`,
-            tags: ["qa"],
-          },
-          {
-            id: "summarize",
-            name: "Summarize",
-            description: "Summarises documents shared in the conversation.",
-            tags: ["summarization"],
-          },
-        ],
-      };
-    } else if (body.card && typeof body.card === "object") {
-      card = body.card as Record<string, unknown>;
-    } else {
-      return errorResponse(400, "bad_request", "Provide a card URL or the card JSON.");
+    const form = await request.formData().catch(() => null);
+    const file = form?.get("file");
+    if (!file || typeof file === "string")
+      return invalid([{ field: "file", issue: "Attach the Agent Card JSON file." }]);
+    const text = await file.text();
+    let card: AgentCard;
+    try {
+      card = JSON.parse(text) as AgentCard;
+    } catch {
+      return invalid([{ field: "file", issue: "The file is not valid JSON." }]);
     }
-    const missing = ["name", "url", "skills"].filter((f) => !(f in card));
-    if (missing.length) {
-      return errorResponse(
-        422,
-        "validation_failed",
-        "The Agent Card is missing required fields.",
-        missing.map((field) => ({ field, issue: "Required by the A2A Agent Card schema." })),
-      );
-    }
-    const endpoint = String(card.url);
-    const warnings: string[] = [
-      "The card is not signed. Confirm the publisher before registering.",
-    ];
-    if (endpoint.startsWith("http://"))
-      warnings.unshift(
-        "The endpoint uses plain HTTP. Agent OS will refuse to call it until it uses HTTPS.",
-      );
-    if (ctx.data.agents.some((a) => a.name.toLowerCase() === String(card.name).toLowerCase())) {
-      warnings.unshift(`An agent named "${String(card.name)}" is already registered.`);
-    }
-    const provider = card.provider as { organization?: string; url?: string } | undefined;
-    const caps = (card.capabilities ?? {}) as { streaming?: boolean; pushNotifications?: boolean };
-    const preview: AgentCardPreview = {
-      name: String(card.name),
-      description: String(card.description ?? ""),
-      url: endpoint,
-      version: String(card.version ?? "1.0.0"),
-      provider: provider?.organization
-        ? { organization: provider.organization, url: provider.url ?? null }
-        : null,
-      protocol_version: String(card.protocolVersion ?? "unknown"),
-      skills: (
-        (card.skills as { id?: string; name?: string; description?: string; tags?: string[] }[]) ??
-        []
-      ).map((s, i) => ({
-        id: s.id ?? `skill-${i}`,
-        name: s.name ?? `Skill ${i + 1}`,
-        description: s.description ?? "",
-        tags: s.tags ?? [],
-      })),
-      capabilities: {
-        streaming: Boolean(caps.streaming),
-        push_notifications: Boolean(caps.pushNotifications),
-      },
-      auth_schemes: Object.keys((card.securitySchemes as object | undefined) ?? {}),
+    const problems: Problem[] = [];
+    if (!str(card.name)) problems.push({ field: "name", issue: "The card has no name." });
+    if (!str(card.url)) problems.push({ field: "url", issue: "The card has no endpoint URL." });
+    if (problems.length) return invalid(problems);
+    const { proposal, warnings } = proposalOf(card);
+    const state = contractState(ctx.data);
+    const created: CardImport = {
+      id: crypto.randomUUID(),
+      tenant_id: state.tenantId,
+      status: "pending_review",
+      card_digest: digestOf(text),
+      proposal,
       warnings,
+      created_by: ctx.userId,
+      created_at: now(),
+      decided_by: null,
+      decided_at: null,
+      agent_id: null,
     };
-    void sourceUrl;
-    return HttpResponse.json(preview);
+    state.imports.unshift(created);
+    return HttpResponse.json(created, { status: 201 });
   }),
-  http.get(`${API}/agents/:id`, async ({ params }) => {
-    const ctx = await guard("registry.agents.read");
+
+  http.get(`${API}/registry/imports/:id`, async ({ params }) => {
+    const ctx = await guard("registry.imports.manage");
     if (ctx instanceof Response) return ctx;
-    const agent = ctx.data.agents.find((a) => a.id === params.id);
-    if (!agent) return errorResponse(404, "not_found", "No agent with that id in this tenant.");
-    return HttpResponse.json(agent);
+    const found = contractState(ctx.data).imports.find((i) => i.id === params.id);
+    if (!found) return errorResponse(404, "not_found", "Import not found.");
+    return HttpResponse.json(found);
   }),
-  http.post(`${API}/agents`, async ({ request }) => {
-    const ctx = await guard("registry.agents.register");
+
+  http.post(`${API}/registry/imports/:id/approve`, async ({ params, request }) => {
+    const ctx = await guard("registry.imports.manage");
     if (ctx instanceof Response) return ctx;
-    const body = (await request.json()) as RegisterAgentRequest;
-    const issues: { field: string; issue: string }[] = [];
-    if (!body.name?.trim()) issues.push({ field: "name", issue: "Enter a name." });
-    if (!body.team?.trim()) issues.push({ field: "team", issue: "Choose the owning team." });
-    if (!/^https:\/\//.test(body.endpoint_url ?? ""))
-      issues.push({ field: "endpoint_url", issue: "Use an https:// URL." });
-    if (issues.length)
-      return errorResponse(422, "validation_failed", "Some fields need attention.", issues);
-    if (ctx.data.agents.some((a) => a.name.toLowerCase() === body.name.trim().toLowerCase())) {
-      return errorResponse(
-        409,
-        "conflict",
-        `An agent named "${body.name.trim()}" already exists.`,
-        [{ field: "name", issue: "Already in use in this tenant." }],
-      );
-    }
-    const me = ctx.data.members.find((m) => m.user_id === ctx.userId);
-    const now = new Date().toISOString();
-    const agent: AgentDetail = {
-      id: `agt_${body.name
-        .trim()
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, "-")}`,
-      name: body.name.trim(),
-      description: body.description.trim(),
-      source: "external",
-      protocol: body.protocol,
-      status: "in_review",
-      owner: { id: ctx.userId, name: me?.name ?? "You", team: body.team },
-      latest_version: body.version || "1.0.0",
-      provider: null,
-      channels: [],
-      tags: body.tags,
-      usage_30d: null,
-      updated_at: now,
-      created_at: now,
-      endpoint_url: body.endpoint_url,
-      card_url: body.card_url ?? null,
-      skills: [],
-      tools: [],
-      versions: [
-        {
-          version: body.version || "1.0.0",
-          digest: `sha256:${Math.random().toString(16).slice(2, 14)}`,
-          status: "published",
-          published_at: now,
-          published_by: me?.name ?? "You",
-          notes: "Registered.",
-        },
-      ],
-      approvals: [],
-      draft_id: null,
+    const state = contractState(ctx.data);
+    const found = state.imports.find((i) => i.id === params.id);
+    if (!found) return errorResponse(404, "not_found", "Import not found.");
+    if (found.status !== "pending_review")
+      return errorResponse(409, "conflict", "This import was already decided.");
+    const body = (await request.json()) as Partial<R["ImportApproval"]>;
+    const p = found.proposal;
+    const at = now();
+    const agent: Agent = {
+      id: crypto.randomUUID(),
+      tenant_id: state.tenantId,
+      kind: body.kind ?? "external",
+      name: body.name?.trim() || p.name,
+      description: body.description?.trim() || p.description,
+      owner_id: body.owner_id ?? ctx.userId,
+      team: body.team?.trim() || null,
+      tags: body.tags ?? p.tags ?? [],
+      capabilities: p.capabilities,
+      provider: p.provider,
+      protocol: p.endpoint?.protocol ?? "a2a",
+      endpoint_url: p.endpoint?.url ?? null,
+      visibility: body.visibility ?? "private",
+      lifecycle: "active",
+      execution: { mode: "external", endpoint_verified: false },
+      provenance: {
+        source: "a2a_card",
+        card_digest: found.card_digest,
+        import_id: found.id,
+        registered_by: ctx.userId,
+        untrusted_fields: ["description", "capabilities", "endpoint_url"],
+      },
+      latest_version: null,
+      revision: 1,
+      created_at: at,
+      updated_at: at,
     };
-    ctx.data.agents.unshift(agent);
-    return HttpResponse.json(agent, { status: 201 });
+    state.agents.push(agent);
+    state.versions.set(agent.id, []);
+    if (body.publish_version)
+      publishVersion(state, agent, {
+        source: "a2a_card",
+        published_by: ctx.userId,
+        model: null,
+        tools: [],
+        capabilities: p.capabilities,
+      });
+    Object.assign(found, {
+      status: "registered",
+      decided_by: ctx.userId,
+      decided_at: at,
+      agent_id: agent.id,
+    });
+    return HttpResponse.json({ import: found, agent: withAccess(agent, ctx) }, { status: 201 });
+  }),
+
+  http.post(`${API}/registry/imports/:id/reject`, async ({ params }) => {
+    const ctx = await guard("registry.imports.manage");
+    if (ctx instanceof Response) return ctx;
+    const found = contractState(ctx.data).imports.find((i) => i.id === params.id);
+    if (!found) return errorResponse(404, "not_found", "Import not found.");
+    if (found.status !== "pending_review")
+      return errorResponse(409, "conflict", "This import was already decided.");
+    Object.assign(found, { status: "rejected", decided_by: ctx.userId, decided_at: now() });
+    return HttpResponse.json(found);
   }),
 ];

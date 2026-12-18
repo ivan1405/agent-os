@@ -12,7 +12,14 @@ test("signs in, browses the registry and opens an agent", async ({ page }) => {
 
 test("runs a Studio draft and shows the exact version and mode", async ({ page }) => {
   await signIn(page, "grace@northwind.example", "/studio");
-  await page.locator("main").getByRole("link").filter({ hasText: /\w/ }).first().click();
+  const drafts = page.getByRole("region", { name: "Drafts" });
+  await drafts
+    .getByRole("row")
+    .filter({ has: page.getByRole("cell", { name: /^v\d+$/ }) })
+    .first()
+    .getByRole("link")
+    .first()
+    .click();
   await expect(page.getByText(/^Draft \S+ · (saved|unsaved changes)$/)).toBeVisible();
   await page.getByRole("button", { name: "Run", exact: true }).click();
   await expect(page.getByText("Ran", { exact: true })).toBeVisible();

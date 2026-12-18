@@ -1,4 +1,4 @@
-import { Pencil, Plus } from "lucide-react";
+import { Pencil, Plus, RefreshCw } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { PageFrame } from "@/app/shell/PageFrame";
 import { StatusPill } from "@/components/ui/Badge";
@@ -28,6 +28,7 @@ import {
   useCreateBudget,
   useCreatePriceVersion,
   usePriceVersions,
+  useRunRepricing,
   useUpdateBudget,
   type Budget,
   type BudgetScope,
@@ -422,20 +423,29 @@ function BudgetDialog({
 function PriceVersionsTab() {
   const versions = usePriceVersions();
   const canWrite = useCan("finops.price.write");
+  const canReprice = useCan("finops.reprice.run");
   const [creating, setCreating] = useState(false);
+  const [repricing, setRepricing] = useState(false);
   const fmt = (v: string | null | undefined) =>
     v == null ? <span className="text-muted">—</span> : <span className="num">${v}</span>;
   return (
     <div className="flex flex-col gap-3">
-      {canWrite ? (
-        <div className="flex justify-end">
-          <Button
-            variant="primary"
-            icon={<Plus aria-hidden="true" />}
-            onClick={() => setCreating(true)}
-          >
-            New price version
-          </Button>
+      {canWrite || canReprice ? (
+        <div className="flex justify-end gap-2">
+          {canReprice ? (
+            <Button icon={<RefreshCw aria-hidden="true" />} onClick={() => setRepricing(true)}>
+              Reprice usage
+            </Button>
+          ) : null}
+          {canWrite ? (
+            <Button
+              variant="primary"
+              icon={<Plus aria-hidden="true" />}
+              onClick={() => setCreating(true)}
+            >
+              New price version
+            </Button>
+          ) : null}
         </div>
       ) : null}
       <Panel>
@@ -502,14 +512,136 @@ function PriceVersionsTab() {
               </Table>
               <PanelFooter>
                 {data.items[0]?.currency ?? "USD"} per million tokens. A new version applies from
-                its effective date; past estimates keep the version they used.
+                its effective date; past estimates keep the version they used until you reprice
+                them.
               </PanelFooter>
             </>
           )}
         </QueryView>
       </Panel>
       {creating ? <PriceVersionDialog onClose={() => setCreating(false)} /> : null}
+      {repricing ? <RepriceDialog onClose={() => setRepricing(false)} /> : null}
     </div>
+  );
+}
+
+function RepriceDialog({ onClose }: { onClose: () => void }) {
+  const day = (offset: number) =>
+    new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
+  const initial = { from: day(-90), to: day(0), provider: "", model: "", reason: "" };
+  const [form, setForm] = useState(initial);
+  const run = useRunRepricing();
+  const toast = useToast();
+  const errors = fieldErrors(run.error);
+  const dirty = JSON.stringify(form) !== JSON.stringify(initial) && !run.isSuccess;
+  const blocker = useUnsavedChanges(dirty);
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    const until = new Date(`${form.to}T00:00:00Z`);
+    until.setUTCDate(until.getUTCDate() + 1);
+    run.mutate(
+      {
+        from: `${form.from}T00:00:00Z`,
+        until: Number.isNaN(until.getTime()) ? form.to : until.toISOString(),
+        provider: form.provider.trim() || null,
+        model: form.model.trim() || null,
+        reason: form.reason.trim(),
+      },
+      {
+        onSuccess: (r) => {
+          toast.success(
+            `Repriced ${formatCount(r.changed)} of ${formatCount(r.examined)} usage ${
+              r.examined === 1 ? "line" : "lines"
+            }.`,
+          );
+          onClose();
+        },
+      },
+    );
+  };
+  return (
+    <>
+      <Dialog
+        open
+        onOpenChange={(open) => !open && onClose()}
+        title="Reprice usage"
+        description="Applies the price versions in effect at each line's time to estimated and unpriced lines in the window. Provider-reported costs never change. Every run is audited."
+        footer={
+          <>
+            <Button onClick={onClose}>Cancel</Button>
+            <Button type="submit" form="reprice-form" variant="primary" loading={run.isPending}>
+              Reprice
+            </Button>
+          </>
+        }
+      >
+        <form id="reprice-form" className="flex flex-col gap-4" onSubmit={submit} noValidate>
+          {run.isError && !Object.keys(errors).length ? (
+            <InlineNotice tone="bad">{errorMessage(run.error)}</InlineNotice>
+          ) : null}
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field label="From (UTC)" error={errors.from} required>
+              {(p) => (
+                <TextInput
+                  {...p}
+                  type="date"
+                  value={form.from}
+                  onChange={(e) => setForm({ ...form, from: e.target.value })}
+                />
+              )}
+            </Field>
+            <Field label="To (UTC, inclusive)" error={errors.until} required>
+              {(p) => (
+                <TextInput
+                  {...p}
+                  type="date"
+                  value={form.to}
+                  onChange={(e) => setForm({ ...form, to: e.target.value })}
+                />
+              )}
+            </Field>
+            <Field
+              label="Provider"
+              hint="Optional. Leave empty for all providers."
+              error={errors.provider}
+            >
+              {(p) => (
+                <TextInput
+                  {...p}
+                  value={form.provider}
+                  onChange={(e) => setForm({ ...form, provider: e.target.value })}
+                />
+              )}
+            </Field>
+            <Field label="Model" hint="Optional. Leave empty for all models." error={errors.model}>
+              {(p) => (
+                <TextInput
+                  {...p}
+                  className="code"
+                  value={form.model}
+                  onChange={(e) => setForm({ ...form, model: e.target.value })}
+                />
+              )}
+            </Field>
+          </div>
+          <Field
+            label="Reason"
+            hint="Recorded in the repricing audit."
+            error={errors.reason}
+            required
+          >
+            {(p) => (
+              <TextInput
+                {...p}
+                value={form.reason}
+                onChange={(e) => setForm({ ...form, reason: e.target.value })}
+              />
+            )}
+          </Field>
+        </form>
+      </Dialog>
+      <UnsavedChangesDialog blocker={blocker} />
+    </>
   );
 }
 

@@ -1,6 +1,6 @@
 /** AGENTOS_MOCK_LAYER — governance rules shared by the sample data and the mock handlers. */
 import type { Approval, AuditEvent, GovernedAction, Policy } from "@/features/governance/api";
-import type { AgentDetail } from "@/features/registry/api";
+import type { AgentDetail } from "./legacy";
 import type { TenantData } from "./seed";
 
 /** Integer version used by the governance and evaluations contracts ("v3" → 3, else by position). */

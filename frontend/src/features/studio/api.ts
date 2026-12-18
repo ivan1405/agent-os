@@ -1,76 +1,51 @@
-/** Studio and model-gateway APIs. Provisional until their OpenAPI contracts are published. */
+/** Studio API on contracts/http/studio/v1 (generated types). */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api } from "@/lib/api/client";
+import { api, idempotencyKey } from "@/lib/api/client";
+import type { studio } from "@/lib/api/generated";
 import { useTenantKey } from "@/lib/api/queryKeys";
 import type { Page } from "@/lib/api/types";
-import type { AgentStatus, PersonRef } from "@/features/registry/api";
 
-export interface ToolGrant {
-  name: string;
-  description: string;
-  access: "read" | "write" | "external";
-  approval: "approved" | "needs_approval";
-  enabled: boolean;
+type S = studio.components["schemas"];
+export type Draft = S["Draft"];
+export type DraftSummary = S["DraftSummary"];
+export type DraftCreate = S["DraftCreate"];
+export type DraftPatch = S["DraftPatch"];
+export type StudioOptions = S["Options"];
+export type Publication = S["Publication"];
+export type DraftVisibility = Draft["visibility"];
+
+/** The studio's ETag for a draft is its revision in quotes. */
+const ifMatch = (revision: number) => ({ "If-Match": `"${revision}"` });
+
+export function useStudioOptions() {
+  const key = useTenantKey();
+  return useQuery({
+    queryKey: key("studio", "options"),
+    queryFn: ({ signal }) => api<StudioOptions>("/api/v1/studio/options", { signal }),
+    staleTime: 5 * 60_000,
+  });
 }
 
-export interface AgentDefinition {
-  description: string;
-  instructions: string;
-  model: string;
-  fallback: string | null;
-  tools: ToolGrant[];
-  input_schema: string;
-}
-
-export interface SavedCase {
-  id: string;
-  name: string;
-  input: string;
-}
-
-export interface Draft {
-  id: string;
-  agent_id: string;
-  name: string;
-  team: string;
-  owner: PersonRef;
-  /** The version this draft publishes as, e.g. "v4". */
-  draft_version: string;
-  base_version: string | null;
-  /** Optimistic-concurrency revision; saves send it back and get 409 when stale. */
-  revision: number;
-  definition: AgentDefinition;
-  requires_approval: boolean;
-  saved_cases: SavedCase[];
-  updated_at: string;
-  updated_by: string;
-}
-
-export interface DraftSummary {
-  id: string;
-  agent_id: string;
-  name: string;
-  team: string;
-  owner: PersonRef;
-  draft_version: string;
-  base_version: string | null;
-  status: AgentStatus;
-  updated_at: string;
-}
-
-export interface ModelOption {
-  id: string;
-  provider: string;
-  /** False when live inference is off for the tenant; runs use the deterministic local provider. */
-  live: boolean;
-}
-
-export function useDrafts() {
+function useDraftPage<T>(select: (page: Page<DraftSummary>) => T, enabled = true) {
   const key = useTenantKey();
   return useQuery({
     queryKey: key("studio", "drafts"),
-    queryFn: ({ signal }) => api<Page<DraftSummary>>("/api/v1/studio/drafts", { signal }),
+    queryFn: ({ signal }) =>
+      api<Page<DraftSummary>>("/api/v1/studio/drafts", { query: { limit: 100 }, signal }),
+    select,
+    enabled,
   });
+}
+
+const whole = (page: Page<DraftSummary>) => page;
+
+export function useDrafts() {
+  return useDraftPage(whole);
+}
+
+/** The draft that publishes an agent, if the caller can see it. */
+export function useDraftForAgent(agentId: string, enabled = true) {
+  return useDraftPage((page) => page.items.find((d) => d.agent_id === agentId) ?? null, enabled);
 }
 
 export function useDraft(draftId: string) {
@@ -79,7 +54,6 @@ export function useDraft(draftId: string) {
     queryKey: key("studio", "draft", draftId),
     queryFn: ({ signal }) =>
       api<Draft>(`/api/v1/studio/drafts/${encodeURIComponent(draftId)}`, { signal }),
-    staleTime: Infinity,
   });
 }
 
@@ -87,7 +61,7 @@ export function useCreateDraft() {
   const key = useTenantKey();
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (body: { name: string; team: string; description: string }) =>
+    mutationFn: (body: DraftCreate) =>
       api<Draft>("/api/v1/studio/drafts", { method: "POST", body }),
     onSuccess: () => client.invalidateQueries({ queryKey: key("studio", "drafts") }),
   });
@@ -97,8 +71,12 @@ export function useSaveDraft(draftId: string) {
   const key = useTenantKey();
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (body: { revision: number; definition: AgentDefinition }) =>
-      api<Draft>(`/api/v1/studio/drafts/${encodeURIComponent(draftId)}`, { method: "PUT", body }),
+    mutationFn: ({ revision, patch }: { revision: number; patch: DraftPatch }) =>
+      api<Draft>(`/api/v1/studio/drafts/${encodeURIComponent(draftId)}`, {
+        method: "PATCH",
+        body: patch,
+        headers: ifMatch(revision),
+      }),
     onSuccess: (draft) => {
       client.setQueryData(key("studio", "draft", draftId), draft);
       void client.invalidateQueries({ queryKey: key("studio", "drafts") });
@@ -110,25 +88,28 @@ export function usePublishDraft(draftId: string) {
   const key = useTenantKey();
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (body: { revision: number }) =>
-      api<{ version: string; digest: string; approval_request_id: string | null; draft: Draft }>(
-        `/api/v1/studio/drafts/${encodeURIComponent(draftId)}/publish`,
-        { method: "POST", body },
-      ),
-    onSuccess: (result) => {
-      client.setQueryData(key("studio", "draft", draftId), result.draft);
-      void client.invalidateQueries({ queryKey: key("registry") });
-      void client.invalidateQueries({ queryKey: key("governance") });
-    },
+    mutationFn: ({ revision }: { revision: number }) =>
+      api<Publication>(`/api/v1/studio/drafts/${encodeURIComponent(draftId)}/publish`, {
+        method: "POST",
+        headers: { ...ifMatch(revision), "Idempotency-Key": idempotencyKey() },
+      }),
+    onSuccess: () =>
+      Promise.all([
+        client.invalidateQueries({ queryKey: key("studio") }),
+        client.invalidateQueries({ queryKey: key("registry") }),
+      ]),
   });
 }
 
-export function useModels(enabled: boolean) {
+export function useDraftVersions(draftId: string, enabled = true) {
   const key = useTenantKey();
   return useQuery({
-    queryKey: key("model-gateway", "models"),
-    queryFn: ({ signal }) => api<{ items: ModelOption[] }>("/api/v1/models", { signal }),
+    queryKey: key("studio", "versions", draftId),
+    queryFn: ({ signal }) =>
+      api<Page<Publication>>(`/api/v1/studio/drafts/${encodeURIComponent(draftId)}/versions`, {
+        query: { limit: 100 },
+        signal,
+      }),
     enabled,
-    staleTime: 5 * 60_000,
   });
 }

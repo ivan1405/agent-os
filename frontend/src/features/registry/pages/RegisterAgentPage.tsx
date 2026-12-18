@@ -1,5 +1,5 @@
-import { useState, type FormEvent } from "react";
-import { useLocation, useNavigate } from "react-router";
+import { useEffect, useState, type FormEvent } from "react";
+import { useNavigate } from "react-router";
 import { PageFrame } from "@/app/shell/PageFrame";
 import { Button, ButtonLink } from "@/components/ui/Button";
 import { Field, Select, TextArea, TextInput } from "@/components/ui/Form";
@@ -12,30 +12,34 @@ import { errorMessage, fieldErrors } from "@/lib/api/errors";
 import { useCan } from "@/lib/capabilities/CapabilitiesProvider";
 import { useUnsavedChanges } from "@/lib/hooks/useUnsavedChanges";
 import {
-  useAgentFacets,
+  PROTOCOL_LABEL,
+  VISIBILITY_LABEL,
+  useAgentTeams,
   useRegisterAgent,
   type AgentProtocol,
-  type RegisterAgentRequest,
+  type AgentRegistration,
+  type Visibility,
 } from "../api";
-
-export interface RegisterPrefill {
-  name?: string;
-  description?: string;
-  endpoint_url?: string;
-  version?: string;
-  protocol?: AgentProtocol;
-  card_url?: string | null;
-}
 
 const EMPTY = {
   name: "",
+  kind: "external" as AgentRegistration["kind"],
   description: "",
   team: "",
+  visibility: "tenant" as Visibility,
+  lifecycle: "active" as AgentRegistration["lifecycle"],
+  protocol: "a2a" as AgentProtocol | "",
   endpoint_url: "",
-  protocol: "a2a" as AgentProtocol,
-  version: "1.0.0",
+  provider: "",
   tags: "",
+  capabilities: "",
 };
+
+const list = (text: string) =>
+  text
+    .split(",")
+    .map((t) => t.trim())
+    .filter(Boolean);
 
 export function RegisterAgentPage() {
   const canWrite = useCan("registry.agents.register");
@@ -50,49 +54,50 @@ export function RegisterAgentPage() {
   );
 }
 
-export function RegisterForm({
-  prefill,
-  onCancelTo = "/registry",
-}: {
-  prefill?: RegisterPrefill;
-  onCancelTo?: string;
-}) {
-  const location = useLocation();
-  const fromState = (location.state as { prefill?: RegisterPrefill } | null)?.prefill;
-  const initial = { ...EMPTY, ...(prefill ?? fromState) };
-  const [form, setForm] = useState(initial);
-  const [submitted, setSubmitted] = useState(false);
-  const facets = useAgentFacets();
+function RegisterForm() {
+  const [form, setForm] = useState(EMPTY);
+  const [attempted, setAttempted] = useState(false);
+  const [registered, setRegistered] = useState<string | null>(null);
+  const teams = useAgentTeams();
   const register = useRegisterAgent();
   const navigate = useNavigate();
   const toast = useToast();
-  const dirty = !submitted && JSON.stringify(form) !== JSON.stringify(initial);
+  const dirty = !registered && JSON.stringify(form) !== JSON.stringify(EMPTY);
   const blocker = useUnsavedChanges(dirty);
-  const errors = fieldErrors(register.error);
+  // Navigate once the cleared form has re-rendered, so the unsaved-changes guard lets it through.
+  useEffect(() => {
+    if (registered) navigate(`/registry/${registered}`);
+  }, [registered, navigate]);
   const update = (patch: Partial<typeof form>) => setForm((f) => ({ ...f, ...patch }));
+
+  const local: Record<string, string> = {};
+  if (!form.name.trim()) local.name = "Enter a name.";
+  if (!form.description.trim()) local.description = "Enter a description.";
+  if (form.endpoint_url.trim() && !/^https:\/\//i.test(form.endpoint_url.trim()))
+    local.endpoint_url = "Use an https:// URL.";
+  const errors = { ...fieldErrors(register.error), ...(attempted ? local : {}) };
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    const body: RegisterAgentRequest = {
-      name: form.name,
-      description: form.description,
-      team: form.team,
-      endpoint_url: form.endpoint_url.trim(),
-      protocol: form.protocol,
-      version: form.version.trim(),
-      tags: form.tags
-        .split(",")
-        .map((t) => t.trim())
-        .filter(Boolean),
-      card_url: initial.card_url ?? null,
+    setAttempted(true);
+    if (Object.keys(local).length) return;
+    const body: AgentRegistration = {
+      kind: form.kind,
+      name: form.name.trim(),
+      description: form.description.trim(),
+      team: form.team.trim() || null,
+      visibility: form.visibility,
+      lifecycle: form.lifecycle,
+      protocol: form.protocol || null,
+      endpoint_url: form.endpoint_url.trim() || null,
+      provider: form.provider.trim() || null,
+      tags: list(form.tags).map((t) => t.toLowerCase()),
+      capabilities: list(form.capabilities),
     };
     register.mutate(body, {
       onSuccess: (agent) => {
-        setSubmitted(true);
-        toast.success(
-          `${agent.name} registered. It's in review until an admin approves it for a channel.`,
-        );
-        navigate(`/registry/${agent.id}`);
+        toast.success(`${agent.name} registered.`);
+        setRegistered(agent.id);
       },
     });
   };
@@ -101,7 +106,7 @@ export function RegisterForm({
     <Panel>
       <form onSubmit={submit} noValidate>
         <div className="grid gap-4 p-4 md:grid-cols-2">
-          {register.isError && !Object.keys(errors).length ? (
+          {register.isError && !Object.keys(fieldErrors(register.error)).length ? (
             <div className="md:col-span-2">
               <InlineNotice tone="bad">{errorMessage(register.error)}</InlineNotice>
             </div>
@@ -115,21 +120,23 @@ export function RegisterForm({
               />
             )}
           </Field>
-          <Field label="Owning team" required error={errors.team}>
+          <Field label="Source" required error={errors.kind}>
             {(p) => (
-              <Select {...p} value={form.team} onChange={(e) => update({ team: e.target.value })}>
-                <option value="">Choose a team</option>
-                {(facets.data?.teams ?? []).map((t) => (
-                  <option key={t} value={t}>
-                    {t}
-                  </option>
-                ))}
+              <Select
+                {...p}
+                value={form.kind}
+                onChange={(e) => update({ kind: e.target.value as AgentRegistration["kind"] })}
+              >
+                <option value="external">External: your team runs it elsewhere</option>
+                <option value="partner">Partner: a vendor runs it for you</option>
               </Select>
             )}
           </Field>
           <Field
             label="Description"
+            required
             className="md:col-span-2"
+            error={errors.description}
             hint="What the agent does and who it's for."
           >
             {(p) => (
@@ -141,35 +148,73 @@ export function RegisterForm({
               />
             )}
           </Field>
-          <Field label="Protocol" required>
+          <Field label="Owning team" error={errors.team}>
+            {(p) => (
+              <>
+                <TextInput
+                  {...p}
+                  list="registry-teams"
+                  value={form.team}
+                  onChange={(e) => update({ team: e.target.value })}
+                />
+                <datalist id="registry-teams">
+                  {teams.map((t) => (
+                    <option key={t} value={t} />
+                  ))}
+                </datalist>
+              </>
+            )}
+          </Field>
+          <Field label="Visibility" error={errors.visibility}>
+            {(p) => (
+              <Select
+                {...p}
+                value={form.visibility}
+                onChange={(e) => update({ visibility: e.target.value as Visibility })}
+              >
+                {(Object.keys(VISIBILITY_LABEL) as Visibility[]).map((v) => (
+                  <option key={v} value={v}>
+                    {VISIBILITY_LABEL[v]}
+                  </option>
+                ))}
+              </Select>
+            )}
+          </Field>
+          <Field label="Protocol" error={errors.protocol}>
             {(p) => (
               <Select
                 {...p}
                 value={form.protocol}
-                onChange={(e) => update({ protocol: e.target.value as AgentProtocol })}
+                onChange={(e) => update({ protocol: e.target.value as AgentProtocol | "" })}
               >
-                <option value="a2a">A2A</option>
-                <option value="mcp">MCP</option>
-                <option value="openapi">OpenAPI</option>
+                <option value="">Not declared</option>
+                {(Object.keys(PROTOCOL_LABEL) as AgentProtocol[]).map((v) => (
+                  <option key={v} value={v}>
+                    {PROTOCOL_LABEL[v]}
+                  </option>
+                ))}
               </Select>
             )}
           </Field>
-          <Field label="Version" hint="As published by the agent's owner.">
+          <Field label="Lifecycle" error={errors.lifecycle}>
             {(p) => (
-              <TextInput
+              <Select
                 {...p}
-                className="code"
-                value={form.version}
-                onChange={(e) => update({ version: e.target.value })}
-              />
+                value={form.lifecycle}
+                onChange={(e) =>
+                  update({ lifecycle: e.target.value as AgentRegistration["lifecycle"] })
+                }
+              >
+                <option value="active">Active</option>
+                <option value="draft">Draft</option>
+              </Select>
             )}
           </Field>
           <Field
             label="Endpoint URL"
-            required
             className="md:col-span-2"
             error={errors.endpoint_url}
-            hint="Must use HTTPS."
+            hint="Must use HTTPS. Agent OS records it; it never calls external agents."
           >
             {(p) => (
               <TextInput
@@ -183,11 +228,16 @@ export function RegisterForm({
               />
             )}
           </Field>
-          <Field
-            label="Tags"
-            className="md:col-span-2"
-            hint="Comma-separated, for example: finance, erp"
-          >
+          <Field label="Provider" error={errors.provider} hint="Who runs it, for example a vendor.">
+            {(p) => (
+              <TextInput
+                {...p}
+                value={form.provider}
+                onChange={(e) => update({ provider: e.target.value })}
+              />
+            )}
+          </Field>
+          <Field label="Tags" error={errors.tags} hint="Comma-separated, for example: finance, erp">
             {(p) => (
               <TextInput
                 {...p}
@@ -196,12 +246,26 @@ export function RegisterForm({
               />
             )}
           </Field>
+          <Field
+            label="Capabilities"
+            className="md:col-span-2"
+            error={errors.capabilities}
+            hint="Comma-separated, for example: invoice-matching, vendor-lookup"
+          >
+            {(p) => (
+              <TextInput
+                {...p}
+                value={form.capabilities}
+                onChange={(e) => update({ capabilities: e.target.value })}
+              />
+            )}
+          </Field>
         </div>
         <PanelFooter className="justify-end">
           <span className="mr-auto">
-            New agents start in review; nothing is published until an admin approves it.
+            The agent is listed right away; channels still need an approved version.
           </span>
-          <ButtonLink to={onCancelTo}>Cancel</ButtonLink>
+          <ButtonLink to="/registry">Cancel</ButtonLink>
           <Button type="submit" variant="primary" loading={register.isPending}>
             Register agent
           </Button>

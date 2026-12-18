@@ -49,6 +49,14 @@ globalThis.Request = class extends NativeRequest {
   }
 };
 
+// jsdom's FormData and File are invisible to Node's fetch, which would send multipart uploads as
+// "[object FormData]"; use Node's own so MSW receives the parts the browser would send.
+const nativeForm = await new Response("a=1", {
+  headers: { "Content-Type": "application/x-www-form-urlencoded" },
+}).formData();
+globalThis.FormData = nativeForm.constructor as typeof FormData;
+globalThis.File = (await import("node:buffer")).File as unknown as typeof File;
+
 beforeAll(() => server.listen({ onUnhandledRequest: "error" }));
 afterEach(() => {
   cleanup();

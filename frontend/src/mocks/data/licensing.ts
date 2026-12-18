@@ -1,9 +1,10 @@
-import { DEV_TENANTS } from "@/features/identity/devAccounts";
-import type { Grant } from "@/features/licensing/api";
+/** AGENTOS_MOCK_LAYER — licence grants as contracts/http/licensing/v1 returns them. */
+import { DEV_TENANTS, DEV_USERS } from "@/features/identity/devAccounts";
+import type { licensing } from "@/lib/api/generated";
 
-export type MockGrant = Grant;
+export type MockGrant = licensing.components["schemas"]["GrantOut"];
 
-const OPTIONAL = [
+export const OPTIONAL_MODULES = [
   "marketplace",
   "studio",
   "runtime",
@@ -16,29 +17,42 @@ const OPTIONAL = [
   "governance",
 ];
 
+export const OPERATOR_ACTOR = `user:${DEV_USERS.find((u) => u.platform_operator)?.id ?? "operator"}`;
+
 export function seedGrants(): MockGrant[] {
   const [northwind, contoso] = DEV_TENANTS;
   const grants: MockGrant[] = [];
   let n = 1;
-  for (const module_id of OPTIONAL) {
-    grants.push({
-      id: `grant_${String(n++).padStart(3, "0")}`,
-      tenant_id: northwind.id,
-      module_id,
-      status: "active",
-      starts_at: "2026-11-01T00:00:00Z",
-      expires_at: "2027-10-31T23:59:59Z",
-      granted_by: "Platform Operator",
-    });
-    grants.push({
-      id: `grant_${String(n++).padStart(3, "0")}`,
-      tenant_id: contoso.id,
-      module_id,
-      status: module_id === "finops" ? "expired" : "active",
-      starts_at: "2026-06-01T00:00:00Z",
-      expires_at: module_id === "finops" ? "2026-11-30T23:59:59Z" : "2027-05-31T23:59:59Z",
-      granted_by: "Platform Operator",
-    });
+  const grant = (
+    tenant_id: string,
+    entitlement: string,
+    status: MockGrant["status"],
+    valid_from: string,
+    valid_until: string,
+  ): MockGrant => ({
+    id: `0000000${n}-6a1e-4c00-8000-${String(n++).padStart(12, "0")}`.slice(-36),
+    tenant_id,
+    entitlement,
+    plan_id: null,
+    status,
+    valid_from,
+    valid_until,
+    limits: {},
+    reason: "Annual subscription",
+    created_at: valid_from,
+    updated_at: valid_from,
+    created_by: OPERATOR_ACTOR,
+    updated_by: OPERATOR_ACTOR,
+  });
+  for (const module of OPTIONAL_MODULES) {
+    grants.push(
+      grant(northwind.id, module, "active", "2026-11-01T00:00:00Z", "2027-10-31T23:59:59Z"),
+    );
+    grants.push(
+      module === "finops"
+        ? grant(contoso.id, module, "expired", "2026-06-01T00:00:00Z", "2026-11-30T23:59:59Z")
+        : grant(contoso.id, module, "active", "2026-06-01T00:00:00Z", "2027-05-31T23:59:59Z"),
+    );
   }
   return grants;
 }
@@ -50,7 +64,7 @@ export function activeGrant(
 ): MockGrant | null {
   return (
     grants.find(
-      (g) => g.tenant_id === tenantId && g.module_id === moduleId && g.status === "active",
+      (g) => g.tenant_id === tenantId && g.entitlement === moduleId && g.status === "active",
     ) ?? null
   );
 }

@@ -2,21 +2,22 @@ import { Plus } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router";
 import { PageFrame } from "@/app/shell/PageFrame";
-import { AgentStatusPill } from "@/components/domain/Agent";
+import { VersionText } from "@/components/domain/Agent";
+import { StatusPill } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
-import { Field, TextArea, TextInput } from "@/components/ui/Form";
+import { Field, Select, TextArea, TextInput } from "@/components/ui/Form";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Panel, PanelFooter } from "@/components/ui/Panel";
 import { QueryView } from "@/components/ui/QueryView";
 import { EmptyState, InlineNotice } from "@/components/ui/States";
 import { Table, TD, TH, TR } from "@/components/ui/Table";
 import { useToast } from "@/components/ui/Toast";
+import { VISIBILITY_LABEL } from "@/features/registry/api";
 import { errorMessage, fieldErrors } from "@/lib/api/errors";
 import { useCan } from "@/lib/capabilities/CapabilitiesProvider";
 import { formatRelative } from "@/lib/format";
-import { useAgentFacets } from "@/features/registry/api";
-import { useCreateDraft, useDrafts } from "../api";
+import { useCreateDraft, useDrafts, type DraftVisibility } from "../api";
 
 export function StudioListPage() {
   const drafts = useDrafts();
@@ -26,7 +27,7 @@ export function StudioListPage() {
     <PageFrame title="Studio">
       <PageHeader
         title="Studio"
-        description="Build native agents: write instructions, choose tools, test in the playground and publish a version."
+        description="Build native agents: write instructions, choose tools, publish a version and test it in the playground."
         actions={
           canWrite ? (
             <Button
@@ -66,9 +67,8 @@ export function StudioListPage() {
                   <tr>
                     <TH>Agent</TH>
                     <TH>Draft</TH>
-                    <TH className="hidden md:table-cell">Based on</TH>
-                    <TH>Agent status</TH>
-                    <TH className="hidden md:table-cell">Owner</TH>
+                    <TH>Latest version</TH>
+                    <TH>Validation</TH>
                     <TH>Last saved</TH>
                   </tr>
                 </thead>
@@ -80,13 +80,14 @@ export function StudioListPage() {
                           {d.name}
                         </Link>
                       </TD>
-                      <TD className="code text-xs">{d.draft_version}</TD>
-                      <TD className="code hidden text-xs md:table-cell">{d.base_version ?? "—"}</TD>
+                      <TD className="code text-xs">r{d.revision}</TD>
                       <TD>
-                        <AgentStatusPill status={d.status} />
+                        <VersionText version={d.latest_version} />
                       </TD>
-                      <TD className="hidden md:table-cell">
-                        {d.owner.name} · {d.team}
+                      <TD>
+                        <StatusPill tone={d.valid ? "ok" : "warn"}>
+                          {d.valid ? "Ready to publish" : "Needs fixes"}
+                        </StatusPill>
                       </TD>
                       <TD>{formatRelative(d.updated_at)}</TD>
                     </TR>
@@ -98,43 +99,55 @@ export function StudioListPage() {
           )}
         </QueryView>
       </Panel>
-      <NewAgentDialog open={open} onOpenChange={setOpen} />
+      {open ? <NewAgentDialog onClose={() => setOpen(false)} /> : null}
     </PageFrame>
   );
 }
 
-function NewAgentDialog({
-  open,
-  onOpenChange,
-}: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-}) {
-  const [form, setForm] = useState({ name: "", team: "", description: "" });
+/** New drafts start publishable: the deterministic local model and a single text input. */
+const STARTER = {
+  model: { provider: "local", model: "deterministic" },
+  input_schema: {
+    type: "object",
+    properties: { text: { type: "string", description: "What the agent should work on." } },
+    required: ["text"],
+    additionalProperties: false,
+  },
+};
+
+function NewAgentDialog({ onClose }: { onClose: () => void }) {
+  const [form, setForm] = useState({
+    name: "",
+    description: "",
+    instructions: "",
+    visibility: "private" as DraftVisibility,
+  });
   const create = useCreateDraft();
-  const facets = useAgentFacets();
   const navigate = useNavigate();
   const toast = useToast();
   const errors = fieldErrors(create.error);
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    create.mutate(form, {
-      onSuccess: (draft) => {
-        toast.success(`Draft created for ${draft.name}.`);
-        onOpenChange(false);
-        navigate(`/studio/${draft.id}`);
+    create.mutate(
+      { ...STARTER, ...form },
+      {
+        onSuccess: (draft) => {
+          toast.success(`Draft created for ${draft.name}.`);
+          onClose();
+          navigate(`/studio/${draft.id}`);
+        },
       },
-    });
+    );
   };
   return (
     <Dialog
-      open={open}
-      onOpenChange={onOpenChange}
+      open
+      onOpenChange={(open) => !open && onClose()}
       title="New agent"
       description="Creates a draft. Nothing is published until you publish a version."
       footer={
         <>
-          <Button onClick={() => onOpenChange(false)}>Cancel</Button>
+          <Button onClick={onClose}>Cancel</Button>
           <Button variant="primary" type="submit" form="new-agent" loading={create.isPending}>
             Create draft
           </Button>
@@ -154,29 +167,43 @@ function NewAgentDialog({
             />
           )}
         </Field>
-        <Field label="Team">
-          {(p) => (
-            <TextInput
-              {...p}
-              list="studio-teams"
-              value={form.team}
-              onChange={(e) => setForm({ ...form, team: e.target.value })}
-            />
-          )}
-        </Field>
-        <datalist id="studio-teams">
-          {(facets.data?.teams ?? []).map((t) => (
-            <option key={t} value={t} />
-          ))}
-        </datalist>
-        <Field label="Description">
+        <Field label="Description" error={errors.description}>
           {(p) => (
             <TextArea
               {...p}
-              className="min-h-20"
+              className="min-h-16"
               value={form.description}
               onChange={(e) => setForm({ ...form, description: e.target.value })}
             />
+          )}
+        </Field>
+        <Field
+          label="Instructions"
+          error={errors.instructions}
+          hint="You can refine these in the editor."
+        >
+          {(p) => (
+            <TextArea
+              {...p}
+              className="code min-h-24 text-[12.5px]"
+              value={form.instructions}
+              onChange={(e) => setForm({ ...form, instructions: e.target.value })}
+            />
+          )}
+        </Field>
+        <Field label="Visibility" error={errors.visibility}>
+          {(p) => (
+            <Select
+              {...p}
+              value={form.visibility}
+              onChange={(e) => setForm({ ...form, visibility: e.target.value as DraftVisibility })}
+            >
+              {(Object.keys(VISIBILITY_LABEL) as DraftVisibility[]).map((v) => (
+                <option key={v} value={v}>
+                  {VISIBILITY_LABEL[v]}
+                </option>
+              ))}
+            </Select>
           )}
         </Field>
       </form>

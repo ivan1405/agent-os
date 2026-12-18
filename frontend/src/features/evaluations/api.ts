@@ -15,6 +15,8 @@ export type EvalRunInput = Schemas["RunInput"];
 export type EvalOutcome = Schemas["Outcome"];
 export type CaseStatus = Schemas["CaseStatus"];
 export type EvalRunMode = Schemas["RunMode"];
+export type DatasetInput = Schemas["DatasetInput"];
+export type CaseInput = Schemas["CaseInput"];
 
 export const OUTCOME: Record<EvalOutcome, { label: string; tone: "ok" | "bad" | "warn" }> = {
   passed: { label: "Passed", tone: "ok" },
@@ -106,6 +108,27 @@ export function useCreateEvalRun() {
       void client.invalidateQueries({ queryKey: key("evaluations") });
       void client.invalidateQueries({ queryKey: key("governance") });
     },
+  });
+}
+
+/** Creates the dataset, then adds its cases one by one (the contract has no bulk case route). */
+export function useCreateDataset() {
+  const key = useTenantKey();
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ dataset, cases }: { dataset: DatasetInput; cases: CaseInput[] }) => {
+      const created = await api<Dataset>("/api/v1/evaluations/datasets", {
+        method: "POST",
+        body: dataset,
+      });
+      for (const body of cases)
+        await api<EvalCase>(
+          `/api/v1/evaluations/datasets/${encodeURIComponent(created.id)}/cases`,
+          { method: "POST", body },
+        );
+      return created;
+    },
+    onSettled: () => client.invalidateQueries({ queryKey: key("evaluations") }),
   });
 }
 

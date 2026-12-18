@@ -30,6 +30,23 @@ describe("Studio", () => {
     expect(db.session?.tenantId).toBe(northwind.id);
   });
 
+  it("saves with the draft revision, publishes and runs the exact version", async () => {
+    signInAs("grace@northwind.example");
+    const draft = db.tenants[northwind.id]!.drafts.find((d) => d.base_version)!;
+    const { user } = renderApp(`/studio/${draft.id}`);
+    await findPage(draft.name);
+    await user.click(await screen.findByRole("button", { name: /^Run$/ }));
+    expect(await screen.findByText("Ran", { exact: true })).toBeInTheDocument();
+    expect(screen.getByText(new RegExp(`^${draft.name} v\\d+$`))).toBeInTheDocument();
+    await user.type(screen.getByLabelText("Instructions"), " Always cite the PO.");
+    await user.click(screen.getByRole("button", { name: "Save draft" }));
+    expect(await screen.findByText(/^Saved revision \d+\.$/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /^Publish v\d+$/ }));
+    const dialog = await screen.findByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: /^Publish v\d+$/ }));
+    expect(await screen.findByText(/ from revision \d+\.$/)).toBeInTheDocument();
+  });
+
   it("is not available to viewers", async () => {
     signInAs("alan@northwind.example");
     renderApp("/studio");

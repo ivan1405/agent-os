@@ -37,6 +37,8 @@ export type PriceVersion = F["PriceVersionOut"];
 export type PriceVersionInput = F["PriceVersionIn"];
 export type PriceVersionList = F["PriceVersionList"];
 export type RateCategory = keyof F["RatesIn"];
+export type RepricingInput = F["RepricingIn"];
+export type Repricing = F["RepricingOut"];
 export type Allocation = F["AllocationOut"];
 export type AllocationList = F["AllocationList"];
 export type Overview = O["OverviewOut"];
@@ -323,6 +325,16 @@ export function usePriceVersions() {
   return useQuery({
     queryKey: key("finops", "price-versions"),
     queryFn: ({ signal }) => api<PriceVersionList>("/api/v1/finops/price-versions", { signal }),
+  });
+}
+
+export function useRunRepricing() {
+  const key = useTenantKey();
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (body: RepricingInput) =>
+      api<Repricing>("/api/v1/finops/repricings", { method: "POST", body }),
+    onSuccess: () => client.invalidateQueries({ queryKey: key("finops") }),
   });
 }
 

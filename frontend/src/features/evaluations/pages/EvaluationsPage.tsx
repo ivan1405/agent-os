@@ -1,4 +1,4 @@
-import { FileSearch, Play } from "lucide-react";
+import { FileSearch, Play, Plus } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Link } from "react-router";
 import { PageFrame } from "@/app/shell/PageFrame";
@@ -25,6 +25,7 @@ import {
   OUTCOME,
   passRateText,
   useCases,
+  useCreateDataset,
   useCreateEvalRun,
   useDatasets,
   useEvalRun,
@@ -59,6 +60,8 @@ export function EvaluationsPage() {
   const canRun = useCan("evaluations.run.create");
   const [starting, setStarting] = useState<Dataset | null | "pick">(null);
   const [viewing, setViewing] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
+  const canWrite = useCan("evaluations.dataset.write");
 
   const latestByDataset = useMemo(() => {
     const map = new Map<string, EvalRunSummary>();
@@ -73,16 +76,23 @@ export function EvaluationsPage() {
         title="Evaluations"
         description="Datasets of saved cases score an exact agent version. Passing runs are the evidence approvals rely on."
         actions={
-          canRun ? (
-            <Button
-              variant="primary"
-              icon={<Play aria-hidden="true" />}
-              onClick={() => setStarting("pick")}
-              disabled={!datasets.data?.items.length}
-            >
-              Run evaluation
-            </Button>
-          ) : null
+          <>
+            {canWrite ? (
+              <Button icon={<Plus aria-hidden="true" />} onClick={() => setCreating(true)}>
+                New dataset
+              </Button>
+            ) : null}
+            {canRun ? (
+              <Button
+                variant="primary"
+                icon={<Play aria-hidden="true" />}
+                onClick={() => setStarting("pick")}
+                disabled={!datasets.data?.items.length}
+              >
+                Run evaluation
+              </Button>
+            ) : null}
+          </>
         }
       />
       <Panel aria-labelledby="datasets">
@@ -95,7 +105,7 @@ export function EvaluationsPage() {
           isEmpty={(d) => d.items.length === 0}
           empty={
             <EmptyState title="No datasets yet" compact>
-              Save test cases from Studio to create a dataset for an agent.
+              Create a dataset of cases for an agent, then run it against an exact version.
             </EmptyState>
           }
         >
@@ -184,6 +194,7 @@ export function EvaluationsPage() {
           onClose={() => setViewing(null)}
         />
       ) : null}
+      {creating ? <NewDatasetDialog onClose={() => setCreating(false)} /> : null}
     </PageFrame>
   );
 }
@@ -285,8 +296,8 @@ function RecentEvalRuns({
   );
 }
 
-function versionFromLabel(label: string | null | undefined): string {
-  return /^v(\d+)$/.exec(label ?? "")?.[1] ?? "1";
+function versionFromLabel(latest: number | null | undefined): string {
+  return String(latest ?? 1);
 }
 
 function StartRunDialog({
@@ -562,6 +573,179 @@ function RunDialog({
           </div>
         )}
       </QueryView>
+    </Dialog>
+  );
+}
+
+interface CaseRow {
+  id: string;
+  name: string;
+  input: string;
+  expected: string;
+}
+
+const newCase = (): CaseRow => ({ id: crypto.randomUUID(), name: "", input: "", expected: "" });
+
+function NewDatasetDialog({ onClose }: { onClose: () => void }) {
+  const agents = useAgentDirectory();
+  const options = [...agents.values()]
+    .filter((a) => a.latest_version !== null)
+    .sort((a, b) => a.name.localeCompare(b.name));
+  const [agentId, setAgentId] = useState("");
+  const [name, setName] = useState("");
+  const [description, setDescription] = useState("");
+  const [cases, setCases] = useState<CaseRow[]>(() => [newCase()]);
+  const [problem, setProblem] = useState<string | null>(null);
+  const create = useCreateDataset();
+  const toast = useToast();
+  const errors = fieldErrors(create.error);
+  const setCase = (id: string, patch: Partial<CaseRow>) =>
+    setCases((rows) => rows.map((r) => (r.id === id ? { ...r, ...patch } : r)));
+
+  const submit = () => {
+    setProblem(null);
+    const filled = cases.filter((c) => c.name.trim() || c.input.trim() || c.expected.trim());
+    if (!agentId) return setProblem("Choose the agent these cases check.");
+    if (!name.trim()) return setProblem("Name the dataset.");
+    if (!filled.length) return setProblem("Add at least one case.");
+    if (filled.some((c) => !c.name.trim() || !c.input.trim()))
+      return setProblem("Every case needs a name and an input.");
+    create.mutate(
+      {
+        dataset: {
+          agent_id: agentId,
+          name: name.trim(),
+          description: description.trim() || null,
+        },
+        cases: filled.map((c) => ({
+          name: c.name.trim(),
+          input: { text: c.input },
+          check: {
+            kind: "exact_match",
+            version: 1,
+            spec: { expected: c.expected, trim: true, case_sensitive: false },
+          },
+        })),
+      },
+      {
+        onSuccess: (dataset) => {
+          toast.success(
+            `Created ${dataset.name} with ${filled.length} case${filled.length === 1 ? "" : "s"}.`,
+          );
+          onClose();
+        },
+      },
+    );
+  };
+
+  return (
+    <Dialog
+      open
+      wide
+      onOpenChange={(open) => !open && onClose()}
+      title="New dataset"
+      description="Cases send an input to the agent and check its output with an exact match (trimmed, case-insensitive). Use synthetic data only."
+      footer={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button variant="primary" loading={create.isPending} onClick={submit}>
+            Create dataset
+          </Button>
+        </>
+      }
+    >
+      <div className="flex flex-col gap-3">
+        {problem ? <InlineNotice tone="bad">{problem}</InlineNotice> : null}
+        {create.isError ? (
+          <InlineNotice tone="bad">{errorMessage(create.error)}</InlineNotice>
+        ) : null}
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label="Agent" required error={errors.agent_id}>
+            {(p) => (
+              <Select {...p} value={agentId} onChange={(e) => setAgentId(e.target.value)}>
+                <option value="">Choose an agent</option>
+                {options.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name}
+                  </option>
+                ))}
+              </Select>
+            )}
+          </Field>
+          <Field label="Name" required error={errors.name}>
+            {(p) => (
+              <TextInput
+                {...p}
+                maxLength={120}
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+              />
+            )}
+          </Field>
+        </div>
+        <Field label="Description" error={errors.description}>
+          {(p) => (
+            <TextInput
+              {...p}
+              maxLength={2000}
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+            />
+          )}
+        </Field>
+        {cases.map((c, i) => (
+          <fieldset
+            key={c.id}
+            className="grid gap-2 rounded-md border border-line p-3 sm:grid-cols-[1fr_1.4fr_1fr_auto] sm:items-end"
+          >
+            <legend className="px-1 text-xs text-muted">Case {i + 1}</legend>
+            <Field label={`Case ${i + 1} name`}>
+              {(p) => (
+                <TextInput
+                  {...p}
+                  maxLength={120}
+                  value={c.name}
+                  onChange={(e) => setCase(c.id, { name: e.target.value })}
+                />
+              )}
+            </Field>
+            <Field label={`Case ${i + 1} input`}>
+              {(p) => (
+                <TextInput
+                  {...p}
+                  value={c.input}
+                  onChange={(e) => setCase(c.id, { input: e.target.value })}
+                />
+              )}
+            </Field>
+            <Field label={`Case ${i + 1} expected output`}>
+              {(p) => (
+                <TextInput
+                  {...p}
+                  value={c.expected}
+                  onChange={(e) => setCase(c.id, { expected: e.target.value })}
+                />
+              )}
+            </Field>
+            <Button
+              size="sm"
+              disabled={cases.length === 1}
+              onClick={() => setCases((rows) => rows.filter((r) => r.id !== c.id))}
+            >
+              Remove<span className="sr-only"> case {i + 1}</span>
+            </Button>
+          </fieldset>
+        ))}
+        <div>
+          <Button
+            size="sm"
+            icon={<Plus aria-hidden="true" />}
+            onClick={() => setCases((rows) => [...rows, newCase()])}
+          >
+            Add case
+          </Button>
+        </div>
+      </div>
     </Dialog>
   );
 }

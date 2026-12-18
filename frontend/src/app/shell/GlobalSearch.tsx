@@ -16,7 +16,7 @@ import { useNavModel } from "./useNavModel";
 interface AgentHit {
   id: string;
   name: string;
-  kind: "native" | "external";
+  kind: "native" | "external" | "partner";
   description: string;
 }
 
@@ -52,7 +52,7 @@ export function GlobalSearch({ modules }: { modules: readonly FeatureModule[] })
   const agents = useQuery({
     queryKey: key("registry", "search", debounced),
     queryFn: ({ signal }) =>
-      api<Page<AgentHit>>("/api/v1/agents", { query: { q: debounced, limit: 6 }, signal }),
+      api<Page<AgentHit>>("/api/v1/registry/agents", { query: { q: debounced, limit: 6 }, signal }),
     enabled: open && registry === "available" && debounced.length >= 2,
     staleTime: 10_000,
   });
