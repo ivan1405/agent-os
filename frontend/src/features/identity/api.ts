@@ -1,41 +1,38 @@
-/** Tenant administration (identity). Provisional until contracts/http/identity/v1/openapi.yaml exists. */
+/** Tenant administration on contracts/http/identity/v1 (generated types). */
 import { useCallback } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api/client";
+import type { identity } from "@/lib/api/generated";
 import { useTenantKey } from "@/lib/api/queryKeys";
-import type { Role } from "@/lib/auth/types";
 import { useSession } from "@/lib/auth/session";
 import { useCan } from "@/lib/capabilities/CapabilitiesProvider";
 
-export interface Member {
-  user_id: string;
-  name: string;
-  email: string;
-  role: Role;
-  joined_at: string;
-  last_active_at: string | null;
-}
+type I = identity.components["schemas"];
+export type Member = I["MemberOut"];
+export type MemberRole = Member["role"];
+export type Tenant = I["TenantOut"];
 
 export function useMembers(enabled = true) {
   const key = useTenantKey();
   return useQuery({
     queryKey: key("identity", "members"),
     queryFn: ({ signal }) =>
-      api<{ items: Member[] }>("/api/v1/tenants/current/members", { signal }),
+      api<I["MemberPage"]>("/api/v1/identity/members", { query: { limit: 100 }, signal }),
     enabled,
   });
 }
 
-/** Display names for user ids; falls back to a short id when the member list is not readable. */
-export function usePeopleDirectory(): (id: string | null) => string {
+/** Display names for user ids (plain or `user:`-prefixed); a short id when members aren't readable. */
+export function usePeopleDirectory(): (id: string | null | undefined) => string {
   const canRead = useCan("identity.members.read");
   const members = useMembers(canRead);
   const { me } = useSession();
   return useCallback(
-    (id: string | null) => {
-      if (!id) return "—";
+    (raw: string | null | undefined) => {
+      if (!raw) return "—";
+      if (raw.startsWith("service:")) return `Service ${raw.slice(8)}`;
+      const id = raw.startsWith("user:") ? raw.slice(5) : raw;
       if (id === me?.user.id) return `${me.user.name} (you)`;
-      if (id.startsWith("service:")) return `Service ${id.slice(8)}`;
       return members.data?.items.find((m) => m.user_id === id)?.name ?? `Member ${id.slice(0, 8)}`;
     },
     [members.data, me],
@@ -46,11 +43,22 @@ export function useChangeRole() {
   const key = useTenantKey();
   const client = useQueryClient();
   return useMutation({
-    mutationFn: ({ userId, role }: { userId: string; role: Role }) =>
-      api<Member>(`/api/v1/tenants/current/members/${encodeURIComponent(userId)}`, {
-        method: "PATCH",
+    mutationFn: ({ userId, role }: { userId: string; role: MemberRole }) =>
+      api<Member>(`/api/v1/identity/members/${encodeURIComponent(userId)}`, {
+        method: "PUT",
         body: { role },
       }),
     onSuccess: () => client.invalidateQueries({ queryKey: key("identity", "members") }),
+  });
+}
+
+/** Every tenant on the platform (platform operators only). */
+export function useTenants(enabled = true) {
+  const key = useTenantKey();
+  return useQuery({
+    queryKey: key("identity", "tenants"),
+    queryFn: ({ signal }) =>
+      api<I["TenantPage"]>("/api/v1/identity/tenants", { query: { limit: 100 }, signal }),
+    enabled,
   });
 }
