@@ -47,7 +47,12 @@ Claude, Microsoft 365 Copilot and MCP clients. The product brief is
   domain models, billing, access policy or persistence models there.
 - Every module has `module.yaml` validating against
   [`contracts/modules/module.schema.json`](contracts/modules/module.schema.json).
-  Validate with `uv run infrastructure/scripts/catalog.py --check`.
+  Validate with `uv run infrastructure/scripts/catalog.py --check`. The
+  generated `contracts/modules/catalog.json` drives provisioning, gateway
+  routing and licensing; the lead regenerates it (`make catalog`) when
+  merging a module. To run your module in the local stack before that, run
+  `make catalog` and add your `compose.yaml` to the root `include` locally,
+  without committing either.
 - Tenant isolation everywhere: every table with tenant data has a
   non-null `tenant_id`, every query filters by the principal's tenant, and
   cursors, cache keys, object keys, events and exports carry the tenant.
@@ -125,6 +130,10 @@ Claude, Microsoft 365 Copilot and MCP clients. The product brief is
 - Publish only the events your manifest lists. Write them with
   `agentos_messaging.outbox.enqueue` in the same transaction as the state
   change; run `OutboxRelay` in the API or worker process.
+- Connect with `JetStreamBroker.connect(url, service_id=<module id>,
+  user=<module id>, password=<broker_password>)`; the broker only accepts
+  that module's inbox prefix. Unit tests use
+  `agentos_messaging.testing.InMemoryBroker`.
 - Consume with `JetStreamBroker.consume(ref, handler, ...)`; one durable
   consumer per module and event (`<module>__<type>_v<n>`). Make handlers
   idempotent with `outbox.claim` on the inbox table in the handler's
@@ -132,10 +141,12 @@ Claude, Microsoft 365 Copilot and MCP clients. The product brief is
 
 ## Docker and Compose
 
-- Dockerfile: build context is the repository root, copy only the needed
-  paths (`packages/<pkg>`, `<module>/`), base `python:3.13-slim-bookworm`,
-  `uv` from `ghcr.io/astral-sh/uv:0.13.17`, `uv sync --frozen --no-dev
-  --no-editable`, run as uid `10001`, no shell scripts as entrypoints.
+- Dockerfile: follow `infrastructure/bootstrap/Dockerfile`. Build context is
+  the repository root, copy only the needed paths (`packages/<pkg>`,
+  `<module>/`, and `contracts/modules/catalog.json` if you need the catalog),
+  base `python:3.13-slim-bookworm`, `uv` from `ghcr.io/astral-sh/uv:0.13.17`,
+  `uv sync --frozen --no-dev --no-editable`, run as uid `10001`, no shell
+  scripts as entrypoints.
 - `<module>/compose.yaml` defines `<module>-migrate` (one-shot, depends on
   `postgres-provision`), `<module>` (depends on its migrate job and
   `nats-provision`, healthcheck on `/health/ready`) and optionally
@@ -146,8 +157,14 @@ Claude, Microsoft 365 Copilot and MCP clients. The product brief is
   `compose.yaml`.
 - Infrastructure services (lead): `secrets-init`, `postgres`,
   `postgres-provision`, `nats`, `nats-provision`. Provisioning creates the
-  database, role, broker user and secret files for every module that has a
-  `module.yaml`.
+  secret files (uid `10001`, mode `0400`), database, role and broker user for
+  every module in the catalog, so a module released later only needs its own
+  containers and a licence grant. Roles cannot connect to other databases.
+  `identity/service_clients.json` is rewritten when modules are added;
+  identity re-reads it when its modification time changes.
+- Commands: `make up` (Core), `make up PROFILES="finops ingestion"`,
+  `make up PROFILES="*"`, `make ps`, `make down`, `make reset` (deletes data
+  and secrets), `make check` (all Python projects).
 
 ## Delivery
 
