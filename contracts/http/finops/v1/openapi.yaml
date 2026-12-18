@@ -1,0 +1,3021 @@
+openapi: 3.1.0
+info:
+  title: Agent OS FinOps
+  description: Effective-dated price tables, cost lines with the applied rate version,
+    advisory monthly budgets, audited repricing and licensed backfill. Estimates are
+    not invoices.
+  version: 1.0.0
+paths:
+  /api/v1/finops/summary:
+    get:
+      tags:
+      - finops
+      summary: Get Summary
+      operationId: get_summary
+      parameters:
+      - name: from
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: From
+      - name: until
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Until
+      - name: agent_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Agent Id
+      - name: team
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            maxLength: 80
+          - type: 'null'
+          title: Team
+      - name: provider
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            maxLength: 100
+          - type: 'null'
+          title: Provider
+      - name: model
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            maxLength: 200
+          - type: 'null'
+          title: Model
+      - name: source
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - enum:
+            - native
+            - claude_code
+            - codex
+            type: string
+          - type: 'null'
+          title: Source
+      - name: basis
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - enum:
+            - provider_reported
+            - estimated
+            - unpriced
+            type: string
+          - type: 'null'
+          title: Basis
+      - name: simulated
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: boolean
+          - type: 'null'
+          title: Simulated
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SummaryOut'
+        '401':
+          description: Not signed in or the session expired.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '403':
+          description: Forbidden (role) or module_not_licensed for this workspace.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '404':
+          description: Not found in this workspace.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '422':
+          description: Invalid request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '503':
+          description: A required dependency (for example licensing) is unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /api/v1/finops/breakdown:
+    get:
+      tags:
+      - finops
+      summary: Get Breakdown
+      operationId: get_breakdown
+      parameters:
+      - name: dimension
+        in: query
+        required: true
+        schema:
+          enum:
+          - team
+          - agent
+          - model
+          - provider
+          - source
+          - date
+          type: string
+          title: Dimension
+      - name: from
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: From
+      - name: until
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Until
+      - name: agent_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Agent Id
+      - name: team
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            maxLength: 80
+          - type: 'null'
+          title: Team
+      - name: provider
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            maxLength: 100
+          - type: 'null'
+          title: Provider
+      - name: model
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            maxLength: 200
+          - type: 'null'
+          title: Model
+      - name: source
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - enum:
+            - native
+            - claude_code
+            - codex
+            type: string
+          - type: 'null'
+          title: Source
+      - name: basis
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - enum:
+            - provider_reported
+            - estimated
+            - unpriced
+            type: string
+          - type: 'null'
+          title: Basis
+      - name: simulated
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: boolean
+          - type: 'null'
+          title: Simulated
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BreakdownOut'
+        '401':
+          description: Not signed in or the session expired.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '403':
+          description: Forbidden (role) or module_not_licensed for this workspace.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '404':
+          description: Not found in this workspace.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '422':
+          description: Invalid request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '503':
+          description: A required dependency (for example licensing) is unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /api/v1/finops/cost-lines:
+    get:
+      tags:
+      - finops
+      summary: List Cost Lines
+      description: 'Drill-down from any aggregate: pass the same filters to list the
+        supporting lines.'
+      operationId: list_cost_lines
+      parameters:
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            maxLength: 600
+          - type: 'null'
+          title: Cursor
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 500
+          minimum: 1
+          default: 100
+          title: Limit
+      - name: from
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: From
+      - name: until
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Until
+      - name: agent_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Agent Id
+      - name: team
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            maxLength: 80
+          - type: 'null'
+          title: Team
+      - name: provider
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            maxLength: 100
+          - type: 'null'
+          title: Provider
+      - name: model
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            maxLength: 200
+          - type: 'null'
+          title: Model
+      - name: source
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - enum:
+            - native
+            - claude_code
+            - codex
+            type: string
+          - type: 'null'
+          title: Source
+      - name: basis
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - enum:
+            - provider_reported
+            - estimated
+            - unpriced
+            type: string
+          - type: 'null'
+          title: Basis
+      - name: simulated
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: boolean
+          - type: 'null'
+          title: Simulated
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CostLinePage'
+        '401':
+          description: Not signed in or the session expired.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '403':
+          description: Forbidden (role) or module_not_licensed for this workspace.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '404':
+          description: Not found in this workspace.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '422':
+          description: Invalid request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '503':
+          description: A required dependency (for example licensing) is unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /api/v1/finops/cost-lines/{usage_id}:
+    get:
+      tags:
+      - finops
+      summary: Get Cost Line
+      operationId: get_cost_line
+      parameters:
+      - name: usage_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Usage Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CostLineDetail'
+        '401':
+          description: Not signed in or the session expired.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '403':
+          description: Forbidden (role) or module_not_licensed for this workspace.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '404':
+          description: Not found in this workspace.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '422':
+          description: Invalid request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '503':
+          description: A required dependency (for example licensing) is unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /api/v1/finops/price-versions:
+    get:
+      tags:
+      - finops
+      summary: List Price Versions
+      operationId: list_price_versions
+      parameters:
+      - name: provider
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            maxLength: 100
+          - type: 'null'
+          title: Provider
+      - name: model
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            maxLength: 200
+          - type: 'null'
+          title: Model
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PriceVersionList'
+        '401':
+          description: Not signed in or the session expired.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '403':
+          description: Forbidden (role) or module_not_licensed for this workspace.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '404':
+          description: Not found in this workspace.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '422':
+          description: Invalid request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '503':
+          description: A required dependency (for example licensing) is unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+    post:
+      tags:
+      - finops
+      summary: Create Price Version
+      description: 'Adds an immutable version. Existing cost lines keep their applied
+        version until an
+
+        explicit repricing; new usage is priced with the version effective at its
+        time.'
+      operationId: create_price_version
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PriceVersionIn'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PriceVersionOut'
+        '401':
+          description: Not signed in or the session expired.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '403':
+          description: Forbidden (role) or module_not_licensed for this workspace.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '404':
+          description: Not found in this workspace.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '422':
+          description: Invalid request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '503':
+          description: A required dependency (for example licensing) is unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /api/v1/finops/budgets:
+    get:
+      tags:
+      - finops
+      summary: List Budgets
+      operationId: list_budgets
+      parameters:
+      - name: month
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            pattern: ^[0-9]{4}-(0[1-9]|1[0-2])$
+          - type: 'null'
+          description: YYYY-MM (UTC)
+          title: Month
+        description: YYYY-MM (UTC)
+      - name: include_archived
+        in: query
+        required: false
+        schema:
+          type: boolean
+          default: false
+          title: Include Archived
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BudgetList'
+        '401':
+          description: Not signed in or the session expired.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '403':
+          description: Forbidden (role) or module_not_licensed for this workspace.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '404':
+          description: Not found in this workspace.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '422':
+          description: Invalid request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '503':
+          description: A required dependency (for example licensing) is unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+    post:
+      tags:
+      - finops
+      summary: Create Budget
+      operationId: create_budget
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BudgetIn'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BudgetOut'
+        '401':
+          description: Not signed in or the session expired.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '403':
+          description: Forbidden (role) or module_not_licensed for this workspace.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '404':
+          description: Not found in this workspace.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '422':
+          description: Invalid request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '503':
+          description: A required dependency (for example licensing) is unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /api/v1/finops/budgets/{budget_id}:
+    get:
+      tags:
+      - finops
+      summary: Get Budget
+      operationId: get_budget
+      parameters:
+      - name: budget_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Budget Id
+      - name: month
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            pattern: ^[0-9]{4}-(0[1-9]|1[0-2])$
+          - type: 'null'
+          description: YYYY-MM (UTC)
+          title: Month
+        description: YYYY-MM (UTC)
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BudgetOut'
+        '401':
+          description: Not signed in or the session expired.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '403':
+          description: Forbidden (role) or module_not_licensed for this workspace.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '404':
+          description: Not found in this workspace.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '422':
+          description: Invalid request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '503':
+          description: A required dependency (for example licensing) is unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+    patch:
+      tags:
+      - finops
+      summary: Update Budget
+      operationId: update_budget
+      parameters:
+      - name: budget_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Budget Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BudgetPatch'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BudgetOut'
+        '401':
+          description: Not signed in or the session expired.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '403':
+          description: Forbidden (role) or module_not_licensed for this workspace.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '404':
+          description: Not found in this workspace.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '422':
+          description: Invalid request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '503':
+          description: A required dependency (for example licensing) is unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /api/v1/finops/allocations:
+    get:
+      tags:
+      - finops
+      summary: List Allocations
+      operationId: list_allocations
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AllocationList'
+        '401':
+          description: Not signed in or the session expired.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '403':
+          description: Forbidden (role) or module_not_licensed for this workspace.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '404':
+          description: Not found in this workspace.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '422':
+          description: Invalid request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '503':
+          description: A required dependency (for example licensing) is unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /api/v1/finops/allocations/{agent_id}:
+    put:
+      tags:
+      - finops
+      summary: Assign Team
+      operationId: assign_team
+      parameters:
+      - name: agent_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Agent Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AllocationIn'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AllocationOut'
+        '401':
+          description: Not signed in or the session expired.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '403':
+          description: Forbidden (role) or module_not_licensed for this workspace.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '404':
+          description: Not found in this workspace.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '422':
+          description: Invalid request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '503':
+          description: A required dependency (for example licensing) is unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+    delete:
+      tags:
+      - finops
+      summary: Remove Allocation
+      operationId: remove_allocation
+      parameters:
+      - name: agent_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Agent Id
+      responses:
+        '204':
+          description: Successful Response
+        '401':
+          description: Not signed in or the session expired.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '403':
+          description: Forbidden (role) or module_not_licensed for this workspace.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '404':
+          description: Not found in this workspace.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '422':
+          description: Invalid request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '503':
+          description: A required dependency (for example licensing) is unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /api/v1/finops/repricings:
+    post:
+      tags:
+      - finops
+      summary: Run Repricing
+      description: Synchronously reprices estimated and unpriced lines in the window
+        and records an audit.
+      operationId: run_repricing
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RepricingIn'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RepricingOut'
+        '401':
+          description: Not signed in or the session expired.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '403':
+          description: Forbidden (role) or module_not_licensed for this workspace.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '404':
+          description: Not found in this workspace.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '422':
+          description: Invalid request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '503':
+          description: A required dependency (for example licensing) is unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+    get:
+      tags:
+      - finops
+      summary: List Repricings
+      operationId: list_repricings
+      parameters:
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 200
+          minimum: 1
+          default: 50
+          title: Limit
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RepricingList'
+        '401':
+          description: Not signed in or the session expired.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '403':
+          description: Forbidden (role) or module_not_licensed for this workspace.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '404':
+          description: Not found in this workspace.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '422':
+          description: Invalid request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '503':
+          description: A required dependency (for example licensing) is unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /api/v1/finops/repricings/{repricing_id}:
+    get:
+      tags:
+      - finops
+      summary: Get Repricing
+      operationId: get_repricing
+      parameters:
+      - name: repricing_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Repricing Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RepricingOut'
+        '401':
+          description: Not signed in or the session expired.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '403':
+          description: Forbidden (role) or module_not_licensed for this workspace.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '404':
+          description: Not found in this workspace.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '422':
+          description: Invalid request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '503':
+          description: A required dependency (for example licensing) is unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /api/v1/finops/repricings/{repricing_id}/changes:
+    get:
+      tags:
+      - finops
+      summary: List Repricing Changes
+      operationId: list_repricing_changes
+      parameters:
+      - name: repricing_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Repricing Id
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            maxLength: 600
+          - type: 'null'
+          title: Cursor
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 500
+          minimum: 1
+          default: 100
+          title: Limit
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RepricingChangePage'
+        '401':
+          description: Not signed in or the session expired.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '403':
+          description: Forbidden (role) or module_not_licensed for this workspace.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '404':
+          description: Not found in this workspace.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '422':
+          description: Invalid request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '503':
+          description: A required dependency (for example licensing) is unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /api/v1/finops/backfills:
+    post:
+      tags:
+      - finops
+      summary: Request Backfill
+      description: 'Queues a backfill of eligible usage history from the source services''
+        exports.
+
+        The worker re-checks the license before and during the run.'
+      operationId: request_backfill
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BackfillIn'
+      responses:
+        '202':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BackfillOut'
+        '401':
+          description: Not signed in or the session expired.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '403':
+          description: Forbidden (role) or module_not_licensed for this workspace.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '404':
+          description: Not found in this workspace.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '422':
+          description: Invalid request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '503':
+          description: A required dependency (for example licensing) is unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+    get:
+      tags:
+      - finops
+      summary: List Backfills
+      operationId: list_backfills
+      parameters:
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 200
+          minimum: 1
+          default: 50
+          title: Limit
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BackfillList'
+        '401':
+          description: Not signed in or the session expired.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '403':
+          description: Forbidden (role) or module_not_licensed for this workspace.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '404':
+          description: Not found in this workspace.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '422':
+          description: Invalid request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '503':
+          description: A required dependency (for example licensing) is unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /api/v1/finops/backfills/{backfill_id}:
+    get:
+      tags:
+      - finops
+      summary: Get Backfill
+      operationId: get_backfill
+      parameters:
+      - name: backfill_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Backfill Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BackfillOut'
+        '401':
+          description: Not signed in or the session expired.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '403':
+          description: Forbidden (role) or module_not_licensed for this workspace.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '404':
+          description: Not found in this workspace.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '422':
+          description: Invalid request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '503':
+          description: A required dependency (for example licensing) is unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /api/v1/finops/coverage:
+    get:
+      tags:
+      - finops
+      summary: Get Coverage
+      description: Skipped periods (usage that arrived while unlicensed), recent backfills
+        and freshness.
+      operationId: get_coverage
+      parameters:
+      - name: from
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: From
+      - name: until
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Until
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CoverageOut'
+        '401':
+          description: Not signed in or the session expired.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '403':
+          description: Forbidden (role) or module_not_licensed for this workspace.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '404':
+          description: Not found in this workspace.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '422':
+          description: Invalid request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '503':
+          description: A required dependency (for example licensing) is unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+components:
+  schemas:
+    AllocationIn:
+      properties:
+        team:
+          type: string
+          maxLength: 80
+          minLength: 1
+          title: Team
+      additionalProperties: false
+      type: object
+      required:
+      - team
+      title: AllocationIn
+    AllocationList:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/AllocationOut'
+          type: array
+          title: Items
+      type: object
+      required:
+      - items
+      title: AllocationList
+    AllocationOut:
+      properties:
+        agent_id:
+          type: string
+          format: uuid
+          title: Agent Id
+        team:
+          type: string
+          title: Team
+        updated_by:
+          type: string
+          format: uuid
+          title: Updated By
+        updated_at:
+          type: string
+          format: date-time
+          title: Updated At
+      type: object
+      required:
+      - agent_id
+      - team
+      - updated_by
+      - updated_at
+      title: AllocationOut
+    BackfillIn:
+      properties:
+        from:
+          type: string
+          format: date-time
+          title: From
+        until:
+          type: string
+          format: date-time
+          title: Until
+      additionalProperties: false
+      type: object
+      required:
+      - from
+      - until
+      title: BackfillIn
+    BackfillList:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/BackfillOut'
+          type: array
+          title: Items
+      type: object
+      required:
+      - items
+      title: BackfillList
+    BackfillOut:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        status:
+          type: string
+          enum:
+          - queued
+          - running
+          - completed
+          - partial
+          - failed
+          - cancelled
+          title: Status
+        from:
+          type: string
+          format: date-time
+          title: From
+        until:
+          type: string
+          format: date-time
+          title: Until
+        requested_by:
+          type: string
+          format: uuid
+          title: Requested By
+        sources:
+          items:
+            $ref: '#/components/schemas/BackfillSourceOut'
+          type: array
+          title: Sources
+        inserted:
+          type: integer
+          title: Inserted
+        duplicates:
+          type: integer
+          title: Duplicates
+        rejected:
+          type: integer
+          title: Rejected
+        error_code:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Error Code
+        created_at:
+          type: string
+          format: date-time
+          title: Created At
+        started_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Started At
+        finished_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Finished At
+      type: object
+      required:
+      - id
+      - status
+      - from
+      - until
+      - requested_by
+      - sources
+      - inserted
+      - duplicates
+      - rejected
+      - error_code
+      - created_at
+      - started_at
+      - finished_at
+      title: BackfillOut
+    BackfillSourceOut:
+      properties:
+        source:
+          type: string
+          title: Source
+        status:
+          type: string
+          enum:
+          - pending
+          - completed
+          - incomplete
+          - unavailable
+          - cancelled
+          title: Status
+        pages:
+          type: integer
+          title: Pages
+        records:
+          type: integer
+          title: Records
+        inserted:
+          type: integer
+          title: Inserted
+        duplicates:
+          type: integer
+          title: Duplicates
+        rejected:
+          type: integer
+          title: Rejected
+        outside_window:
+          type: integer
+          title: Outside Window
+        snapshot_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Snapshot At
+        available_from:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Available From
+        error:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Error
+      type: object
+      required:
+      - source
+      - status
+      - pages
+      - records
+      - inserted
+      - duplicates
+      - rejected
+      - outside_window
+      - snapshot_at
+      - available_from
+      - error
+      title: BackfillSourceOut
+    BreakdownOut:
+      properties:
+        window:
+          $ref: '#/components/schemas/Window'
+        dimension:
+          type: string
+          enum:
+          - team
+          - agent
+          - model
+          - provider
+          - source
+          - date
+          title: Dimension
+        items:
+          items:
+            $ref: '#/components/schemas/CostGroupOut'
+          type: array
+          title: Items
+        freshness:
+          $ref: '#/components/schemas/FreshnessOut'
+        notice:
+          type: string
+          title: Notice
+      type: object
+      required:
+      - window
+      - dimension
+      - items
+      - freshness
+      - notice
+      title: BreakdownOut
+    BudgetIn:
+      properties:
+        name:
+          type: string
+          maxLength: 120
+          minLength: 1
+          title: Name
+        scope:
+          type: string
+          enum:
+          - tenant
+          - team
+          - agent
+          - model
+          - source
+          title: Scope
+          default: tenant
+        scope_value:
+          anyOf:
+          - type: string
+            maxLength: 200
+            minLength: 1
+          - type: 'null'
+          title: Scope Value
+        currency:
+          type: string
+          pattern: ^[A-Z]{3}$
+          title: Currency
+          default: USD
+        monthly_limit:
+          type: string
+          pattern: ^[0-9]{1,12}(\.[0-9]{1,12})?$
+          title: Monthly Limit
+          examples:
+          - '250.00'
+        thresholds:
+          items:
+            type: integer
+            maximum: 1000.0
+            minimum: 1.0
+          type: array
+          maxItems: 10
+          minItems: 1
+          title: Thresholds
+          default:
+          - 50
+          - 80
+          - 100
+      additionalProperties: false
+      type: object
+      required:
+      - name
+      - monthly_limit
+      title: BudgetIn
+    BudgetList:
+      properties:
+        month:
+          type: string
+          title: Month
+        items:
+          items:
+            $ref: '#/components/schemas/BudgetOut'
+          type: array
+          title: Items
+      type: object
+      required:
+      - month
+      - items
+      title: BudgetList
+    BudgetOut:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        name:
+          type: string
+          title: Name
+        scope:
+          type: string
+          enum:
+          - tenant
+          - team
+          - agent
+          - model
+          - source
+          title: Scope
+        scope_value:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Scope Value
+        currency:
+          type: string
+          title: Currency
+        monthly_limit:
+          type: string
+          pattern: ^-?[0-9]+(\.[0-9]+)?$
+          title: Monthly Limit
+          examples:
+          - '0.004'
+        thresholds:
+          items:
+            type: integer
+          type: array
+          title: Thresholds
+        status:
+          type: string
+          enum:
+          - active
+          - archived
+          title: Status
+        enforcement:
+          type: string
+          const: advisory
+          title: Enforcement
+          default: advisory
+        created_by:
+          type: string
+          format: uuid
+          title: Created By
+        created_at:
+          type: string
+          format: date-time
+          title: Created At
+        updated_at:
+          type: string
+          format: date-time
+          title: Updated At
+        current:
+          $ref: '#/components/schemas/BudgetStatusOut'
+      type: object
+      required:
+      - id
+      - name
+      - scope
+      - scope_value
+      - currency
+      - monthly_limit
+      - thresholds
+      - status
+      - created_by
+      - created_at
+      - updated_at
+      - current
+      title: BudgetOut
+    BudgetPatch:
+      properties:
+        name:
+          anyOf:
+          - type: string
+            maxLength: 120
+            minLength: 1
+          - type: 'null'
+          title: Name
+        monthly_limit:
+          anyOf:
+          - type: string
+            pattern: ^[0-9]{1,12}(\.[0-9]{1,12})?$
+            examples:
+            - '250.00'
+          - type: 'null'
+          title: Monthly Limit
+        thresholds:
+          anyOf:
+          - items:
+              type: integer
+              maximum: 1000.0
+              minimum: 1.0
+            type: array
+            maxItems: 10
+            minItems: 1
+          - type: 'null'
+          title: Thresholds
+        status:
+          anyOf:
+          - type: string
+            enum:
+            - active
+            - archived
+          - type: 'null'
+          title: Status
+      additionalProperties: false
+      type: object
+      title: BudgetPatch
+    BudgetStatusOut:
+      properties:
+        month:
+          type: string
+          title: Month
+        spend:
+          type: string
+          pattern: ^-?[0-9]+(\.[0-9]+)?$
+          title: Spend
+          examples:
+          - '0.004'
+        remaining:
+          type: string
+          pattern: ^-?[0-9]+(\.[0-9]+)?$
+          title: Remaining
+          examples:
+          - '0.004'
+        utilization_percent:
+          type: string
+          pattern: ^-?[0-9]+(\.[0-9]+)?$
+          title: Utilization Percent
+          examples:
+          - '0.004'
+        crossed_thresholds:
+          items:
+            type: integer
+          type: array
+          title: Crossed Thresholds
+        missing_rate_records:
+          type: integer
+          title: Missing Rate Records
+        other_currency_records:
+          type: integer
+          title: Other Currency Records
+        warnings:
+          items:
+            $ref: '#/components/schemas/BudgetWarningOut'
+          type: array
+          title: Warnings
+      type: object
+      required:
+      - month
+      - spend
+      - remaining
+      - utilization_percent
+      - crossed_thresholds
+      - missing_rate_records
+      - other_currency_records
+      - warnings
+      title: BudgetStatusOut
+    BudgetWarningOut:
+      properties:
+        threshold:
+          type: integer
+          title: Threshold
+        spend:
+          type: string
+          pattern: ^-?[0-9]+(\.[0-9]+)?$
+          title: Spend
+          examples:
+          - '0.004'
+        crossed_at:
+          type: string
+          format: date-time
+          title: Crossed At
+      type: object
+      required:
+      - threshold
+      - spend
+      - crossed_at
+      title: BudgetWarningOut
+    CostGroupOut:
+      properties:
+        key:
+          type: string
+          title: Key
+        records:
+          type: integer
+          title: Records
+        estimated_records:
+          type: integer
+          title: Estimated Records
+        provider_reported_records:
+          type: integer
+          title: Provider Reported Records
+        missing_rate_records:
+          type: integer
+          title: Missing Rate Records
+        costs:
+          items:
+            $ref: '#/components/schemas/CurrencyCost'
+          type: array
+          title: Costs
+        tokens:
+          $ref: '#/components/schemas/TokenTotals'
+      type: object
+      required:
+      - key
+      - records
+      - estimated_records
+      - provider_reported_records
+      - missing_rate_records
+      - costs
+      - tokens
+      title: CostGroupOut
+    CostLineDetail:
+      properties:
+        usage_id:
+          type: string
+          title: Usage Id
+        occurred_at:
+          type: string
+          format: date-time
+          title: Occurred At
+        source_kind:
+          type: string
+          title: Source Kind
+        producer:
+          type: string
+          title: Producer
+        provider:
+          type: string
+          title: Provider
+        model:
+          type: string
+          title: Model
+        agent_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Agent Id
+        agent_version:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Agent Version
+        run_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Run Id
+        session_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Session Id
+        simulated:
+          type: boolean
+          title: Simulated
+        tokens:
+          $ref: '#/components/schemas/LineTokens'
+        basis:
+          type: string
+          enum:
+          - provider_reported
+          - estimated
+          - unpriced
+          title: Basis
+        amount:
+          anyOf:
+          - type: string
+            pattern: ^-?[0-9]+(\.[0-9]+)?$
+            examples:
+            - '0.004'
+          - type: 'null'
+          title: Amount
+        currency:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Currency
+        rate_version:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Rate Version
+          description: Applied price table version label
+        price_version_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Price Version Id
+        components:
+          additionalProperties:
+            type: string
+            pattern: ^-?[0-9]+(\.[0-9]+)?$
+            examples:
+            - '0.004'
+          type: object
+          title: Components
+        unpriced_reason:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Unpriced Reason
+        provider_reported_cost:
+          anyOf:
+          - type: string
+            pattern: ^-?[0-9]+(\.[0-9]+)?$
+            examples:
+            - '0.004'
+          - type: 'null'
+          title: Provider Reported Cost
+        producer_rate_version:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Producer Rate Version
+        producer_estimated_cost:
+          anyOf:
+          - type: string
+            pattern: ^-?[0-9]+(\.[0-9]+)?$
+            examples:
+            - '0.004'
+          - type: 'null'
+          title: Producer Estimated Cost
+        ingested_via:
+          type: string
+          enum:
+          - live
+          - backfill
+          title: Ingested Via
+        received_at:
+          type: string
+          format: date-time
+          title: Received At
+        priced_at:
+          type: string
+          format: date-time
+          title: Priced At
+        repricing_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Repricing Id
+        history:
+          items:
+            $ref: '#/components/schemas/LineHistoryEntry'
+          type: array
+          title: History
+      type: object
+      required:
+      - usage_id
+      - occurred_at
+      - source_kind
+      - producer
+      - provider
+      - model
+      - agent_id
+      - agent_version
+      - run_id
+      - session_id
+      - simulated
+      - tokens
+      - basis
+      - amount
+      - currency
+      - rate_version
+      - price_version_id
+      - components
+      - unpriced_reason
+      - provider_reported_cost
+      - producer_rate_version
+      - producer_estimated_cost
+      - ingested_via
+      - received_at
+      - priced_at
+      - repricing_id
+      - history
+      title: CostLineDetail
+    CostLineOut:
+      properties:
+        usage_id:
+          type: string
+          title: Usage Id
+        occurred_at:
+          type: string
+          format: date-time
+          title: Occurred At
+        source_kind:
+          type: string
+          title: Source Kind
+        producer:
+          type: string
+          title: Producer
+        provider:
+          type: string
+          title: Provider
+        model:
+          type: string
+          title: Model
+        agent_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Agent Id
+        agent_version:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Agent Version
+        run_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Run Id
+        session_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Session Id
+        simulated:
+          type: boolean
+          title: Simulated
+        tokens:
+          $ref: '#/components/schemas/LineTokens'
+        basis:
+          type: string
+          enum:
+          - provider_reported
+          - estimated
+          - unpriced
+          title: Basis
+        amount:
+          anyOf:
+          - type: string
+            pattern: ^-?[0-9]+(\.[0-9]+)?$
+            examples:
+            - '0.004'
+          - type: 'null'
+          title: Amount
+        currency:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Currency
+        rate_version:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Rate Version
+          description: Applied price table version label
+        price_version_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Price Version Id
+        components:
+          additionalProperties:
+            type: string
+            pattern: ^-?[0-9]+(\.[0-9]+)?$
+            examples:
+            - '0.004'
+          type: object
+          title: Components
+        unpriced_reason:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Unpriced Reason
+        provider_reported_cost:
+          anyOf:
+          - type: string
+            pattern: ^-?[0-9]+(\.[0-9]+)?$
+            examples:
+            - '0.004'
+          - type: 'null'
+          title: Provider Reported Cost
+        producer_rate_version:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Producer Rate Version
+        producer_estimated_cost:
+          anyOf:
+          - type: string
+            pattern: ^-?[0-9]+(\.[0-9]+)?$
+            examples:
+            - '0.004'
+          - type: 'null'
+          title: Producer Estimated Cost
+        ingested_via:
+          type: string
+          enum:
+          - live
+          - backfill
+          title: Ingested Via
+        received_at:
+          type: string
+          format: date-time
+          title: Received At
+        priced_at:
+          type: string
+          format: date-time
+          title: Priced At
+        repricing_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Repricing Id
+      type: object
+      required:
+      - usage_id
+      - occurred_at
+      - source_kind
+      - producer
+      - provider
+      - model
+      - agent_id
+      - agent_version
+      - run_id
+      - session_id
+      - simulated
+      - tokens
+      - basis
+      - amount
+      - currency
+      - rate_version
+      - price_version_id
+      - components
+      - unpriced_reason
+      - provider_reported_cost
+      - producer_rate_version
+      - producer_estimated_cost
+      - ingested_via
+      - received_at
+      - priced_at
+      - repricing_id
+      title: CostLineOut
+    CostLinePage:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/CostLineOut'
+          type: array
+          title: Items
+        next_cursor:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Next Cursor
+      type: object
+      required:
+      - items
+      - next_cursor
+      title: CostLinePage
+    CoverageOut:
+      properties:
+        last_license_event:
+          anyOf:
+          - $ref: '#/components/schemas/LicenseStateOut'
+          - type: 'null'
+        skipped_days:
+          items:
+            $ref: '#/components/schemas/SkippedDayOut'
+          type: array
+          title: Skipped Days
+        recent_backfills:
+          items:
+            $ref: '#/components/schemas/BackfillOut'
+          type: array
+          title: Recent Backfills
+        freshness:
+          $ref: '#/components/schemas/FreshnessOut'
+      type: object
+      required:
+      - last_license_event
+      - skipped_days
+      - recent_backfills
+      - freshness
+      title: CoverageOut
+    CurrencyCost:
+      properties:
+        currency:
+          type: string
+          title: Currency
+        estimated:
+          type: string
+          pattern: ^-?[0-9]+(\.[0-9]+)?$
+          title: Estimated
+          examples:
+          - '0.004'
+        provider_reported:
+          type: string
+          pattern: ^-?[0-9]+(\.[0-9]+)?$
+          title: Provider Reported
+          examples:
+          - '0.004'
+        total:
+          type: string
+          pattern: ^-?[0-9]+(\.[0-9]+)?$
+          title: Total
+          description: estimated + provider_reported; excludes unpriced usage
+          examples:
+          - '0.004'
+      type: object
+      required:
+      - currency
+      - estimated
+      - provider_reported
+      - total
+      title: CurrencyCost
+    ErrorBody:
+      properties:
+        code:
+          type: string
+          title: Code
+        message:
+          type: string
+          title: Message
+        correlation_id:
+          type: string
+          title: Correlation Id
+        details:
+          anyOf:
+          - items:
+              $ref: '#/components/schemas/ErrorDetail'
+            type: array
+          - type: 'null'
+          title: Details
+      type: object
+      required:
+      - code
+      - message
+      - correlation_id
+      title: ErrorBody
+    ErrorDetail:
+      properties:
+        field:
+          type: string
+          title: Field
+        issue:
+          type: string
+          title: Issue
+      type: object
+      required:
+      - field
+      - issue
+      title: ErrorDetail
+    ErrorEnvelope:
+      properties:
+        error:
+          $ref: '#/components/schemas/ErrorBody'
+      type: object
+      required:
+      - error
+      title: ErrorEnvelope
+      description: contracts/http/common/v1/components.yaml#/components/schemas/Error
+    FreshnessOut:
+      properties:
+        as_of:
+          type: string
+          format: date-time
+          title: As Of
+        partial:
+          type: boolean
+          title: Partial
+        missing_sources:
+          items:
+            type: string
+          type: array
+          title: Missing Sources
+        consumer_last_seen_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Consumer Last Seen At
+        last_received_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Last Received At
+        skipped_days_pending:
+          type: integer
+          title: Skipped Days Pending
+      type: object
+      required:
+      - as_of
+      - partial
+      - missing_sources
+      - consumer_last_seen_at
+      - last_received_at
+      - skipped_days_pending
+      title: FreshnessOut
+    LicenseStateOut:
+      properties:
+        status:
+          type: string
+          title: Status
+        valid_from:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Valid From
+        valid_until:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Valid Until
+        changed_at:
+          type: string
+          format: date-time
+          title: Changed At
+      type: object
+      required:
+      - status
+      - valid_from
+      - valid_until
+      - changed_at
+      title: LicenseStateOut
+    LineHistoryEntry:
+      properties:
+        repricing_id:
+          type: string
+          format: uuid
+          title: Repricing Id
+        repriced_at:
+          type: string
+          format: date-time
+          title: Repriced At
+        reason:
+          type: string
+          title: Reason
+        requested_by:
+          type: string
+          format: uuid
+          title: Requested By
+        old_basis:
+          type: string
+          enum:
+          - provider_reported
+          - estimated
+          - unpriced
+          title: Old Basis
+        old_amount:
+          anyOf:
+          - type: string
+            pattern: ^-?[0-9]+(\.[0-9]+)?$
+            examples:
+            - '0.004'
+          - type: 'null'
+          title: Old Amount
+        old_currency:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Old Currency
+        old_rate_version:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Old Rate Version
+        new_basis:
+          type: string
+          enum:
+          - provider_reported
+          - estimated
+          - unpriced
+          title: New Basis
+        new_amount:
+          anyOf:
+          - type: string
+            pattern: ^-?[0-9]+(\.[0-9]+)?$
+            examples:
+            - '0.004'
+          - type: 'null'
+          title: New Amount
+        new_currency:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: New Currency
+        new_rate_version:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: New Rate Version
+      type: object
+      required:
+      - repricing_id
+      - repriced_at
+      - reason
+      - requested_by
+      - old_basis
+      - old_amount
+      - old_currency
+      - old_rate_version
+      - new_basis
+      - new_amount
+      - new_currency
+      - new_rate_version
+      title: LineHistoryEntry
+    LineTokens:
+      properties:
+        input_uncached:
+          type: integer
+          title: Input Uncached
+        cache_read:
+          type: integer
+          title: Cache Read
+        cache_write:
+          type: integer
+          title: Cache Write
+        output:
+          type: integer
+          title: Output
+        reasoning:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Reasoning
+      type: object
+      required:
+      - input_uncached
+      - cache_read
+      - cache_write
+      - output
+      - reasoning
+      title: LineTokens
+    PriceVersionIn:
+      properties:
+        provider:
+          type: string
+          maxLength: 200
+          minLength: 1
+          title: Provider
+        model:
+          type: string
+          maxLength: 200
+          minLength: 1
+          title: Model
+        currency:
+          type: string
+          pattern: ^[A-Z]{3}$
+          title: Currency
+          default: USD
+        effective_from:
+          type: string
+          format: date-time
+          title: Effective From
+        rates:
+          $ref: '#/components/schemas/RatesIn'
+        note:
+          anyOf:
+          - type: string
+            maxLength: 500
+          - type: 'null'
+          title: Note
+      additionalProperties: false
+      type: object
+      required:
+      - provider
+      - model
+      - effective_from
+      - rates
+      title: PriceVersionIn
+    PriceVersionList:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/PriceVersionOut'
+          type: array
+          title: Items
+      type: object
+      required:
+      - items
+      title: PriceVersionList
+    PriceVersionOut:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        provider:
+          type: string
+          title: Provider
+        model:
+          type: string
+          title: Model
+        currency:
+          type: string
+          title: Currency
+        effective_from:
+          type: string
+          format: date-time
+          title: Effective From
+        revision:
+          type: integer
+          title: Revision
+        rate_version:
+          type: string
+          title: Rate Version
+        rates:
+          additionalProperties:
+            anyOf:
+            - type: string
+              pattern: ^[0-9]{1,9}(\.[0-9]{1,10})?$
+              examples:
+              - '2'
+            - type: 'null'
+          type: object
+          title: Rates
+        unit:
+          type: string
+          const: per_million_tokens
+          title: Unit
+          default: per_million_tokens
+        note:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Note
+        created_by:
+          type: string
+          format: uuid
+          title: Created By
+        created_at:
+          type: string
+          format: date-time
+          title: Created At
+      type: object
+      required:
+      - id
+      - provider
+      - model
+      - currency
+      - effective_from
+      - revision
+      - rate_version
+      - rates
+      - note
+      - created_by
+      - created_at
+      title: PriceVersionOut
+    RatesIn:
+      properties:
+        input_uncached:
+          anyOf:
+          - type: string
+            pattern: ^[0-9]{1,9}(\.[0-9]{1,10})?$
+            examples:
+            - '2'
+          - type: 'null'
+          title: Input Uncached
+        cache_read:
+          anyOf:
+          - type: string
+            pattern: ^[0-9]{1,9}(\.[0-9]{1,10})?$
+            examples:
+            - '2'
+          - type: 'null'
+          title: Cache Read
+        cache_write:
+          anyOf:
+          - type: string
+            pattern: ^[0-9]{1,9}(\.[0-9]{1,10})?$
+            examples:
+            - '2'
+          - type: 'null'
+          title: Cache Write
+        output:
+          anyOf:
+          - type: string
+            pattern: ^[0-9]{1,9}(\.[0-9]{1,10})?$
+            examples:
+            - '2'
+          - type: 'null'
+          title: Output
+      additionalProperties: false
+      type: object
+      title: RatesIn
+      description: Price per one million tokens. Null or absent means the category
+        has no price.
+    RepricingChangeOut:
+      properties:
+        usage_id:
+          type: string
+          title: Usage Id
+        old_basis:
+          type: string
+          enum:
+          - provider_reported
+          - estimated
+          - unpriced
+          title: Old Basis
+        old_amount:
+          anyOf:
+          - type: string
+            pattern: ^-?[0-9]+(\.[0-9]+)?$
+            examples:
+            - '0.004'
+          - type: 'null'
+          title: Old Amount
+        old_currency:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Old Currency
+        old_rate_version:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Old Rate Version
+        new_basis:
+          type: string
+          enum:
+          - provider_reported
+          - estimated
+          - unpriced
+          title: New Basis
+        new_amount:
+          anyOf:
+          - type: string
+            pattern: ^-?[0-9]+(\.[0-9]+)?$
+            examples:
+            - '0.004'
+          - type: 'null'
+          title: New Amount
+        new_currency:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: New Currency
+        new_rate_version:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: New Rate Version
+      type: object
+      required:
+      - usage_id
+      - old_basis
+      - old_amount
+      - old_currency
+      - old_rate_version
+      - new_basis
+      - new_amount
+      - new_currency
+      - new_rate_version
+      title: RepricingChangeOut
+    RepricingChangePage:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/RepricingChangeOut'
+          type: array
+          title: Items
+        next_cursor:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Next Cursor
+      type: object
+      required:
+      - items
+      - next_cursor
+      title: RepricingChangePage
+    RepricingIn:
+      properties:
+        from:
+          type: string
+          format: date-time
+          title: From
+        until:
+          type: string
+          format: date-time
+          title: Until
+        provider:
+          anyOf:
+          - type: string
+            maxLength: 200
+            minLength: 1
+          - type: 'null'
+          title: Provider
+        model:
+          anyOf:
+          - type: string
+            maxLength: 200
+            minLength: 1
+          - type: 'null'
+          title: Model
+        reason:
+          type: string
+          maxLength: 300
+          minLength: 3
+          title: Reason
+      additionalProperties: false
+      type: object
+      required:
+      - from
+      - until
+      - reason
+      title: RepricingIn
+    RepricingList:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/RepricingOut'
+          type: array
+          title: Items
+      type: object
+      required:
+      - items
+      title: RepricingList
+    RepricingOut:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        requested_by:
+          type: string
+          format: uuid
+          title: Requested By
+        reason:
+          type: string
+          title: Reason
+        from:
+          type: string
+          format: date-time
+          title: From
+        until:
+          type: string
+          format: date-time
+          title: Until
+        provider:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Provider
+        model:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Model
+        examined:
+          type: integer
+          title: Examined
+        changed:
+          type: integer
+          title: Changed
+        totals:
+          additionalProperties: true
+          type: object
+          title: Totals
+        created_at:
+          type: string
+          format: date-time
+          title: Created At
+      type: object
+      required:
+      - id
+      - requested_by
+      - reason
+      - from
+      - until
+      - provider
+      - model
+      - examined
+      - changed
+      - totals
+      - created_at
+      title: RepricingOut
+    SkippedDayOut:
+      properties:
+        day:
+          type: string
+          title: Day
+        reason:
+          type: string
+          title: Reason
+        events:
+          type: integer
+          title: Events
+        first_occurred_at:
+          type: string
+          format: date-time
+          title: First Occurred At
+        last_occurred_at:
+          type: string
+          format: date-time
+          title: Last Occurred At
+        last_skipped_at:
+          type: string
+          format: date-time
+          title: Last Skipped At
+        recovered_by:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Recovered By
+        recovered_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Recovered At
+      type: object
+      required:
+      - day
+      - reason
+      - events
+      - first_occurred_at
+      - last_occurred_at
+      - last_skipped_at
+      - recovered_by
+      - recovered_at
+      title: SkippedDayOut
+    SummaryOut:
+      properties:
+        window:
+          $ref: '#/components/schemas/Window'
+        totals:
+          $ref: '#/components/schemas/CostGroupOut'
+        freshness:
+          $ref: '#/components/schemas/FreshnessOut'
+        notice:
+          type: string
+          title: Notice
+      type: object
+      required:
+      - window
+      - totals
+      - freshness
+      - notice
+      title: SummaryOut
+    TokenTotals:
+      properties:
+        input_uncached:
+          type: integer
+          title: Input Uncached
+        cache_read:
+          type: integer
+          title: Cache Read
+        cache_write:
+          type: integer
+          title: Cache Write
+        output:
+          type: integer
+          title: Output
+      type: object
+      required:
+      - input_uncached
+      - cache_read
+      - cache_write
+      - output
+      title: TokenTotals
+    Window:
+      properties:
+        from:
+          type: string
+          format: date-time
+          title: From
+        until:
+          type: string
+          format: date-time
+          title: Until
+      type: object
+      required:
+      - from
+      - until
+      title: Window
