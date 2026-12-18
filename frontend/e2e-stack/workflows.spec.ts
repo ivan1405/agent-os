@@ -111,7 +111,7 @@ test("2. Ada authors, publishes, lists and runs an agent", async ({ browser }) =
 
   await page.getByLabel(/^Test input/).fill('{"text": "Taxi receipt 12.50"}');
   await page.getByRole("button", { name: "Run", exact: true }).click();
-  await expect(page.getByText("Run output").first()).toBeVisible();
+  await expect(page.getByLabel("Run output").first()).toBeVisible();
   await expect(page.getByText(/simulated/i).first()).toBeVisible();
   await shot(page, "2-studio-playground");
 
@@ -130,7 +130,7 @@ test("2. Ada authors, publishes, lists and runs an agent", async ({ browser }) =
   await launch.getByRole("button", { name: "Launch", exact: true }).click();
   await launch.getByLabel(/^Input/).fill('{"text": "Hotel night 180.00"}');
   await launch.getByRole("button", { name: "Run v1" }).click();
-  await expect(launch.getByText("Run output").first()).toBeVisible();
+  await expect(launch.getByLabel("Run output").first()).toBeVisible();
   await shot(page, "2-marketplace-launch");
 
   await page.goto("/runs");
@@ -223,7 +223,7 @@ test("4. Ada evaluates the agent, approves it for MCP and calls it through an MC
   ).toBeVisible();
 
   await ada.goto("/approvals");
-  const request_ = ada.getByRole("article").filter({ hasText: AGENT }).first();
+  const request_ = ada.getByRole("region", { name: `${AGENT} v1 → MCP` });
   await expect(request_).toBeVisible();
   await shot(ada, "4-approval-request");
   await request_.getByRole("button", { name: "Approve" }).click();
@@ -254,7 +254,9 @@ test("4. Ada evaluates the agent, approves it for MCP and calls it through an MC
   await selectContaining(issue.getByLabel(/^Limit to channel/), `${AGENT} over MCP`);
   await issue.getByRole("button", { name: "Issue credential" }).click();
   const copy = ada.getByRole("dialog", { name: "Copy your credential" });
-  const credential = await copy.getByLabel(/^Credential/).inputValue();
+  const credential = (
+    (await copy.getByRole("region", { name: "Credential" }).textContent()) ?? ""
+  ).trim();
   expect(credential.length).toBeGreaterThan(20);
   await copy.getByRole("button", { name: "Done" }).click();
 
@@ -286,7 +288,7 @@ test("5. The operator suspends and reactivates a Northwind licence and Ada sees 
 }) => {
   const operator = await signIn(browser, OPERATOR);
   await operator.goto("/admin/modules");
-  await selectContaining(operator.getByLabel(/^Tenant/), "Northwind");
+  await selectContaining(operator.getByRole("combobox", { name: /^Tenant/ }), "Northwind");
   const grants = operator.getByRole("region", { name: "Licences" }).last();
   const suspend = grants.getByRole("button", { name: /^Suspend / }).first();
   const module = ((await suspend.textContent()) ?? "").replace(/^Suspend/, "").trim();
