@@ -6,9 +6,22 @@ from typing import Any
 
 import httpx
 import pytest
+from agentos_auth import ServiceTokenProvider
+from jsonschema import Draft202012Validator
 from sqlalchemy.ext.asyncio import create_async_engine
 
-from tests.conftest import TENANT_A, VIEWER_A, FakeLicensing, build_test_app
+from agentos_observability.adapters.exports import HttpUsageExport
+from tests.conftest import (
+    NOW,
+    TENANT_A,
+    VIEWER_A,
+    FakeLicensing,
+    build_test_app,
+    export_record,
+    usage_data,
+    usage_page,
+    usage_page_schema,
+)
 
 OVERVIEW = "/api/v1/observability/overview"
 
@@ -112,3 +125,44 @@ async def test_too_many_trend_buckets_and_forged_cursors_are_rejected(
         "/api/v1/observability/runs", headers=headers(), params={"cursor": "abc"}
     )
     assert error(forged) == (400, "bad_request")
+
+
+async def test_export_client_follows_the_export_contract_with_a_service_token() -> None:
+    record = export_record(
+        usage_data("codex:sess-1:m-1", kind="codex", session_id="codex:sess-1", agent_id=None), 3
+    )
+    bodies = [
+        usage_page([record], boundary=4, next_cursor="c2"),
+        usage_page([], boundary=4, complete=False),
+    ]
+    contract = Draft202012Validator(usage_page_schema())
+    for body in bodies:
+        contract.validate(body)
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/internal/v1/service-tokens":
+            return httpx.Response(200, json={"access_token": "svc-token", "expires_in": 300})
+        seen.append(request)
+        return httpx.Response(200, json=bodies.pop(0))
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        tokens = ServiceTokenProvider(
+            "http://identity:8000", "observability", "observability-secret", http
+        )
+        client = HttpUsageExport("ingestion", "http://ingestion:8000", tokens, http, page_size=5000)
+        start = datetime.fromisoformat("2026-12-01T00:00:00+00:00")
+        pages = [page async for page in client.pages(TENANT_A, start, NOW)]
+    assert [(len(p.items), p.boundary, p.coverage_complete, p.coverage_reasons) for p in pages] == [
+        (1, "4", True, ()),
+        (0, "4", False, ("last_import_failed",)),
+    ]
+    assert pages[0].items[0]["missing_categories"] == []
+    assert seen[0].url.path == f"/internal/v1/tenants/{TENANT_A}/usage"
+    assert dict(seen[0].url.params) == {
+        "occurred_from": "2026-12-01T00:00:00+00:00",
+        "occurred_to": "2026-12-18T12:00:00+00:00",
+        "limit": "1000",
+    }
+    assert dict(seen[1].url.params) == {**dict(seen[0].url.params), "cursor": "c2"}
+    assert {request.headers["authorization"] for request in seen} == {"Bearer svc-token"}

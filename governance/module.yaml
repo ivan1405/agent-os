@@ -14,7 +14,7 @@ service:
 routes:
   - prefix: /api/v1/governance
 dependencies:
-  required: []
+  required: [identity, licensing]
   optional: [evaluations]
 entitlement: governance
 actions:

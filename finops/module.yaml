@@ -17,8 +17,8 @@ routes:
 dependencies:
   # Uses identity and licensing (required), ingestion and runtime (optional usage exports).
   # Listed here once their manifests are on integration; catalog.py rejects unknown ids.
-  required: []
-  optional: []
+  required: [identity, licensing]
+  optional: [ingestion]
 actions:
   - id: finops.cost.read
     description: Read cost summaries, breakdowns and cost lines with their applied rate version.

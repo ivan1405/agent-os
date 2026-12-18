@@ -19,7 +19,7 @@ from sqlalchemy import (
     func,
     text,
 )
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 
 metadata = MetaData()
 
@@ -43,12 +43,19 @@ cost_lines = Table(
     Column("run_id", String(200), nullable=True),
     Column("session_id", String(200), nullable=True),
     Column("simulated", Boolean, nullable=False),
-    Column("input_uncached", BigInteger, nullable=False),
-    Column("cache_read", BigInteger, nullable=False),
-    Column("cache_write", BigInteger, nullable=False),
-    Column("output", BigInteger, nullable=False),
+    Column("input_uncached", BigInteger, nullable=True),
+    Column("cache_read", BigInteger, nullable=True),
+    Column("cache_write", BigInteger, nullable=True),
+    Column("output", BigInteger, nullable=True),
     Column("reasoning", BigInteger, nullable=True),
+    Column(
+        "missing_categories",
+        ARRAY(String(20)),
+        nullable=False,
+        server_default=text("'{}'::varchar[]"),
+    ),
     Column("provider_reported_cost", AMOUNT, nullable=True),
+    Column("provider_reported_currency", String(3), nullable=True),
     Column("producer_rate_version", String(200), nullable=True),
     Column("producer_estimated_cost", AMOUNT, nullable=True),
     Column("basis", String(20), nullable=False),
@@ -169,6 +176,7 @@ backfills = Table(
     Column("from_at", DateTime(timezone=True), nullable=False),
     Column("until_at", DateTime(timezone=True), nullable=False),
     Column("status", String(12), nullable=False),
+    Column("mode", String(12), nullable=False, server_default="incremental"),
     Column("sources", JSONB, nullable=False, server_default=text("'[]'::jsonb")),
     Column("inserted", Integer, nullable=False, server_default="0"),
     Column("duplicates", Integer, nullable=False, server_default="0"),
@@ -181,6 +189,7 @@ backfills = Table(
         "status IN ('queued', 'running', 'completed', 'partial', 'failed', 'cancelled')",
         name="ck_backfills_status",
     ),
+    CheckConstraint("mode IN ('incremental', 'full')", name="ck_backfills_mode"),
     Index("ix_backfills_queue", "status", "created_at"),
     Index("ix_backfills_tenant", "tenant_id", "created_at"),
 )
@@ -248,4 +257,18 @@ dead_letters = Table(
     Column("event_ref", String(120), nullable=False),
     Column("reason", String(120), nullable=False),
     Column("failed_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+)
+
+export_checkpoints = Table(
+    "export_checkpoints",
+    metadata,
+    Column("tenant_id", Uuid, primary_key=True),
+    Column("source", String(40), primary_key=True),
+    Column("backfill_id", Uuid, primary_key=True),
+    Column("from_at", DateTime(timezone=True), nullable=False),
+    Column("until_at", DateTime(timezone=True), nullable=False),
+    Column("boundary", String(19), nullable=False),
+    Column("as_of", DateTime(timezone=True), nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Index("ix_export_checkpoints_lookup", "tenant_id", "source", "created_at"),
 )

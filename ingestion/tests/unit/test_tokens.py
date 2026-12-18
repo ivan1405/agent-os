@@ -23,21 +23,30 @@ def test_counter_rejects_values_that_are_not_counts(raw: object) -> None:
         counter(raw)
 
 
-def test_missing_categories_are_reported_and_block_publication() -> None:
+def test_missing_categories_are_published_as_null_not_zero() -> None:
     tokens = TokenCounts(input_uncached=6, cache_read=None, cache_write=None, output=15)
     assert tokens.missing == ["cache_read", "cache_write"]
     assert tokens.complete is False
-    with pytest.raises(ValueError, match="incomplete"):
-        tokens.event_payload()
+    assert tokens.missing_categories == ["cache_read", "cache_write", "reasoning"]
+    assert tokens.event_payload() == {
+        "input_uncached": 6,
+        "cache_read": None,
+        "cache_write": None,
+        "output": 15,
+        "reasoning": None,
+    }
 
 
-def test_event_payload_keeps_zero_counts_and_includes_reasoning_only_when_reported() -> None:
-    assert TokenCounts(0, 0, 0, 0).event_payload() == {
+def test_event_payload_keeps_zero_counts_and_reported_reasoning() -> None:
+    zeros = TokenCounts(0, 0, 0, 0)
+    assert zeros.event_payload() == {
         "input_uncached": 0,
         "cache_read": 0,
         "cache_write": 0,
         "output": 0,
+        "reasoning": None,
     }
+    assert (zeros.complete, zeros.missing_categories) == (True, ["reasoning"])
     assert TokenCounts(1000, 200, 0, 300, 120).event_payload() == {
         "input_uncached": 1000,
         "cache_read": 200,
@@ -45,6 +54,7 @@ def test_event_payload_keeps_zero_counts_and_includes_reasoning_only_when_report
         "output": 300,
         "reasoning": 120,
     }
+    assert TokenCounts(1000, 200, 0, 300, 120).missing_categories == []
 
 
 def test_inclusive_input_is_split_into_uncached_part() -> None:

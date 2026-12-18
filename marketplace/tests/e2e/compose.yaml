@@ -1,0 +1,34 @@
+# Workstream B end-to-end stack: real infrastructure, registry and marketplace images; identity and
+# licensing are test stubs (stubs.py) until those modules land. Run with ./run.sh.
+name: agentos-e2e-b
+
+include:
+  - path: [../../../compose.yaml, ./infrastructure.override.yaml]
+  - ../../../registry/compose.yaml
+  - ../../compose.yaml
+
+x-tools: &tools
+  image: agentos/marketplace:${AGENTOS_TAG:-dev}
+  volumes:
+    - ${E2E_DIR:?run ./run.sh}:/e2e:ro
+
+services:
+  identity:
+    <<: *tools
+    entrypoint: ["python", "/e2e/stubs.py", "identity"]
+    healthcheck: &live
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/live', timeout=2)"]
+      interval: 2s
+      retries: 30
+
+  licensing:
+    <<: *tools
+    entrypoint: ["python", "/e2e/stubs.py", "licensing"]
+    healthcheck: *live
+
+  acceptance:
+    <<: *tools
+    profiles: [e2e]
+    entrypoint: ["python", "/e2e/acceptance.py"]
+    environment:
+      E2E_RUN: ${E2E_RUN:-local}

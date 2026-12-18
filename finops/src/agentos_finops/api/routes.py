@@ -162,6 +162,7 @@ def _group_out(group: costs.CostGroup) -> CostGroupOut:
         estimated_records=group.estimated_records,
         provider_reported_records=group.provider_reported_records,
         missing_rate_records=group.missing_rate_records,
+        missing_token_records=group.missing_token_records,
         costs=[
             CurrencyCost(
                 currency=currency,
@@ -213,6 +214,7 @@ def _line_out(row: Row[Any]) -> dict[str, Any]:
         "price_version_id": row.price_version_id,
         "components": dict(row.components),
         "unpriced_reason": row.unpriced_reason,
+        "missing_categories": list(row.missing_categories),
         "provider_reported_cost": _amount(row.provider_reported_cost),
         "producer_rate_version": row.producer_rate_version,
         "producer_estimated_cost": _amount(row.producer_estimated_cost),
@@ -418,6 +420,7 @@ def _budget_out(row: Row[Any], status: budgets.BudgetStatus) -> BudgetOut:
             utilization_percent=format_decimal(status.utilization_percent),
             crossed_thresholds=status.crossed_thresholds,
             missing_rate_records=status.missing_rate_records,
+            missing_token_records=status.missing_token_records,
             other_currency_records=status.other_currency_records,
             warnings=[
                 BudgetWarningOut(
@@ -673,6 +676,7 @@ def _backfill_out(row: Row[Any]) -> BackfillOut:
             "status": row.status,
             "from": row.from_at,
             "until": row.until_at,
+            "mode": row.mode,
             "requested_by": row.requested_by,
             "sources": row.sources,
             "inserted": row.inserted,
@@ -706,6 +710,7 @@ async def request_backfill(
                 actor=principal.user_id,
                 from_at=start,
                 until_at=end,
+                mode=body.mode,
                 now=now,
             )
     except backfill.BackfillConflictError as exc:

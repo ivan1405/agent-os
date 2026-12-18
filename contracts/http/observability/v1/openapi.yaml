@@ -889,6 +889,19 @@ paths:
             maxLength: 300
           - type: 'null'
           title: Session Id
+      - name: telemetry
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - enum:
+            - complete
+            - incomplete
+            type: string
+          - type: 'null'
+          description: 'incomplete: records missing a billable token category'
+          title: Telemetry
+        description: 'incomplete: records missing a billable token category'
       - name: limit
         in: query
         required: false
@@ -1180,6 +1193,15 @@ components:
           type: string
           format: date-time
           title: Until
+        mode:
+          type: string
+          enum:
+          - incremental
+          - full
+          title: Mode
+          description: incremental resumes after the last complete export of a window
+            that contains this one (since_boundary); full re-reads the whole window
+          default: incremental
       type: object
       required:
       - from
@@ -1207,6 +1229,12 @@ components:
           title: Status
         window:
           $ref: '#/components/schemas/Window'
+        mode:
+          type: string
+          enum:
+          - incremental
+          - full
+          title: Mode
         requested_by:
           type: string
           format: uuid
@@ -1252,6 +1280,7 @@ components:
       - id
       - status
       - window
+      - mode
       - requested_by
       - inserted
       - duplicates
@@ -1457,16 +1486,24 @@ components:
     RecordTokens:
       properties:
         input_uncached:
-          type: integer
+          anyOf:
+          - type: integer
+          - type: 'null'
           title: Input Uncached
         cache_read:
-          type: integer
+          anyOf:
+          - type: integer
+          - type: 'null'
           title: Cache Read
         cache_write:
-          type: integer
+          anyOf:
+          - type: integer
+          - type: 'null'
           title: Cache Write
         output:
-          type: integer
+          anyOf:
+          - type: integer
+          - type: 'null'
           title: Output
         reasoning:
           anyOf:
@@ -1481,6 +1518,8 @@ components:
       - output
       - reasoning
       title: RecordTokens
+      description: 'Null: the source did not report the category (usage.recorded.v1
+        1.1); never zero.'
     RunDetail:
       properties:
         run_id:
@@ -1547,6 +1586,8 @@ components:
           - complete
           - incomplete
           title: Telemetry
+          description: incomplete while reported usage is missing or a linked usage
+            record lacks token categories.
       type: object
       required:
       - run_id
@@ -1750,7 +1791,7 @@ components:
           - incomplete
           title: Telemetry
           description: incomplete while fewer usage records arrived than the import
-            reported.
+            reported or a linked usage record lacks token categories.
       type: object
       required:
       - session_id
@@ -2104,6 +2145,18 @@ components:
           title: Simulated
         tokens:
           $ref: '#/components/schemas/RecordTokens'
+        missing_categories:
+          items:
+            type: string
+          type: array
+          title: Missing Categories
+        telemetry:
+          type: string
+          enum:
+          - complete
+          - incomplete
+          title: Telemetry
+          description: incomplete when a billable token category was not reported.
         pricing_status:
           type: string
           title: Pricing Status
@@ -2127,6 +2180,8 @@ components:
       - session_id
       - simulated
       - tokens
+      - missing_categories
+      - telemetry
       - pricing_status
       - ingested_via
       title: UsageRecordOut
@@ -2138,12 +2193,18 @@ components:
         simulated_records:
           type: integer
           title: Simulated Records
+        incomplete_records:
+          type: integer
+          title: Incomplete Records
+          description: Records missing at least one token category (null, not zero);
+            token totals sum reported counts only.
         tokens:
           $ref: '#/components/schemas/TokenTotals'
       type: object
       required:
       - records
       - simulated_records
+      - incomplete_records
       - tokens
       title: UsageTotalsOut
     Window:

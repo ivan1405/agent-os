@@ -13,7 +13,14 @@ from agentos_tests.topology import included, module_services
 
 pytestmark = [pytest.mark.slow, pytest.mark.requires_stack]
 MODULES = load_modules()
-RESTARTABLE = ["nats", *(module.id for module in included(MODULES))]
+# (service, profiles that enable it): optional modules boot with their own profile.
+RESTARTABLE = [
+    ("nats", ()),
+    *(
+        (module.id, () if module.manifest["kind"] == "core" else (str(module.manifest["profile"]),))
+        for module in included(MODULES)
+    ),
+]
 
 PROBE = """
 import json, psycopg
@@ -52,12 +59,17 @@ def test_progressive_release_adds_finops_without_touching_the_running_stack(
     assert "finops" in after
 
 
-@pytest.mark.parametrize("service", each(RESTARTABLE, str, "no restartable service"))
-def test_one_service_restarts_alone(stack: Callable[..., ComposeProject], service: str) -> None:
+@pytest.mark.parametrize(
+    "target", each(RESTARTABLE, lambda item: item[0], "no restartable service")
+)
+def test_one_service_restarts_alone(
+    stack: Callable[..., ComposeProject], target: tuple[str, tuple[str, ...]]
+) -> None:
+    service, profiles = target
     project = stack()
-    project.up()
+    project.up(profiles)
     before = project.started_at()
-    project.up(services=(service,), no_deps=True, force_recreate=True)
+    project.up(profiles, services=(service,), no_deps=True, force_recreate=True)
     after = project.started_at()
     assert after[service][0] != before[service][0], f"{service} got a new container"
     unrelated = sorted(set(before) - {service})

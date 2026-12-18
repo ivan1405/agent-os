@@ -1470,6 +1470,15 @@ components:
           type: string
           format: date-time
           title: Until
+        mode:
+          type: string
+          enum:
+          - incremental
+          - full
+          title: Mode
+          description: incremental resumes after the last complete export of a window
+            that contains this one (since_boundary); full re-reads the whole window
+          default: incremental
       additionalProperties: false
       type: object
       required:
@@ -1511,6 +1520,12 @@ components:
           type: string
           format: date-time
           title: Until
+        mode:
+          type: string
+          enum:
+          - incremental
+          - full
+          title: Mode
         requested_by:
           type: string
           format: uuid
@@ -1556,6 +1571,7 @@ components:
       - status
       - from
       - until
+      - mode
       - requested_by
       - sources
       - inserted
@@ -1598,18 +1614,43 @@ components:
         outside_window:
           type: integer
           title: Outside Window
+        since_boundary:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Since Boundary
+          description: Boundary of the previous export this incremental pull resumed
+        boundary:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Boundary
+          description: Snapshot boundary of this export (highest sequence included)
         snapshot_at:
           anyOf:
           - type: string
             format: date-time
           - type: 'null'
           title: Snapshot At
+          description: When the source fixed the snapshot
+        coverage_complete:
+          anyOf:
+          - type: boolean
+          - type: 'null'
+          title: Coverage Complete
+        coverage_reasons:
+          items:
+            type: string
+          type: array
+          title: Coverage Reasons
+          description: Distinct reasons the source reported incomplete coverage
         available_from:
           anyOf:
           - type: string
             format: date-time
           - type: 'null'
           title: Available From
+          description: 'Deprecated, always null: coverage reports gaps instead'
         error:
           anyOf:
           - type: string
@@ -1626,7 +1667,6 @@ components:
       - rejected
       - outside_window
       - snapshot_at
-      - available_from
       - error
       title: BackfillSourceOut
     BreakdownOut:
@@ -1877,6 +1917,9 @@ components:
         missing_rate_records:
           type: integer
           title: Missing Rate Records
+        missing_token_records:
+          type: integer
+          title: Missing Token Records
         other_currency_records:
           type: integer
           title: Other Currency Records
@@ -1893,6 +1936,7 @@ components:
       - utilization_percent
       - crossed_thresholds
       - missing_rate_records
+      - missing_token_records
       - other_currency_records
       - warnings
       title: BudgetStatusOut
@@ -1934,6 +1978,9 @@ components:
         missing_rate_records:
           type: integer
           title: Missing Rate Records
+        missing_token_records:
+          type: integer
+          title: Missing Token Records
         costs:
           items:
             $ref: '#/components/schemas/CurrencyCost'
@@ -1948,6 +1995,7 @@ components:
       - estimated_records
       - provider_reported_records
       - missing_rate_records
+      - missing_token_records
       - costs
       - tokens
       title: CostGroupOut
@@ -2043,6 +2091,13 @@ components:
           - type: string
           - type: 'null'
           title: Unpriced Reason
+          description: missing_tokens:<categories>, no_price_version or no_rate:<category>
+        missing_categories:
+          items:
+            type: string
+          type: array
+          title: Missing Categories
+          description: Token categories the source did not report (null, not zero)
         provider_reported_cost:
           anyOf:
           - type: string
@@ -2110,6 +2165,7 @@ components:
       - price_version_id
       - components
       - unpriced_reason
+      - missing_categories
       - provider_reported_cost
       - producer_rate_version
       - producer_estimated_cost
@@ -2211,6 +2267,13 @@ components:
           - type: string
           - type: 'null'
           title: Unpriced Reason
+          description: missing_tokens:<categories>, no_price_version or no_rate:<category>
+        missing_categories:
+          items:
+            type: string
+          type: array
+          title: Missing Categories
+          description: Token categories the source did not report (null, not zero)
         provider_reported_cost:
           anyOf:
           - type: string
@@ -2273,6 +2336,7 @@ components:
       - price_version_id
       - components
       - unpriced_reason
+      - missing_categories
       - provider_reported_cost
       - producer_rate_version
       - producer_estimated_cost
@@ -2551,16 +2615,24 @@ components:
     LineTokens:
       properties:
         input_uncached:
-          type: integer
+          anyOf:
+          - type: integer
+          - type: 'null'
           title: Input Uncached
         cache_read:
-          type: integer
+          anyOf:
+          - type: integer
+          - type: 'null'
           title: Cache Read
         cache_write:
-          type: integer
+          anyOf:
+          - type: integer
+          - type: 'null'
           title: Cache Write
         output:
-          type: integer
+          anyOf:
+          - type: integer
+          - type: 'null'
           title: Output
         reasoning:
           anyOf:
@@ -2575,6 +2647,8 @@ components:
       - output
       - reasoning
       title: LineTokens
+      description: 'Null: the source did not report the category (usage.recorded.v1
+        1.1); never zero.'
     PriceVersionIn:
       properties:
         provider:

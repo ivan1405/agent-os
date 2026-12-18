@@ -1,0 +1,67 @@
+[project]
+name = "agentos-licensing"
+version = "0.1.0"
+description = "Agent OS licensing: plans, tenant module grants, entitlement decisions and license audit."
+requires-python = ">=3.13"
+dependencies = [
+    "agentos-auth",
+    "agentos-messaging[sqlalchemy]",
+    "agentos-service-kit",
+    "alembic>=1.14,<2",
+    "fastapi>=0.115,<1",
+    "httpx>=0.28,<1",
+    "psycopg[binary]>=3.2,<4",
+    "pydantic>=2.9,<3",
+    "pyjwt[crypto]>=2.10,<3",
+    "pyyaml>=6,<7",
+    "sqlalchemy[asyncio]>=2.0.36,<3",
+    "uvicorn>=0.32,<1",
+]
+
+[project.scripts]
+agentos-licensing = "agentos_licensing.cli:main"
+
+[tool.uv.sources]
+agentos-auth = { path = "../packages/auth" }
+agentos-service-kit = { path = "../packages/service-kit" }
+agentos-messaging = { path = "../packages/messaging" }
+
+[build-system]
+requires = ["uv_build>=0.13,<0.14"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "jsonschema>=4.23",
+    "nats-py>=2.9,<3",
+    "mypy>=1.13",
+    "pytest>=8.3",
+    "pytest-asyncio>=0.25",
+    "ruff>=0.8",
+    "types-jsonschema>=4.23",
+    "types-pyyaml>=6",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "S", "ASYNC", "RUF"]
+ignore = ["S101", "E501", "B008"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S105", "S106", "S603", "S607"]
+
+[tool.mypy]
+strict = true
+python_version = "3.13"
+
+[[tool.mypy.overrides]]
+module = ["nats.*"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+markers = ["integration: needs PostgreSQL 17 (AGENTOS_TEST_DATABASE_URL or Docker) and Docker for NATS 2.11"]
