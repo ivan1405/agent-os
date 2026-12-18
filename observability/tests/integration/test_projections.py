@@ -840,3 +840,53 @@ async def test_incremental_backfill_resumes_after_the_last_export_boundary(
         [("ingestion", "incomplete", "2", "2", 0, 0)],
     )
     assert gap["sources"][0]["coverage_reasons"] == ["last_import_failed"]
+
+
+async def test_a_source_the_tenant_is_not_licensed_for_does_not_make_the_backfill_partial(
+    api: httpx.AsyncClient,
+    projector: Projector,
+    engine: AsyncEngine,
+    gate: EntitlementGate,
+    headers: Callable[..., dict[str, str]],
+    licensing: FakeLicensing,
+    clock: list[datetime],
+) -> None:
+    window = {"from": "2026-12-01T00:00:00Z", "until": "2026-12-18T00:00:00Z"}
+    codex: dict[str, Any] = {
+        "kind": "codex",
+        "session_id": "codex:sess-1",
+        "agent_id": None,
+        "provider": "openai",
+        "model": "gpt-5",
+    }
+    licensing.statuses[TENANT_A] = "none"
+    assert await projector.handle(usage_event(usage_id="codex:sess-1:m-1", **codex)) == "skipped"
+    licensing.statuses[TENANT_A] = "active"
+    runtime = FakeExport("runtime", not_licensed=True)
+    ingestion = FakeExport("ingestion", {TENANT_A: [usage_data("codex:sess-1:m-1", **codex)]})
+    runner = BackfillRunner(engine, gate, [runtime, ingestion], lambda: clock[0])
+
+    async def backfill() -> dict[str, Any]:
+        created = await api.post(f"{BASE}/backfills", headers=headers(), json=window)
+        assert created.status_code == 201, created.text
+        assert await runner.run_pending() == 1
+        return await get(api, f"/backfills/{created.json()['id']}", headers())
+
+    def sources(job: dict[str, Any]) -> list[tuple[Any, ...]]:
+        return [
+            (s["source"], s["status"], s["error"], s["coverage_reasons"]) for s in job["sources"]
+        ]
+
+    job = await backfill()
+    assert (job["status"], job["error_code"], job["inserted"]) == ("completed", None, 1)
+    assert sources(job) == [
+        ("runtime", "not_licensed", "module_not_licensed", ["source_not_licensed:runtime"]),
+        ("ingestion", "completed", None, []),
+    ]
+    coverage = await get(api, "/coverage", headers(), **window)
+    assert [(s["stream"], s["recovered_by"]) for s in coverage["skipped"]] == [("usage", job["id"])]
+
+    runtime.not_licensed, runtime.fail = False, "http_503"
+    outage = await backfill()
+    assert (outage["status"], outage["error_code"]) == ("partial", "incomplete_coverage")
+    assert sources(outage)[0] == ("runtime", "unavailable", "http_503", [])

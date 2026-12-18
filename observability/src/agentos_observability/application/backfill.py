@@ -19,7 +19,11 @@ from pydantic import ValidationError
 from sqlalchemy import Row, func, select, update
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
-from agentos_observability.adapters.exports import SourceUnavailableError, UsageExportSource
+from agentos_observability.adapters.exports import (
+    SourceNotLicensedError,
+    SourceUnavailableError,
+    UsageExportSource,
+)
 from agentos_observability.adapters.licensing import LicenseGate, LicensingUnavailableError
 from agentos_observability.adapters.tables import backfills, export_checkpoints, skipped_periods
 from agentos_observability.application.projections import store_usage
@@ -230,13 +234,20 @@ class BackfillRunner:
                         )
                     else:
                         result.status = "incomplete"
+            except SourceNotLicensedError:
+                result.status = "not_licensed"
+                result.error = "module_not_licensed"
+                result.coverage_reasons = [f"source_not_licensed:{source.name}"]
             except SourceUnavailableError as exc:
                 result.status = "unavailable"
                 result.error = str(exc)
         if stopped:
             status = "cancelled" if stopped == "module_not_licensed" else "failed"
             return await self._finish(backfill_id, status, results, stopped)
-        if all(result.status == "completed" for result in results):
+        # A source the tenant is not licensed for has nothing this tenant may read: it does not
+        # keep the job from completing. Outages (5xx, timeouts, other 403s) do.
+        readable = [result for result in results if result.status != "not_licensed"]
+        if all(result.status == "completed" for result in readable):
             async with self._engine.begin() as conn:
                 await conn.execute(
                     update(skipped_periods)
@@ -250,7 +261,7 @@ class BackfillRunner:
                     .values(recovered_by=backfill_id, recovered_at=self._clock())
                 )
             return await self._finish(backfill_id, "completed", results)
-        if any(result.status in ("completed", "incomplete") for result in results):
+        if any(result.status in ("completed", "incomplete") for result in readable):
             return await self._finish(backfill_id, "partial", results, "incomplete_coverage")
         return await self._finish(backfill_id, "failed", results, "sources_unavailable")
 

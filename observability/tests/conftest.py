@@ -31,7 +31,12 @@ from sqlalchemy import create_engine, make_url, text
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from agentos_observability.adapters.cursor import CursorCodec
-from agentos_observability.adapters.exports import ExportPage, SourceUnavailableError, parse_page
+from agentos_observability.adapters.exports import (
+    ExportPage,
+    SourceNotLicensedError,
+    SourceUnavailableError,
+    parse_page,
+)
 from agentos_observability.adapters.licensing import EntitlementGate
 from agentos_observability.adapters.tables import metadata
 from agentos_observability.api.container import Container
@@ -284,12 +289,14 @@ class FakeExport:
         page_size: int = 2,
         complete: bool = True,
         fail: str | None = None,
+        not_licensed: bool = False,
     ) -> None:
         self.name = name
         self.records = records or {}
         self.page_size = page_size
         self.complete = complete
         self.fail = fail
+        self.not_licensed = not_licensed
         self.requests: list[tuple[UUID, datetime, datetime, str | None]] = []
         self._validator = Draft202012Validator(usage_page_schema(allow_native=True))
 
@@ -301,6 +308,8 @@ class FakeExport:
         since_boundary: str | None = None,
     ) -> AsyncIterator[ExportPage]:
         self.requests.append((tenant_id, from_at, until_at, since_boundary))
+        if self.not_licensed:
+            raise SourceNotLicensedError("module_not_licensed")
         if self.fail:
             raise SourceUnavailableError(self.fail)
         records = self.records.get(tenant_id, [])
