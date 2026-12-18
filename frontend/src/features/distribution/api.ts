@@ -1,42 +1,101 @@
-/** Distribution API. Provisional until contracts/http/distribution/v1/openapi.yaml is published. */
+/** Distribution API on contracts/http/distribution/v1 (generated types). */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { Tone } from "@/components/ui/Badge";
 import { api } from "@/lib/api/client";
+import type { distribution } from "@/lib/api/generated";
 import { useTenantKey } from "@/lib/api/queryKeys";
-import type { ChannelKind } from "@/features/registry/api";
+import type { Page } from "@/lib/api/types";
 
-export interface Publication {
-  id: string;
-  agent_id: string;
-  agent_name: string;
-  version: string;
-  status: "live" | "pending_approval" | "failed";
-  published_at: string;
-  published_by: string;
-}
+type D = distribution.components["schemas"];
+export type Channel = D["ChannelOut"];
+export type ChannelDetail = D["ChannelDetailOut"];
+export type ChannelType = Channel["type"];
+export type ChannelProfile = D["ChannelTypeOut"];
+export type ChannelCreate = D["ChannelCreate"];
+export type ChannelUpdate = D["ChannelUpdate"];
+export type ChannelState = Channel["state"];
+export type SetupStatus = Channel["setup_status"];
+export type Evidence = D["EvidenceOut"];
+export type EvidenceResult = D["ChannelEvidenceOut"];
+export type Endpoint = D["EndpointOut"];
+export type Credential = D["CredentialOut"];
+export type IssuedCredential = D["IssuedCredentialOut"];
+export type CredentialCreate = D["CredentialCreate"];
 
-export interface Channel {
-  id: string;
-  kind: ChannelKind;
-  name: string;
-  description: string;
-  status: "connected" | "needs_setup" | "error";
-  publications: number;
-  last_published_at: string | null;
-  error: string | null;
-}
+export const CHANNEL_TYPE_LABEL: Record<ChannelType, string> = {
+  chatgpt: "ChatGPT",
+  claude: "Claude",
+  copilot: "Microsoft 365 Copilot",
+  mcp: "MCP client",
+};
 
-export interface ChannelDetail extends Channel {
-  setup: { title: string; body: string; done: boolean }[];
-  publications_list: Publication[];
-  /** Present for the MCP channel: how clients connect to Agent OS's MCP endpoint. */
-  mcp: { path: string; transport: string; auth: string; tools: string[] } | null;
-}
+export const SETUP_STEPS: SetupStatus[] = [
+  "configured",
+  "locally_verified",
+  "externally_verified",
+  "published",
+];
 
-export function useChannels() {
+export const SETUP_LABEL: Record<SetupStatus, string> = {
+  configured: "Configured",
+  locally_verified: "Verified locally",
+  externally_verified: "Verified externally",
+  published: "Published",
+};
+
+export const SETUP_TONE: Record<SetupStatus, Tone> = {
+  configured: "neutral",
+  locally_verified: "accent",
+  externally_verified: "accent",
+  published: "ok",
+};
+
+export const STATE_LABEL: Record<ChannelState, string> = {
+  active: "Active",
+  disabled: "Disabled",
+  revoked: "Revoked",
+};
+
+export const STATE_TONE: Record<ChannelState, Tone> = {
+  active: "ok",
+  disabled: "warn",
+  revoked: "bad",
+};
+
+export const EVIDENCE_LABEL: Record<Evidence["kind"], string> = {
+  local_connection_test: "Local connection test",
+  external_connection_test: "External connection test",
+  publication_record: "Publication record",
+};
+
+export function useChannelTypes() {
   const key = useTenantKey();
   return useQuery({
-    queryKey: key("distribution", "channels"),
-    queryFn: ({ signal }) => api<{ items: Channel[] }>("/api/v1/channels", { signal }),
+    queryKey: key("distribution", "channel-types"),
+    queryFn: ({ signal }) =>
+      api<ChannelProfile[]>("/api/v1/distribution/channel-types", { signal }),
+    staleTime: 5 * 60_000,
+  });
+}
+
+export function useEndpoint() {
+  const key = useTenantKey();
+  return useQuery({
+    queryKey: key("distribution", "endpoint"),
+    queryFn: ({ signal }) => api<Endpoint>("/api/v1/distribution/endpoint", { signal }),
+    staleTime: 5 * 60_000,
+  });
+}
+
+export function useChannels(agentId?: string) {
+  const key = useTenantKey();
+  return useQuery({
+    queryKey: key("distribution", "channels", agentId ?? null),
+    queryFn: ({ signal }) =>
+      api<Page<Channel>>("/api/v1/distribution/channels", {
+        query: { agent_id: agentId || undefined, limit: 100 },
+        signal,
+      }),
   });
 }
 
@@ -45,22 +104,77 @@ export function useChannel(channelId: string) {
   return useQuery({
     queryKey: key("distribution", "channel", channelId),
     queryFn: ({ signal }) =>
-      api<ChannelDetail>(`/api/v1/channels/${encodeURIComponent(channelId)}`, { signal }),
+      api<ChannelDetail>(`/api/v1/distribution/channels/${encodeURIComponent(channelId)}`, {
+        signal,
+      }),
   });
 }
 
-export function usePublish(channelId: string) {
+function useDistributionMutation<TVars, TResult>(fn: (vars: TVars) => Promise<TResult>) {
   const key = useTenantKey();
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (body: { agent_id: string; version: string }) =>
-      api<Publication>(`/api/v1/channels/${encodeURIComponent(channelId)}/publications`, {
-        method: "POST",
-        body,
-      }),
-    onSuccess: () => {
-      void client.invalidateQueries({ queryKey: key("distribution") });
-      void client.invalidateQueries({ queryKey: key("governance") });
-    },
+    mutationFn: fn,
+    onSuccess: () => client.invalidateQueries({ queryKey: key("distribution") }),
   });
+}
+
+const channelPath = (id: string, action = "") =>
+  `/api/v1/distribution/channels/${encodeURIComponent(id)}${action ? `/${action}` : ""}`;
+
+export function useCreateChannel() {
+  return useDistributionMutation((body: ChannelCreate) =>
+    api<Channel>("/api/v1/distribution/channels", { method: "POST", body }),
+  );
+}
+
+export function useUpdateChannel(channelId: string) {
+  return useDistributionMutation((body: ChannelUpdate) =>
+    api<Channel>(channelPath(channelId), { method: "PATCH", body }),
+  );
+}
+
+export function useTestChannel(channelId: string) {
+  return useDistributionMutation((target: "local" | "external") =>
+    api<EvidenceResult>(channelPath(channelId, "tests"), { method: "POST", body: { target } }),
+  );
+}
+
+export function useRecordPublication(channelId: string) {
+  return useDistributionMutation((reference_url: string) =>
+    api<EvidenceResult>(channelPath(channelId, "publication"), {
+      method: "POST",
+      body: { reference_url },
+    }),
+  );
+}
+
+export function useChannelState(channelId: string) {
+  return useDistributionMutation((action: "disable" | "enable" | "revoke") =>
+    api<Channel>(channelPath(channelId, action), { method: "POST" }),
+  );
+}
+
+export function useCredentials(enabled = true) {
+  const key = useTenantKey();
+  return useQuery({
+    queryKey: key("distribution", "credentials"),
+    queryFn: ({ signal }) =>
+      api<Page<Credential>>("/api/v1/distribution/credentials", { query: { limit: 100 }, signal }),
+    enabled,
+  });
+}
+
+export function useIssueCredential() {
+  return useDistributionMutation((body: CredentialCreate) =>
+    api<IssuedCredential>("/api/v1/distribution/credentials", { method: "POST", body }),
+  );
+}
+
+export function useRevokeCredential() {
+  return useDistributionMutation((credentialId: string) =>
+    api<Credential>(`/api/v1/distribution/credentials/${encodeURIComponent(credentialId)}/revoke`, {
+      method: "POST",
+    }),
+  );
 }
