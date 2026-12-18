@@ -1,20 +1,21 @@
-import { ChevronDown, Power, RefreshCw, RotateCcw } from "lucide-react";
-import { useState } from "react";
+import { ChevronDown, Plus, Power, RefreshCw, RotateCcw } from "lucide-react";
+import { useState, type FormEvent } from "react";
 import { Link } from "react-router";
 import { PageFrame } from "@/app/shell/PageFrame";
 import { StatusPill } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
-import { Select } from "@/components/ui/Form";
+import { Dialog } from "@/components/ui/Dialog";
+import { Field, Select, TextInput } from "@/components/ui/Form";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Pagination } from "@/components/ui/Pagination";
 import { Panel, PanelHeader } from "@/components/ui/Panel";
 import { ProgressBar } from "@/components/ui/Progress";
 import { QueryView } from "@/components/ui/QueryView";
-import { EmptyState, LoadingState } from "@/components/ui/States";
+import { EmptyState, InlineNotice, LoadingState } from "@/components/ui/States";
 import { Table, TD, TH, TR } from "@/components/ui/Table";
 import { Tabs } from "@/components/ui/Tabs";
 import { useToast } from "@/components/ui/Toast";
-import { errorMessage } from "@/lib/api/errors";
+import { errorMessage, fieldErrors } from "@/lib/api/errors";
 import { useCan } from "@/lib/capabilities/CapabilitiesProvider";
 import { formatCount, formatDateTime, formatRelative } from "@/lib/format";
 import { useCursor, useSearchState } from "@/lib/hooks/useSearchState";
@@ -25,9 +26,11 @@ import {
   SOURCE_KIND_LABEL,
   SOURCE_STATE,
   isBusy,
+  useCreateSource,
   useIngestedSessions,
   useProjects,
   useQuarantine,
+  useRoots,
   useSetProjectMapping,
   useSources,
   useStartImport,
@@ -42,12 +45,19 @@ type Names = Map<string, string> | undefined;
 export function IngestionPage() {
   const sources = useSources();
   const canRun = useCan("ingestion.imports.run");
+  const canManage = useCan("ingestion.sources.manage");
   const names = useAgentNames(useCan("registry.agents.read"));
   const start = useStartImport();
   const toast = useToast();
+  const [adding, setAdding] = useState(false);
   const items = sources.data?.items ?? [];
   const busy = items.some(isBusy);
   const ready = items.filter((s) => s.enabled && s.kind !== "normalized_batch" && !isBusy(s));
+  const addButton = canManage ? (
+    <Button icon={<Plus aria-hidden="true" />} onClick={() => setAdding(true)}>
+      Add source
+    </Button>
+  ) : null;
 
   return (
     <PageFrame title="Ingestion">
@@ -55,25 +65,28 @@ export function IngestionPage() {
         title="Ingestion"
         description="Imports Claude Code and Codex sessions from this machine, read-only. Prompts and raw file paths are never stored."
         actions={
-          canRun && sources.data ? (
-            <Button
-              variant="primary"
-              icon={<RefreshCw aria-hidden="true" />}
-              loading={start.isPending || busy}
-              disabled={!ready.length && !busy}
-              onClick={async () => {
-                try {
-                  for (const s of ready)
-                    await start.mutateAsync({ sourceId: s.id, mode: "incremental" });
-                  toast.success("Import started for all enabled sources.");
-                } catch (e) {
-                  toast.error(errorMessage(e));
-                }
-              }}
-            >
-              {busy ? "Importing…" : "Import now"}
-            </Button>
-          ) : null
+          <div className="flex flex-wrap gap-2">
+            {addButton}
+            {canRun && items.length ? (
+              <Button
+                variant="primary"
+                icon={<RefreshCw aria-hidden="true" />}
+                loading={start.isPending || busy}
+                disabled={!ready.length && !busy}
+                onClick={async () => {
+                  try {
+                    for (const s of ready)
+                      await start.mutateAsync({ sourceId: s.id, mode: "incremental" });
+                    toast.success("Import started for all enabled sources.");
+                  } catch (e) {
+                    toast.error(errorMessage(e));
+                  }
+                }}
+              >
+                {busy ? "Importing…" : "Import now"}
+              </Button>
+            ) : null}
+          </div>
         }
       />
       <QueryView
@@ -83,9 +96,10 @@ export function IngestionPage() {
         isEmpty={(d) => d.items.length === 0}
         empty={
           <Panel>
-            <EmptyState title="No sources configured">
-              Mount a Claude Code or Codex folder into the ingestion service, then add it as a
-              source.
+            <EmptyState title="No sources yet">
+              {canManage
+                ? "Add a Claude Code or Codex folder mounted into the ingestion service, then import it."
+                : "An admin adds Claude Code and Codex folders as sources."}
             </EmptyState>
           </Panel>
         }
@@ -100,7 +114,126 @@ export function IngestionPage() {
       </QueryView>
       <SessionsPanel names={names.data} />
       <ProjectsPanel names={names.data} />
+      {adding ? <AddSourceDialog onClose={() => setAdding(false)} /> : null}
     </PageFrame>
+  );
+}
+
+const POLL_OPTIONS = [
+  { value: "", label: "Off: import on demand" },
+  { value: "300", label: "Every 5 minutes" },
+  { value: "900", label: "Every 15 minutes" },
+  { value: "3600", label: "Every hour" },
+];
+
+function AddSourceDialog({ onClose }: { onClose: () => void }) {
+  const roots = useRoots(true);
+  const create = useCreateSource();
+  const toast = useToast();
+  const [form, setForm] = useState({ root: "", name: "", poll: "" });
+  const errors = fieldErrors(create.error);
+  const available = (roots.data?.items ?? []).filter((r) => r.available);
+  const root = available.find((r) => r.name === form.root) ?? available[0];
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    if (!root) return;
+    create.mutate(
+      {
+        kind: root.kind,
+        name: form.name.trim() || `${SOURCE_KIND_LABEL[root.kind]} · ${root.name}`,
+        enabled: true,
+        root: root.name,
+        poll_interval_seconds: form.poll ? Number(form.poll) : null,
+      },
+      {
+        onSuccess: (s) => {
+          toast.success(`${s.name} added. Import it to read its sessions.`);
+          onClose();
+        },
+      },
+    );
+  };
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => !open && onClose()}
+      title="Add source"
+      description="Folders are mounted read-only into the ingestion service; only mounted folders are listed."
+      footer={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button
+            type="submit"
+            form="source-form"
+            variant="primary"
+            loading={create.isPending}
+            disabled={!root}
+          >
+            Add source
+          </Button>
+        </>
+      }
+    >
+      <form id="source-form" className="flex flex-col gap-4" onSubmit={submit} noValidate>
+        {create.isError && !Object.keys(errors).length ? (
+          <InlineNotice tone="bad">{errorMessage(create.error)}</InlineNotice>
+        ) : null}
+        {roots.isPending ? (
+          <LoadingState rows={2} />
+        ) : !available.length ? (
+          <InlineNotice tone="warn">
+            No Claude Code or Codex folder is mounted. Mount one into the ingestion service first.
+          </InlineNotice>
+        ) : (
+          <>
+            <Field label="Folder" error={errors.root ?? errors.kind}>
+              {(p) => (
+                <Select
+                  {...p}
+                  value={root?.name ?? ""}
+                  onChange={(e) => setForm({ ...form, root: e.target.value })}
+                >
+                  {available.map((r) => (
+                    <option key={r.name} value={r.name}>
+                      {r.name} · {SOURCE_KIND_LABEL[r.kind]}
+                      {r.fixtures ? " (synthetic fixtures)" : ""}
+                    </option>
+                  ))}
+                </Select>
+              )}
+            </Field>
+            <Field
+              label="Name"
+              hint="Optional. Defaults to the tool and folder."
+              error={errors.name}
+            >
+              {(p) => (
+                <TextInput
+                  {...p}
+                  value={form.name}
+                  onChange={(e) => setForm({ ...form, name: e.target.value })}
+                />
+              )}
+            </Field>
+            <Field label="Automatic import" error={errors.poll_interval_seconds}>
+              {(p) => (
+                <Select
+                  {...p}
+                  value={form.poll}
+                  onChange={(e) => setForm({ ...form, poll: e.target.value })}
+                >
+                  {POLL_OPTIONS.map((o) => (
+                    <option key={o.value} value={o.value}>
+                      {o.label}
+                    </option>
+                  ))}
+                </Select>
+              )}
+            </Field>
+          </>
+        )}
+      </form>
+    </Dialog>
   );
 }
 

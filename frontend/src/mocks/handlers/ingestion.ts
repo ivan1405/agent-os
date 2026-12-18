@@ -79,7 +79,8 @@ export const ingestionHandlers = [
     const root = roots(ctx.data).find((r) => r.name === body.root);
     if (body.kind !== "normalized_batch" && (!root || root.kind !== body.kind))
       details.push({ field: "root", issue: "Choose a mounted folder of the same kind." });
-    if (details.length) return errorResponse(422, "validation_failed", "Check the source.", details);
+    if (details.length)
+      return errorResponse(422, "validation_failed", "Check the source.", details);
     const now = iso(Date.now());
     const source: Source = {
       id: crypto.randomUUID(),
@@ -112,7 +113,9 @@ export const ingestionHandlers = [
     if (ctx instanceof Response) return ctx;
     advance(ctx.data);
     const source = findSource(ctx.data, params.id);
-    return source ? HttpResponse.json(source) : errorResponse(404, "not_found", "Source not found.");
+    return source
+      ? HttpResponse.json(source)
+      : errorResponse(404, "not_found", "Source not found.");
   }),
   http.patch(`${API}/ingestion/sources/:id`, async ({ params, request }) => {
     const ctx = await guard("ingestion.sources.manage");

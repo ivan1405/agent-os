@@ -43,8 +43,7 @@ export const SOURCE_STATE: Record<
 
 export const ERROR_ACTION: Record<ActionableError["action"], string> = {
   retry: "Retry the import. Files whose last read failed are read again.",
-  check_mount:
-    "Check that the folder is mounted read-only into the ingestion service, then retry.",
+  check_mount: "Check that the folder is mounted read-only into the ingestion service, then retry.",
   raise_limit: "Ask the platform operator to raise the import limit, then retry.",
   contact_operator: "Contact the platform operator; this needs a fix on the server.",
   renew_license: "Renew the ingestion licence in Licensing, then retry.",
