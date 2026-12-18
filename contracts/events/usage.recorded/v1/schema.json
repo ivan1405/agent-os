@@ -1,0 +1,174 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-os.local/contracts/events/usage.recorded/v1/schema.json",
+  "title": "Model usage recorded",
+  "description": "One priced or unpriced model call, from a native run or an imported session. Consumers deduplicate on usage_id. Cost fields are estimates from the rate card version named in rate_version; actual invoices may differ.",
+  "x-owner": [
+    "runtime",
+    "ingestion"
+  ],
+  "x-consumers": [
+    "observability",
+    "finops"
+  ],
+  "x-subject": "events.usage.recorded.v1",
+  "allOf": [
+    {
+      "$ref": "../../envelope/v1/schema.json"
+    }
+  ],
+  "properties": {
+    "type": {
+      "const": "usage.recorded"
+    },
+    "version": {
+      "const": 1
+    },
+    "data": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "usage_id",
+        "source",
+        "occurred_at",
+        "provider",
+        "model",
+        "tokens",
+        "pricing"
+      ],
+      "properties": {
+        "usage_id": {
+          "type": "string",
+          "description": "Stable idempotency key. Native runs use the run step id; imports use a hash of source, session and message identifiers."
+        },
+        "source": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ],
+          "properties": {
+            "kind": {
+              "enum": [
+                "native",
+                "claude_code",
+                "codex"
+              ]
+            },
+            "run_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "session_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "agent_id": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "uuid"
+            },
+            "agent_version": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 1
+            },
+            "simulated": {
+              "type": "boolean",
+              "default": false
+            }
+          }
+        },
+        "occurred_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "tokens": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "input_uncached",
+            "cache_read",
+            "cache_write",
+            "output"
+          ],
+          "properties": {
+            "input_uncached": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "cache_read": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "cache_write": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "output": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "reasoning": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Subset of output, reported when the provider separates it."
+            }
+          }
+        },
+        "pricing": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "status",
+            "currency"
+          ],
+          "properties": {
+            "status": {
+              "enum": [
+                "priced",
+                "missing_rate",
+                "unpriced"
+              ]
+            },
+            "currency": {
+              "const": "USD"
+            },
+            "rate_version": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "estimated_cost": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^-?[0-9]+(\\.[0-9]{1,12})?$",
+                  "description": "Decimal amount as a string. Never a float."
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
+  }
+}

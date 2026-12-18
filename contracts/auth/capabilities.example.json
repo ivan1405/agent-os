@@ -1,0 +1,10 @@
+{
+  "tenant_id": "0b7d1c3e-5a40-4c5e-9a43-1f0a7c2e9b01",
+  "principal": {"user_id": "a1000000-0000-4000-8000-000000000002", "role": "builder", "platform_operator": false},
+  "generated_at": "2026-12-18T19:30:00Z",
+  "modules": [
+    {"id": "registry", "kind": "core", "available": true, "licensed": true, "actions": ["registry.agent.read", "registry.agent.write"]},
+    {"id": "finops", "kind": "optional", "available": true, "licensed": false, "actions": []},
+    {"id": "evaluations", "kind": "optional", "available": false, "licensed": true, "actions": []}
+  ]
+}

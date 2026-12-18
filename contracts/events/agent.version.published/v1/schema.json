@@ -1,0 +1,62 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-os.local/contracts/events/agent.version.published/v1/schema.json",
+  "title": "Agent version published",
+  "description": "Registry published an immutable agent version. The content digest identifies the exact definition executed by runtime.",
+  "x-owner": "registry",
+  "x-consumers": [
+    "marketplace",
+    "evaluations",
+    "governance",
+    "distribution"
+  ],
+  "x-subject": "events.agent.version.published.v1",
+  "allOf": [
+    {
+      "$ref": "../../envelope/v1/schema.json"
+    }
+  ],
+  "properties": {
+    "type": {
+      "const": "agent.version.published"
+    },
+    "version": {
+      "const": 1
+    },
+    "data": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "agent_id",
+        "version",
+        "digest",
+        "kind",
+        "published_by"
+      ],
+      "properties": {
+        "agent_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "digest": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "kind": {
+          "enum": [
+            "native",
+            "external"
+          ]
+        },
+        "published_by": {
+          "type": "string",
+          "format": "uuid"
+        }
+      }
+    }
+  }
+}

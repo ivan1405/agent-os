@@ -1,0 +1,80 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-os.local/contracts/events/license.changed/v1/schema.json",
+  "title": "Tenant license changed",
+  "description": "Licensing granted, renewed, suspended, revoked or expired a tenant's entitlement. Consumers must still check licensing on each protected action; this event triggers cache invalidation and backfills.",
+  "x-owner": "licensing",
+  "x-consumers": [
+    "finops",
+    "evaluations",
+    "governance",
+    "distribution",
+    "api-gateway"
+  ],
+  "x-subject": "events.license.changed.v1",
+  "allOf": [
+    {
+      "$ref": "../../envelope/v1/schema.json"
+    }
+  ],
+  "properties": {
+    "type": {
+      "const": "license.changed"
+    },
+    "version": {
+      "const": 1
+    },
+    "data": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "grant_id",
+        "entitlement",
+        "status",
+        "changed_by"
+      ],
+      "properties": {
+        "grant_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "entitlement": {
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "active",
+            "suspended",
+            "revoked",
+            "expired"
+          ]
+        },
+        "valid_from": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "valid_until": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "changed_by": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

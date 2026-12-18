@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-os.local/contracts/events/evaluation.completed/v1/schema.json",
+  "title": "Evaluation completed",
+  "description": "An evaluation suite finished against one agent version. Governance uses the outcome for approval policies.",
+  "x-owner": "evaluations",
+  "x-consumers": [
+    "governance",
+    "registry"
+  ],
+  "x-subject": "events.evaluation.completed.v1",
+  "allOf": [
+    {
+      "$ref": "../../envelope/v1/schema.json"
+    }
+  ],
+  "properties": {
+    "type": {
+      "const": "evaluation.completed"
+    },
+    "version": {
+      "const": 1
+    },
+    "data": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "evaluation_id",
+        "agent_id",
+        "agent_version",
+        "suite_id",
+        "outcome",
+        "passed",
+        "failed"
+      ],
+      "properties": {
+        "evaluation_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "agent_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "agent_version": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "suite_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "outcome": {
+          "enum": [
+            "passed",
+            "failed",
+            "error"
+          ]
+        },
+        "passed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "failed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "simulated": {
+          "type": "boolean",
+          "default": false
+        }
+      }
+    }
+  }
+}

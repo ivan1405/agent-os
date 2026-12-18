@@ -1,0 +1,20 @@
+{
+  "id": "e1000000-0000-4000-8000-000000000006",
+  "type": "evaluation.completed",
+  "version": 1,
+  "occurred_at": "2026-12-18T19:30:00Z",
+  "producer": "evaluations",
+  "tenant_id": "0b7d1c3e-5a40-4c5e-9a43-1f0a7c2e9b01",
+  "correlation_id": "c0ffee00-0000-4000-8000-000000000001",
+  "causation_id": null,
+  "data": {
+    "evaluation_id": "e7000000-0000-4000-8000-000000000001",
+    "agent_id": "7a1b2c3d-0000-4000-8000-00000000000a",
+    "agent_version": 3,
+    "suite_id": "5a170000-0000-4000-8000-000000000001",
+    "outcome": "passed",
+    "passed": 12,
+    "failed": 0,
+    "simulated": true
+  }
+}

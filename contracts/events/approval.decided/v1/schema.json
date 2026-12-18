@@ -1,0 +1,66 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-os.local/contracts/events/approval.decided/v1/schema.json",
+  "title": "Approval decided",
+  "description": "Governance approved or rejected an agent version for a channel or for general use.",
+  "x-owner": "governance",
+  "x-consumers": [
+    "registry",
+    "marketplace",
+    "distribution"
+  ],
+  "x-subject": "events.approval.decided.v1",
+  "allOf": [
+    {
+      "$ref": "../../envelope/v1/schema.json"
+    }
+  ],
+  "properties": {
+    "type": {
+      "const": "approval.decided"
+    },
+    "version": {
+      "const": 1
+    },
+    "data": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "approval_id",
+        "agent_id",
+        "agent_version",
+        "decision",
+        "decided_by"
+      ],
+      "properties": {
+        "approval_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "agent_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "agent_version": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "decision": {
+          "enum": [
+            "approved",
+            "rejected",
+            "revoked"
+          ]
+        },
+        "scope": {
+          "type": "string",
+          "description": "general or a channel id such as mcp."
+        },
+        "decided_by": {
+          "type": "string",
+          "format": "uuid"
+        }
+      }
+    }
+  }
+}

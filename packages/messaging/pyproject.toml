@@ -1,0 +1,54 @@
+[project]
+name = "agentos-messaging"
+version = "0.1.0"
+description = "Event envelope, JetStream publishing and consuming, broker permissions, and the transactional outbox for Agent OS services."
+requires-python = ">=3.13"
+dependencies = [
+    "nats-py>=2.9,<3",
+    "pydantic>=2.9,<3",
+]
+
+[project.optional-dependencies]
+sqlalchemy = [
+    "sqlalchemy[asyncio]>=2.0.36,<3",
+]
+
+[build-system]
+requires = ["uv_build>=0.13,<0.14"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "jsonschema>=4.23",
+    "types-jsonschema>=4.23",
+    "mypy>=1.13",
+    "psycopg[binary]>=3.2,<4",
+    "pytest>=8.3",
+    "pytest-asyncio>=0.25",
+    "ruff>=0.8",
+    "sqlalchemy[asyncio]>=2.0.36,<3",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "S", "ASYNC", "RUF"]
+ignore = ["S101", "E501", "B008"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S105", "S106", "S603", "S607"]
+
+[tool.mypy]
+strict = true
+python_version = "3.13"
+
+[[tool.mypy.overrides]]
+module = ["nats.*"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+markers = ["integration: needs AGENTOS_TEST_NATS_URL or AGENTOS_TEST_DATABASE_URL"]

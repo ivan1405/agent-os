@@ -1,0 +1,102 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-os.local/contracts/modules/module.schema.json",
+  "title": "Agent OS module manifest",
+  "description": "Describes one independently deployable module. Manifests never contain tenant grants, secrets or per-tenant settings.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "id", "name", "kind", "version", "description", "service", "routes", "dependencies", "actions", "events"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "id": {"$ref": "#/$defs/moduleId"},
+    "name": {"type": "string", "minLength": 1, "maxLength": 60},
+    "kind": {"enum": ["core", "optional"]},
+    "profile": {
+      "description": "Compose profile that deploys an optional module. Core modules have no profile.",
+      "type": ["string", "null"],
+      "pattern": "^[a-z][a-z0-9-]*$"
+    },
+    "version": {"type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"},
+    "description": {"type": "string", "minLength": 1, "maxLength": 300},
+    "service": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["host", "port", "health", "database", "worker"],
+      "properties": {
+        "host": {"type": "string", "pattern": "^[a-z][a-z0-9-]*$"},
+        "port": {"type": "integer", "minimum": 1, "maximum": 65535},
+        "health": {"type": "string", "pattern": "^/"},
+        "database": {"type": "boolean", "description": "The module owns a PostgreSQL database and role named after its id (hyphens become underscores)."},
+        "worker": {"type": "boolean", "description": "The module runs a separate background worker process."}
+      }
+    },
+    "routes": {
+      "description": "Public HTTP prefixes the API gateway forwards to this module.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["prefix"],
+        "properties": {
+          "prefix": {"type": "string", "pattern": "^/(api|mcp)/[a-z0-9/_-]+$"},
+          "public": {"type": "boolean", "default": false, "description": "Reachable without a session. Use only for sign-in and protocol discovery."}
+        }
+      }
+    },
+    "dependencies": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["required", "optional"],
+      "properties": {
+        "required": {"type": "array", "items": {"$ref": "#/$defs/moduleId"}, "uniqueItems": true},
+        "optional": {"type": "array", "items": {"$ref": "#/$defs/moduleId"}, "uniqueItems": true}
+      }
+    },
+    "entitlement": {
+      "description": "License key checked before protected actions. Null for core modules that every tenant receives.",
+      "type": ["string", "null"],
+      "pattern": "^[a-z][a-z0-9-]*$"
+    },
+    "actions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "description", "min_role"],
+        "properties": {
+          "id": {"type": "string", "pattern": "^[a-z][a-z0-9-]*\\.[a-z0-9_.-]+$"},
+          "description": {"type": "string", "minLength": 1},
+          "min_role": {"enum": ["viewer", "builder", "admin", "operator"]},
+          "licensed": {"type": "boolean", "default": false, "description": "Requires an active grant for the module entitlement."}
+        }
+      }
+    },
+    "events": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["publishes", "consumes"],
+      "properties": {
+        "publishes": {"type": "array", "items": {"$ref": "#/$defs/eventRef"}, "uniqueItems": true},
+        "consumes": {"type": "array", "items": {"$ref": "#/$defs/eventRef"}, "uniqueItems": true}
+      }
+    },
+    "ui": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["feature", "label", "group"],
+      "properties": {
+        "feature": {"type": "string", "pattern": "^[a-z][a-z0-9-]*$"},
+        "label": {"type": "string"},
+        "group": {"enum": ["Discover", "Build", "Operate", "Govern", "Administer"]}
+      }
+    }
+  },
+  "allOf": [
+    {"if": {"properties": {"kind": {"const": "optional"}}}, "then": {"required": ["profile", "entitlement"], "properties": {"profile": {"type": "string"}, "entitlement": {"type": "string"}}}},
+    {"if": {"properties": {"kind": {"const": "core"}}}, "then": {"properties": {"profile": {"type": "null"}}}}
+  ],
+  "$defs": {
+    "moduleId": {"type": "string", "pattern": "^[a-z][a-z0-9-]*$"},
+    "eventRef": {"type": "string", "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+\\.v[0-9]+$", "description": "Event type and major version, for example usage.recorded.v1."}
+  }
+}

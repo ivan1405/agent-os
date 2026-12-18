@@ -1,0 +1,18 @@
+{
+  "id": "e1000000-0000-4000-8000-000000000007",
+  "type": "approval.decided",
+  "version": 1,
+  "occurred_at": "2026-12-18T19:30:00Z",
+  "producer": "governance",
+  "tenant_id": "0b7d1c3e-5a40-4c5e-9a43-1f0a7c2e9b01",
+  "correlation_id": "c0ffee00-0000-4000-8000-000000000001",
+  "causation_id": null,
+  "data": {
+    "approval_id": "a9000000-0000-4000-8000-000000000001",
+    "agent_id": "7a1b2c3d-0000-4000-8000-00000000000a",
+    "agent_version": 3,
+    "decision": "approved",
+    "scope": "general",
+    "decided_by": "a1000000-0000-4000-8000-000000000001"
+  }
+}

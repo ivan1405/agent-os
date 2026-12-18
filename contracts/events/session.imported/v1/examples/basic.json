@@ -1,0 +1,23 @@
+{
+  "id": "e1000000-0000-4000-8000-000000000002",
+  "type": "session.imported",
+  "version": 1,
+  "occurred_at": "2026-12-18T19:30:00Z",
+  "producer": "ingestion",
+  "tenant_id": "0b7d1c3e-5a40-4c5e-9a43-1f0a7c2e9b01",
+  "correlation_id": "c0ffee00-0000-4000-8000-000000000001",
+  "causation_id": null,
+  "data": {
+    "session_id": "claude_code:5f1d0c2a",
+    "source": "claude_code",
+    "revision": 1,
+    "project_label": "payments-service",
+    "started_at": "2026-12-18T18:00:00Z",
+    "ended_at": "2026-12-18T18:42:10Z",
+    "message_count": 48,
+    "usage_record_count": 21,
+    "models": [
+      "claude-sonnet-4-5"
+    ]
+  }
+}

@@ -1,0 +1,37 @@
+{
+  "id": "e1000000-0000-4000-8000-000000000001",
+  "type": "usage.recorded",
+  "version": 1,
+  "occurred_at": "2026-12-18T19:30:00Z",
+  "producer": "runtime",
+  "tenant_id": "0b7d1c3e-5a40-4c5e-9a43-1f0a7c2e9b01",
+  "correlation_id": "c0ffee00-0000-4000-8000-000000000001",
+  "causation_id": null,
+  "data": {
+    "usage_id": "native:run_01JF:step_1",
+    "source": {
+      "kind": "native",
+      "run_id": "run_01JF",
+      "session_id": null,
+      "agent_id": "7a1b2c3d-0000-4000-8000-00000000000a",
+      "agent_version": 3,
+      "simulated": true
+    },
+    "occurred_at": "2026-12-18T19:29:58Z",
+    "provider": "simulated",
+    "model": "sim-large-2026-11",
+    "tokens": {
+      "input_uncached": 1200,
+      "cache_read": 4000,
+      "cache_write": 0,
+      "output": 380,
+      "reasoning": 0
+    },
+    "pricing": {
+      "status": "priced",
+      "currency": "USD",
+      "rate_version": "builtin-2026-12-01",
+      "estimated_cost": "0.004660"
+    }
+  }
+}
