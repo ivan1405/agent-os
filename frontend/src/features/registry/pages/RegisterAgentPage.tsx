@@ -38,7 +38,7 @@ const EMPTY = {
 };
 
 export function RegisterAgentPage() {
-  const canWrite = useCan("registry.agent.write");
+  const canWrite = useCan("registry.agents.register");
   return (
     <PageFrame title="Register agent">
       <PageHeader

@@ -6,7 +6,7 @@ import { authorize, errorResponse, API } from "../http";
 
 export const licensingHandlers = [
   http.get(`${API}/licensing/tenants`, async () => {
-    const ctx = await authorize("licensing.grant.write");
+    const ctx = await authorize("licensing.grants.manage");
     if (ctx instanceof Response) return ctx;
     return HttpResponse.json({
       items: DEV_TENANTS.map((t) => ({
@@ -17,7 +17,7 @@ export const licensingHandlers = [
     });
   }),
   http.get(`${API}/licensing/tenants/:tenantId/grants`, async ({ params }) => {
-    const ctx = await authorize("licensing.grant.read");
+    const ctx = await authorize("licensing.grants.read");
     if (ctx instanceof Response) return ctx;
     const operator = ctx.tenantId === null;
     if (!operator && params.tenantId !== ctx.tenantId)
@@ -25,7 +25,7 @@ export const licensingHandlers = [
     return HttpResponse.json({ items: db.grants.filter((g) => g.tenant_id === params.tenantId) });
   }),
   http.post(`${API}/licensing/grants`, async ({ request }) => {
-    const ctx = await authorize("licensing.grant.write");
+    const ctx = await authorize("licensing.grants.manage");
     if (ctx instanceof Response) return ctx;
     const body = (await request.json()) as {
       tenant_id: string;
@@ -56,7 +56,7 @@ export const licensingHandlers = [
     return HttpResponse.json(grant, { status: 201 });
   }),
   http.post(`${API}/licensing/grants/:id/revoke`, async ({ params }) => {
-    const ctx = await authorize("licensing.grant.write");
+    const ctx = await authorize("licensing.grants.manage");
     if (ctx instanceof Response) return ctx;
     const grant = db.grants.find((g) => g.id === params.id);
     if (!grant) return errorResponse(404, "not_found", "Grant not found.");

@@ -36,7 +36,7 @@ export function MembersPage() {
 
 function MembersView() {
   const members = useMembers();
-  const canWrite = useCan("identity.members.write");
+  const canWrite = useCan("identity.members.manage");
   const change = useChangeRole();
   const toast = useToast();
   const { me } = useSession();
@@ -45,7 +45,7 @@ function MembersView() {
     <PageFrame title="Members">
       <PageHeader
         title="Members"
-        description={`People with access to ${me?.active_tenant?.name ?? "this tenant"} and what they can do.`}
+        description={`People with access to ${me?.tenant?.name ?? "this tenant"} and what they can do.`}
       />
       <Panel>
         <QueryView

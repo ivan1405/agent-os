@@ -1,66 +1,234 @@
+/** AGENTOS_MOCK_LAYER — ingestion (contracts/http/ingestion/v1/openapi.yaml). */
 import { http, HttpResponse } from "msw";
-import { errorResponse, freshness, guard, paginate, API } from "../http";
+import type { ImportRun, Root, Source, SourceCreate, SourceUpdate } from "@/features/ingestion/api";
 import type { TenantData } from "../data/seed";
+import { errorResponse, guard, paginate, API } from "../http";
 
+const iso = (ms: number) => new Date(ms).toISOString();
+
+function roots(data: TenantData): Root[] {
+  const codex = data.sources.find((s) => s.root === "codex");
+  return [
+    { name: "claude-code", kind: "claude_code", available: true },
+    { name: "codex", kind: "codex", available: codex?.status.error?.code !== "root_unavailable" },
+  ];
+}
+
+/** Moves queued and running imports forward one step per poll, like the worker would. */
 function advance(data: TenantData) {
+  const now = Date.now();
   for (const source of data.sources) {
-    if (source.status !== "syncing" || !source.progress) continue;
-    source.progress.processed = Math.min(source.progress.total, source.progress.processed + 30);
-    if (source.progress.processed >= source.progress.total) {
-      source.counts.sessions += 4;
-      source.counts.messages += 180;
-      source.counts.usage_records += 4;
-      source.status = "idle";
-      source.progress = null;
-      source.last_sync_at = new Date().toISOString();
+    const run = source.status.last_run;
+    if (!run || (run.status !== "queued" && run.status !== "running")) continue;
+    if (run.status === "queued") {
+      run.status = "running";
+      run.started_at = iso(now);
+      run.files = { seen: 120, read: 0, skipped: 0, rotated: 0 };
+      source.status.state = "running";
+      continue;
     }
+    run.files.read = Math.min(run.files.seen, run.files.read + 40);
+    if (run.files.read < run.files.seen) continue;
+    run.status = "succeeded";
+    run.finished_at = iso(now);
+    run.counts = { accepted: 184, duplicate: 12, failed: 0, skipped: 2 };
+    run.usage_recorded = 4;
+    const totals = source.status.totals;
+    source.status = {
+      ...source.status,
+      state: "ok",
+      error: null,
+      last_sync_at: iso(now),
+      last_attempt_at: run.requested_at,
+      next_poll_at: source.poll_interval_seconds
+        ? iso(now + source.poll_interval_seconds * 1000)
+        : null,
+      pending_bytes: 0,
+      totals: {
+        accepted: totals.accepted + run.counts.accepted,
+        duplicate: totals.duplicate + run.counts.duplicate,
+        failed: totals.failed,
+        skipped: totals.skipped + run.counts.skipped,
+      },
+    };
   }
 }
 
+function findSource(data: TenantData, id: unknown): Source | undefined {
+  return data.sources.find((s) => s.id === id);
+}
+
 export const ingestionHandlers = [
-  http.get(`${API}/ingestion/sources`, async () => {
+  http.get(`${API}/ingestion/roots`, async () => {
+    const ctx = await guard("ingestion.sources.read");
+    if (ctx instanceof Response) return ctx;
+    return HttpResponse.json({ items: roots(ctx.data) });
+  }),
+  http.get(`${API}/ingestion/sources`, async ({ request }) => {
     const ctx = await guard("ingestion.sources.read");
     if (ctx instanceof Response) return ctx;
     advance(ctx.data);
-    return HttpResponse.json({ items: ctx.data.sources, freshness: freshness() });
+    return HttpResponse.json(paginate(ctx.data.sources, new URL(request.url), 50));
   }),
-  http.post(`${API}/ingestion/sources/:id/sync`, async ({ params }) => {
-    const ctx = await guard("ingestion.imports.run");
+  http.post(`${API}/ingestion/sources`, async ({ request }) => {
+    const ctx = await guard("ingestion.sources.manage");
     if (ctx instanceof Response) return ctx;
-    const source = ctx.data.sources.find((s) => s.id === params.id);
-    if (!source) return errorResponse(404, "not_found", "Source not found.");
-    if (source.status === "syncing")
-      return errorResponse(409, "conflict", "A sync is already running for this source.");
-    source.status = "syncing";
-    source.progress = { processed: 0, total: 120 };
-    return HttpResponse.json(source, { status: 202 });
+    const body = (await request.json()) as SourceCreate;
+    const details: { field: string; issue: string }[] = [];
+    if (!body.name?.trim()) details.push({ field: "name", issue: "Enter a name." });
+    const root = roots(ctx.data).find((r) => r.name === body.root);
+    if (body.kind !== "normalized_batch" && (!root || root.kind !== body.kind))
+      details.push({ field: "root", issue: "Choose a mounted folder of the same kind." });
+    if (details.length)
+      return errorResponse(422, "validation_failed", "Check the source.", details);
+    const now = iso(Date.now());
+    const source: Source = {
+      id: crypto.randomUUID(),
+      kind: body.kind,
+      name: body.name.trim(),
+      enabled: body.enabled,
+      root: body.root ?? null,
+      agent_id: null,
+      poll_interval_seconds: body.poll_interval_seconds ?? null,
+      created_at: now,
+      updated_at: now,
+      status: {
+        state: body.enabled ? "never_synced" : "disabled",
+        error: null,
+        files_tracked: 0,
+        last_attempt_at: null,
+        last_run: null,
+        last_sync_at: null,
+        next_poll_at: null,
+        pending_bytes: 0,
+        quarantined: 0,
+        totals: { accepted: 0, duplicate: 0, failed: 0, skipped: 0 },
+      },
+    };
+    ctx.data.sources.push(source);
+    return HttpResponse.json(source, { status: 201 });
   }),
-  http.post(`${API}/ingestion/sources/:id/errors/:errorId/retry`, async ({ params }) => {
-    const ctx = await guard("ingestion.imports.run");
-    if (ctx instanceof Response) return ctx;
-    const source = ctx.data.sources.find((s) => s.id === params.id);
-    const error = source?.errors.find((e) => e.id === params.errorId);
-    if (!source || !error) return errorResponse(404, "not_found", "Error not found.");
-    if (!error.retryable)
-      return errorResponse(412, "precondition_failed", "This error cannot be retried.");
-    if (error.code === "unsupported_schema") {
-      return errorResponse(
-        422,
-        "validation_failed",
-        "Still unsupported: this parser revision cannot read schema version 3.",
-      );
-    }
-    source.errors = source.errors.filter((e) => e.id !== error.id);
-    source.counts.sessions += 1;
-    source.counts.skipped = Math.max(0, source.counts.skipped - 1);
-    return HttpResponse.json(source);
-  }),
-  http.get(`${API}/ingestion/sessions`, async ({ request }) => {
+  http.get(`${API}/ingestion/sources/:id`, async ({ params }) => {
     const ctx = await guard("ingestion.sources.read");
     if (ctx instanceof Response) return ctx;
+    advance(ctx.data);
+    const source = findSource(ctx.data, params.id);
+    return source
+      ? HttpResponse.json(source)
+      : errorResponse(404, "not_found", "Source not found.");
+  }),
+  http.patch(`${API}/ingestion/sources/:id`, async ({ params, request }) => {
+    const ctx = await guard("ingestion.sources.manage");
+    if (ctx instanceof Response) return ctx;
+    const source = findSource(ctx.data, params.id);
+    if (!source) return errorResponse(404, "not_found", "Source not found.");
+    const body = (await request.json()) as SourceUpdate;
+    if (body.name !== undefined && !body.name.trim())
+      return errorResponse(422, "validation_failed", "Check the source.", [
+        { field: "name", issue: "Enter a name." },
+      ]);
+    if (body.name !== undefined) source.name = body.name.trim();
+    if (body.poll_interval_seconds !== undefined)
+      source.poll_interval_seconds = body.poll_interval_seconds;
+    if (body.agent_id !== undefined) source.agent_id = body.agent_id;
+    if (body.enabled !== undefined && body.enabled !== source.enabled) {
+      source.enabled = body.enabled;
+      source.status.state = body.enabled
+        ? source.status.last_sync_at
+          ? "ok"
+          : "never_synced"
+        : "disabled";
+      source.status.next_poll_at = null;
+    }
+    source.updated_at = iso(Date.now());
+    return HttpResponse.json(source);
+  }),
+  http.post(`${API}/ingestion/sources/:id/imports`, async ({ params, request }) => {
+    const ctx = await guard("ingestion.imports.run");
+    if (ctx instanceof Response) return ctx;
+    const source = findSource(ctx.data, params.id);
+    if (!source) return errorResponse(404, "not_found", "Source not found.");
+    const { mode = "incremental" } = (await request.json().catch(() => ({}))) as {
+      mode?: string;
+    };
+    if (!["incremental", "rescan", "retry"].includes(mode))
+      return errorResponse(422, "validation_failed", "Check the import.", [
+        { field: "mode", issue: "Use incremental, rescan or retry." },
+      ]);
+    if (!source.enabled)
+      return errorResponse(409, "conflict", "This source is disabled. Enable it first.");
+    if (source.status.state === "queued" || source.status.state === "running")
+      return errorResponse(409, "conflict", "An import is already queued or running.");
+    const run: ImportRun = {
+      id: crypto.randomUUID(),
+      source_id: source.id,
+      mode: mode as ImportRun["mode"],
+      status: "queued",
+      requested_at: iso(Date.now()),
+      started_at: null,
+      finished_at: null,
+      counts: { accepted: 0, duplicate: 0, failed: 0, skipped: 0 },
+      files: { seen: 0, read: 0, skipped: 0, rotated: 0 },
+      usage_recorded: 0,
+      error: null,
+    };
+    ctx.data.imports.unshift(run);
+    source.status.last_run = run;
+    source.status.state = "queued";
+    return HttpResponse.json(run, { status: 202 });
+  }),
+  http.get(`${API}/ingestion/imports/:id`, async ({ params }) => {
+    const ctx = await guard("ingestion.sources.read");
+    if (ctx instanceof Response) return ctx;
+    advance(ctx.data);
+    const run = ctx.data.imports.find((r) => r.id === params.id);
+    return run ? HttpResponse.json(run) : errorResponse(404, "not_found", "Import not found.");
+  }),
+  http.get(`${API}/ingestion/sources/:id/quarantine`, async ({ params, request }) => {
+    const ctx = await guard("ingestion.sources.read");
+    if (ctx instanceof Response) return ctx;
+    if (!findSource(ctx.data, params.id))
+      return errorResponse(404, "not_found", "Source not found.");
+    const items = ctx.data.quarantine.filter((q) => q.source_id === params.id);
+    return HttpResponse.json(paginate(items, new URL(request.url), 20));
+  }),
+  http.get(`${API}/ingestion/sessions`, async ({ request }) => {
+    const ctx = await guard("ingestion.sessions.read");
+    if (ctx instanceof Response) return ctx;
     const url = new URL(request.url);
-    const source = url.searchParams.get("source");
-    const items = ctx.data.sessions.filter((s) => !source || s.source === source);
-    return HttpResponse.json({ ...paginate(items, url, 10), total: items.length });
+    const kind = url.searchParams.get("kind");
+    const mapped = url.searchParams.get("mapped");
+    const project = url.searchParams.get("project_key");
+    const items = ctx.data.sessions.filter(
+      (s) =>
+        (!kind || s.kind === kind) &&
+        (!project || s.project_key === project) &&
+        (mapped === null || (s.mapping !== "unmapped") === (mapped === "true")),
+    );
+    return HttpResponse.json(paginate(items, url, 10));
+  }),
+  http.get(`${API}/ingestion/projects`, async ({ request }) => {
+    const ctx = await guard("ingestion.sessions.read");
+    if (ctx instanceof Response) return ctx;
+    return HttpResponse.json(paginate(ctx.data.projects, new URL(request.url), 10));
+  }),
+  http.put(`${API}/ingestion/projects/:key/mapping`, async ({ params, request }) => {
+    const ctx = await guard("ingestion.mappings.manage");
+    if (ctx instanceof Response) return ctx;
+    const project = ctx.data.projects.find((p) => p.project_key === params.key);
+    if (!project) return errorResponse(404, "not_found", "Project not found.");
+    const { agent_id } = (await request.json()) as { agent_id: string | null };
+    if (agent_id && !ctx.data.agents.some((a) => a.id === agent_id))
+      return errorResponse(422, "validation_failed", "Check the mapping.", [
+        { field: "agent_id", issue: "Choose an agent in this tenant." },
+      ]);
+    project.agent_id = agent_id;
+    for (const session of ctx.data.sessions) {
+      if (session.project_key !== project.project_key) continue;
+      session.agent_id = agent_id;
+      session.mapping = agent_id ? "project" : "unmapped";
+      session.revision += 1;
+    }
+    return HttpResponse.json(project);
   }),
 ];

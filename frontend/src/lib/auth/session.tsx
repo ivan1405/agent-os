@@ -76,8 +76,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     () => ({
       status,
       me,
-      tenantId: me?.active_tenant?.id ?? null,
-      role: me?.role ?? null,
+      tenantId: me?.tenant?.id ?? null,
+      role: me?.tenant?.role ?? null,
       error: meQuery.error,
       signIn: (body) => login.mutateAsync(body),
       signOut: async () => {

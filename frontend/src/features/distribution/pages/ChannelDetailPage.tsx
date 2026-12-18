@@ -43,7 +43,7 @@ export function ChannelDetailPage() {
 }
 
 function ChannelView({ channel: c }: { channel: ChannelDetail }) {
-  const canPublish = useCan("distribution.publication.create");
+  const canPublish = useCan("distribution.channels.manage");
   const [open, setOpen] = useState(false);
   const mcpUrl = c.mcp ? `${window.location.origin}${c.mcp.path}` : "";
   return (

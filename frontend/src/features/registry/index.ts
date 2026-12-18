@@ -3,7 +3,7 @@ import { lazyPage, type FeatureModule } from "@/app/featureModule";
 export const registryFeature: FeatureModule = {
   id: "registry",
   nav: { label: "Registry", group: "Discover", icon: "registry", path: "/registry" },
-  actions: ["registry.agent.read", "registry.agent.write"],
+  actions: ["registry.agents.read", "registry.agents.register"],
   routes: [
     {
       path: "registry",
