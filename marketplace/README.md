@@ -23,6 +23,14 @@ Consumes `agent.registered.v1`, `agent.updated.v1`, `agent.version.published.v1`
   `POST /internal/v1/access-checks` at request time, so a stale listing never exposes a withdrawn or
   restricted version. A launch denial also refreshes that agent's projection. If the registry is
   down, decisions answer `503` while discovery keeps working.
+- **Listing approval (`agent.list`).** For tenants whose Core setting
+  (`GET {identity}/internal/v1/tenants/{id}/approval-requirements`) lists `agent.list`, publishing
+  a listing and every launch ask governance `POST /internal/v1/decisions` for the exact version and
+  digest: `allowed: false` answers `403`, governance or Core unreachable answers `503`. Other
+  tenants never call governance. The worker also consumes `approval.decided.v1`: a `revoked`
+  decision (scope `general`) with `action: agent.list` withdraws the listing offering that version
+  (`withdrawal_reason: approval_revoked`); decisions without `action` are left to the launch check.
+  `AGENTOS_APPROVAL_REQUIREMENTS=static` with `AGENTOS_APPROVAL_STATIC` fakes the Core setting.
 - **Hand-off.** `POST /listings/{id}/launch` returns the authorized version and digest and where to
   run it (`runtime` for native agents, the declared endpoint for external and partner agents). It
   does not execute anything.

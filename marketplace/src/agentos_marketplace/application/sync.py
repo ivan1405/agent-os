@@ -5,17 +5,11 @@ from uuid import UUID
 
 from agentos_messaging import EventEnvelope
 
+from agentos_marketplace.application.events import CONSUMER
 from agentos_marketplace.application.ports import RegistryGateway, UnitOfWork
 from agentos_marketplace.domain.projection import from_registry
 
 _log = logging.getLogger("agentos.marketplace.sync")
-CONSUMER = "marketplace"
-CONSUMED_EVENTS = (
-    "agent.registered.v1",
-    "agent.updated.v1",
-    "agent.version.published.v1",
-    "agent.version.withdrawn.v1",
-)
 
 
 class CatalogSync:

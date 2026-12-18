@@ -1,6 +1,8 @@
 import { Check, ChevronsUpDown } from "lucide-react";
-import { useNavigate } from "react-router";
+import { useEffect, useRef } from "react";
+import { useNavigate, useParams } from "react-router";
 import { MenuContent, MenuItem, MenuLabel, MenuRoot, MenuTrigger } from "@/components/ui/Menu";
+import { LoadingState } from "@/components/ui/States";
 import { useToast } from "@/components/ui/Toast";
 import { cn } from "@/components/ui/cn";
 import { useSession } from "@/lib/auth/session";
@@ -21,9 +23,8 @@ function TenantMark({ name, className }: { name: string; className?: string }) {
 
 /** Switching tenants re-issues the session and clears every cached query. */
 export function TenantSwitcher({ collapsed }: { collapsed?: boolean }) {
-  const { me, switchTenant } = useSession();
+  const { me } = useSession();
   const navigate = useNavigate();
-  const toast = useToast();
   if (!me) return null;
   const active = me.active_tenant;
   const label = active?.name ?? "Platform";
@@ -66,12 +67,10 @@ export function TenantSwitcher({ collapsed }: { collapsed?: boolean }) {
               key={membership.tenant.id}
               onSelect={() => {
                 if (isActive) return;
-                void switchTenant(membership.tenant.id)
-                  .then(() => {
-                    navigate("/", { replace: true });
-                    toast.success(`Switched to ${membership.tenant.name}`);
-                  })
-                  .catch(() => toast.error("Could not switch tenant. Try again."));
+                // Navigating first lets an unsaved-changes guard ask before the session changes.
+                navigate(`/switch-tenant/${encodeURIComponent(membership.tenant.id)}`, {
+                  replace: true,
+                });
               }}
             >
               <TenantMark name={membership.tenant.name} className="size-5 text-[10px]" />
@@ -86,4 +85,23 @@ export function TenantSwitcher({ collapsed }: { collapsed?: boolean }) {
       </MenuContent>
     </MenuRoot>
   );
+}
+
+/** Route that performs the switch, then lands on the new tenant's home page. */
+export function SwitchTenantPage() {
+  const { tenantId = "" } = useParams();
+  const { me, switchTenant } = useSession();
+  const navigate = useNavigate();
+  const toast = useToast();
+  const started = useRef(false);
+  useEffect(() => {
+    if (started.current) return;
+    started.current = true;
+    const name = me?.memberships.find((m) => m.tenant.id === tenantId)?.tenant.name ?? "tenant";
+    void switchTenant(tenantId)
+      .then(() => toast.success(`Switched to ${name}`))
+      .catch(() => toast.error("Could not switch tenant. Try again."))
+      .finally(() => navigate("/", { replace: true }));
+  }, [me, navigate, switchTenant, tenantId, toast]);
+  return <LoadingState label="Switching tenant" />;
 }

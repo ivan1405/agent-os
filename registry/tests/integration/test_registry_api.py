@@ -165,6 +165,12 @@ async def test_manual_external_registration_workflow(
         "version_status": "published",
         "digest": version["digest"],
         "kind": "external",
+        "endpoint": {
+            "url": "https://agents.example.com/a2a",
+            "protocol": "a2a",
+            "protocol_binding": None,
+            "protocol_version": None,
+        },
     }
     events = await probe.wait_for(lambda received: len(received) >= 2)
     assert sorted(event.type for event in events) == ["agent.registered", "agent.version.published"]
@@ -566,3 +572,79 @@ def test_migrations_match_table_definitions(database_url: str) -> None:
         context = MigrationContext.configure(conn, opts={"compare_type": True})
         assert compare_metadata(context, metadata) == []
     engine.dispose()
+
+
+async def test_idempotent_replays_recheck_access(
+    registry: httpx.AsyncClient, as_user: UserHeaders
+) -> None:
+    grace = as_user(GRACE, NORTHWIND, "builder")
+    ada = as_user(ADA, NORTHWIND, "admin")
+    body = {**EXTERNAL, "name": "Replay Probe", "visibility": "private"}
+    created = await registry.post(
+        f"{API}/agents", json=body, headers={**grace, "Idempotency-Key": "reg-probe"}
+    )
+    assert created.status_code == 201
+    agent_id = created.json()["id"]
+    version_body = {"external_version": "1.0.0", "tools": []}
+    path = f"{API}/agents/{agent_id}/versions"
+    published = await registry.post(
+        path, json=version_body, headers={**grace, "Idempotency-Key": "ver-probe"}
+    )
+    assert published.status_code == 201
+    etag = (await registry.get(f"{API}/agents/{agent_id}", headers=ada)).headers["etag"]
+    moved = await registry.patch(
+        f"{API}/agents/{agent_id}", json={"owner_id": str(ADA)}, headers={**ada, "If-Match": etag}
+    )
+    assert moved.status_code == 200 and moved.json()["owner_id"] == str(ADA)
+
+    replayed = await registry.post(
+        f"{API}/agents", json=body, headers={**grace, "Idempotency-Key": "reg-probe"}
+    )
+    assert replayed.status_code == 404
+    replayed_version = await registry.post(
+        path, json=version_body, headers={**grace, "Idempotency-Key": "ver-probe"}
+    )
+    assert replayed_version.status_code == 404
+
+
+async def test_launch_check_returns_the_version_endpoint(
+    registry: httpx.AsyncClient, as_user: UserHeaders, as_service: ServiceHeaders
+) -> None:
+    grace = as_user(GRACE, NORTHWIND, "builder")
+    agent = await register(registry, grace, name="Endpoint Probe")
+    override = {"url": "https://agents.example.com/a2a/v2", "protocol": "mcp"}
+    response = await registry.post(
+        f"{API}/agents/{agent['id']}/versions",
+        json={"external_version": "2.0.0", "tools": [], "endpoint": override},
+        headers=grace,
+    )
+    assert response.status_code == 201, response.text
+    decision = await launch_check(registry, as_service, agent["id"], ALAN, NORTHWIND, "viewer")
+    assert decision["decision"] == "allow"
+    assert decision["endpoint"] == {
+        "url": "https://agents.example.com/a2a/v2",
+        "protocol": "mcp",
+        "protocol_binding": None,
+        "protocol_version": None,
+    }
+
+    bare = await register(registry, grace, name="Late Endpoint", endpoint_url=None, protocol=None)
+    response = await registry.post(
+        f"{API}/agents/{bare['id']}/versions", json={"external_version": "1.0.0"}, headers=grace
+    )
+    assert response.status_code == 201, response.text
+    assert response.json()["snapshot"]["endpoint"] is None
+    etag = (await registry.get(f"{API}/agents/{bare['id']}", headers=grace)).headers["etag"]
+    patched = await registry.patch(
+        f"{API}/agents/{bare['id']}",
+        json={"endpoint_url": "https://agents.example.com/late", "protocol": "a2a"},
+        headers={**grace, "If-Match": etag},
+    )
+    assert patched.status_code == 200, patched.text
+    decision = await launch_check(registry, as_service, bare["id"], ALAN, NORTHWIND, "viewer")
+    assert decision["endpoint"] == {
+        "url": "https://agents.example.com/late",
+        "protocol": "a2a",
+        "protocol_binding": None,
+        "protocol_version": None,
+    }

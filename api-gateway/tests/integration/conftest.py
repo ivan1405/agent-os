@@ -11,11 +11,12 @@ import pytest
 import uvicorn
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from fastapi import FastAPI, Request, Response
-from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
 
 from agentos_api_gateway.catalog import Catalog
 from agentos_api_gateway.config import Settings
 from agentos_api_gateway.main import assemble, build_app, readiness_checks
+from agentos_api_gateway.proxy import internal_client, upstream_client
 from tests.conftest import Mint
 
 GATEWAY_SECRET = "synthetic-gateway-secret"
@@ -81,6 +82,14 @@ def identity_routes(jwks: dict[str, Any], mint: Mint) -> Callable[[FastAPI], Non
                 return JSONResponse({"error": {"code": "unauthenticated"}}, status_code=401)
             token = mint(service=body["service_id"])
             return JSONResponse({"access_token": token, "token_type": "Bearer", "expires_in": 300})
+
+        @app.get("/api/v1/auth/moved")
+        async def moved(request: Request) -> Response:
+            return RedirectResponse(f"{request.base_url}api/v1/auth/cookies?next=1")
+
+        @app.get("/api/v1/auth/elsewhere")
+        async def elsewhere() -> Response:
+            return RedirectResponse("https://login.example/api/v1/auth/cookies")
 
         @app.get("/api/v1/auth/cookies")
         async def cookies() -> Response:
@@ -280,8 +289,8 @@ async def stack(
         readiness_ttl_seconds=0.0,
         read_timeout_seconds=5.0,
     )
-    internal = httpx.AsyncClient(trust_env=False)
-    upstream = httpx.AsyncClient(trust_env=False)
+    internal = internal_client()
+    upstream = upstream_client()
     gateway, capabilities = assemble(settings, catalog, internal, upstream)
     apps["gateway"] = build_app(gateway, capabilities, readiness_checks(settings, internal))
     running = Stack(f"http://127.0.0.1:{ports['gateway']}", ports, apps, licensing, release)

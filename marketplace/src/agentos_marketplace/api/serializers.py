@@ -51,6 +51,7 @@ def listing_out(listing: Listing, agent: AgentProjection, actor: Actor) -> dict[
         "published_by": listing.published_by,
         "published_at": listing.published_at,
         "withdrawn_at": listing.withdrawn_at,
+        "withdrawal_reason": listing.withdrawal_reason.value if listing.withdrawal_reason else None,
     }
 
 
@@ -80,6 +81,7 @@ def listable_agent(agent: AgentProjection, listing: Listing | None) -> dict[str,
 
 def handoff_out(handoff: LaunchHandoff) -> dict[str, Any]:
     hosted = handoff.kind == "native"
+    endpoint = handoff.endpoint or {}
     return {
         "listing_id": handoff.listing.id,
         "tenant_id": handoff.listing.tenant_id,
@@ -90,8 +92,8 @@ def handoff_out(handoff: LaunchHandoff) -> dict[str, Any]:
         "target": {
             "mode": "hosted" if hosted else "external",
             "module": "runtime" if hosted else None,
-            "endpoint_url": None if hosted else handoff.agent.endpoint_url,
-            "protocol": None if hosted else handoff.agent.protocol,
+            "endpoint_url": None if hosted else endpoint.get("url", handoff.agent.endpoint_url),
+            "protocol": None if hosted else endpoint.get("protocol", handoff.agent.protocol),
         },
         "authorized_at": handoff.authorized_at,
     }

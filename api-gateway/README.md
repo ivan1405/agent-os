@@ -13,7 +13,7 @@ Core module and the only backend published to the host
   never `/api/v1/meta`). Only catalog hosts are ever contacted.
 - `/mcp` goes to distribution (its catalog entry, else
   `AGENTOS_DISTRIBUTION_URL`). Any other non-API path goes to the frontend
-  (`AGENTOS_FRONTEND_URL`, unset to disable). Unknown `/api/...` paths answer
+  (`AGENTOS_FRONTEND_URL`, set it empty to disable). Unknown `/api/...` paths answer
   `404 not_found`.
 - `/internal/...` is never forwarded (404). Paths with dot segments or encoded
   `/`, `\` or `.` are rejected (400) so they cannot be re-routed upstream.

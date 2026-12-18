@@ -21,7 +21,7 @@ export const licensingHandlers = [
     if (ctx instanceof Response) return ctx;
     const operator = ctx.tenantId === null;
     if (!operator && params.tenantId !== ctx.tenantId)
-      return errorResponse(403, "forbidden", "You can only see your own tenant's licences.");
+      return errorResponse(404, "not_found", "Tenant not found.");
     return HttpResponse.json({ items: db.grants.filter((g) => g.tenant_id === params.tenantId) });
   }),
   http.post(`${API}/licensing/grants`, async ({ request }) => {

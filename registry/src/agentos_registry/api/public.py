@@ -23,6 +23,8 @@ from agentos_registry.application.ports import AgentFilters
 from agentos_registry.domain.agent_card import MAX_CARD_BYTES
 from agentos_registry.domain.model import Actor, AgentKind, ImportStatus, Lifecycle, Visibility
 
+REPLAY = "Idempotent replay: the resource the original request created."
+
 PREFIX = "/api/v1/registry"
 VersionNumber = Annotated[int, Path(ge=1)]
 
@@ -60,7 +62,12 @@ def public_router(auth: Auth) -> APIRouter:
             "next_cursor": page.next_cursor,
         }
 
-    @router.post("/agents", response_model=schemas.AgentOut, status_code=status.HTTP_201_CREATED)
+    @router.post(
+        "/agents",
+        response_model=schemas.AgentOut,
+        status_code=status.HTTP_201_CREATED,
+        responses={200: {"model": schemas.AgentOut, "description": REPLAY}},
+    )
     async def register_agent(
         body: schemas.AgentRegistration,
         service: Service,
@@ -109,6 +116,7 @@ def public_router(auth: Auth) -> APIRouter:
         "/agents/{agent_id}/versions",
         response_model=schemas.PublicVersionOut,
         status_code=status.HTTP_201_CREATED,
+        responses={200: {"model": schemas.PublicVersionOut, "description": REPLAY}},
     )
     async def publish_version(
         agent_id: UUID,

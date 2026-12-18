@@ -295,7 +295,8 @@ class LicensingService:
                 check_window(updated.valid_from, updated.valid_until)
             except InvalidLicenseError as exc:
                 raise _invalid("valid_until", str(exc)) from None
-            await self._check_plan(tx, updated.plan_id, updated.entitlement)
+            if "plan_id" in changes.provided:
+                await self._check_plan(tx, updated.plan_id, updated.entitlement)
             action: AuditAction = "updated"
             if updated.effective_status(now) == "expired":
                 updated = replace(updated, status="expired")

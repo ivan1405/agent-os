@@ -835,6 +835,9 @@ components:
         version_status: {oneOf: [{$ref: "#/components/schemas/VersionStatus"}, {type: "null"}]}
         digest: {type: [string, "null"]}
         kind: {oneOf: [{$ref: "#/components/schemas/AgentKind"}, {type: "null"}]}
+        endpoint:
+          $ref: "#/components/schemas/Endpoint"
+          description: "Allowed launch checks: where the resolved version runs (its own endpoint, else the agent default)."
     CardProposal:
       type: object
       description: Sanitized fields extracted from the uploaded card. All text is untrusted.

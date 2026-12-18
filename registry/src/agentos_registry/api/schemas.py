@@ -316,6 +316,7 @@ class AccessDecisionOut(BaseModel):
     version_status: Literal["published", "withdrawn"] | None
     digest: str | None
     kind: AgentKind | None
+    endpoint: dict[str, Any] | None = None
 
 
 class CardImportOut(BaseModel):

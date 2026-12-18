@@ -7,6 +7,7 @@ import { HomeRedirect } from "./shell/HomeRedirect";
 import { NotFoundPage } from "./shell/NotFoundPage";
 import { RequireSession } from "./shell/RequireSession";
 import { RouteError } from "./shell/RouteError";
+import { SwitchTenantPage } from "./shell/TenantSwitcher";
 
 function featureRoute(feature: FeatureModule): RouteObject {
   const handle: CrumbHandle = { group: navEntries(feature)[0]?.group };
@@ -40,6 +41,7 @@ export function appRoutes(modules: readonly FeatureModule[] = features): RouteOb
           errorElement: <RouteError />,
           children: [
             { index: true, element: <HomeRedirect modules={modules} /> },
+            { path: "switch-tenant/:tenantId", element: <SwitchTenantPage /> },
             ...modules.filter((m) => m.routes.length > 0).map(featureRoute),
             { path: "*", element: <NotFoundPage /> },
           ],
