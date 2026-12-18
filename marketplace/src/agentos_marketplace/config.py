@@ -51,10 +51,9 @@ class Settings:
             licensing_url=environ.get("AGENTOS_LICENSING_URL", defaults.licensing_url),
             registry_url=environ.get("AGENTOS_REGISTRY_URL", defaults.registry_url),
             governance_url=environ.get("AGENTOS_GOVERNANCE_URL", defaults.governance_url),
-            approval_requirements=environ.get(
-                "AGENTOS_APPROVAL_REQUIREMENTS", defaults.approval_requirements
-            ),
-            approval_static=environ.get("AGENTOS_APPROVAL_STATIC", defaults.approval_static),
+            approval_requirements=environ.get("AGENTOS_APPROVAL_REQUIREMENTS")
+            or defaults.approval_requirements,
+            approval_static=environ.get("AGENTOS_APPROVAL_STATIC") or defaults.approval_static,
             log_level=environ.get("AGENTOS_LOG_LEVEL", defaults.log_level),
             manifest_path=Path(environ.get("AGENTOS_MODULE_MANIFEST", str(defaults.manifest_path))),
             migrations_dir=Path(
