@@ -1,0 +1,599 @@
+openapi: 3.1.0
+info:
+  title: Agent OS Runtime API
+  version: 1.0.0
+  x-owner: runtime
+  description: |
+    Runtime executes an exact published agent version, persists run state and owns native
+    model usage. Public routes are reached through the API gateway with a user session.
+    `/internal/v1/...` routes are for listed services only (service token) and are never
+    exposed by the gateway.
+
+    Every route is tenant-scoped: the tenant comes from the verified token (public routes) or
+    from the `tenant_id` the calling service passes (internal routes). Ids that belong to another
+    tenant return `404 not_found`. Every protected route requires an active `runtime` license for
+    the tenant; any licensing error denies (`403 module_not_licensed` or
+    `503 dependency_unavailable`).
+
+    Usage export: `usage.recorded.v1` events and the export below carry the same `usage_id`
+    and `event_id`, so a consumer that backfills from the export and also receives live events
+    converges on the same records by deduplicating on `usage_id`. The export is a stable
+    snapshot: the first page fixes a boundary and later pages (via `next_cursor`) never
+    return records written after it. Start a new export (no cursor) to read newer records.
+servers:
+  - url: http://runtime:8000
+security:
+  - bearer: []
+  - session_cookie: []
+tags:
+  - name: runs
+  - name: usage
+  - name: tools
+  - name: internal
+paths:
+  /api/v1/runtime/runs:
+    post:
+      tags: [runs]
+      operationId: createRun
+      summary: Start a run of an exact published agent version.
+      description: |
+        Requires `runtime.run.create`. Runtime checks, in order and on the request path:
+        the caller's role and the tenant's runtime license; registry access for the agent and
+        exact version (withdrawn or unpublished versions are denied); and, when the tenant
+        requires approval, a governance approval bound to this exact version (fails closed when
+        governance is unavailable or unlicensed). It then loads the immutable published
+        snapshot, validates `input` against the snapshot's `input_schema` and queues the run.
+
+        Retries: send an `Idempotency-Key`. A repeated key from the same user in the same
+        tenant returns the original run with `200` and never starts a second run or a second
+        provider request. Reusing a key with a different body returns `409 conflict`.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/RunCreate'}
+            example:
+              agent_id: 7a1b2c3d-0000-4000-8000-00000000000a
+              agent_version: 1
+              input: {question: 'Which synthetic products are in the hardware category?'}
+              mode: playground
+      responses:
+        '202':
+          description: Run accepted and queued.
+          headers:
+            Location: {schema: {type: string}, description: URL of the run.}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Run'}
+        '200':
+          description: Idempotent replay; the run created by the first request with this key.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Run'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403':
+          description: |
+            `forbidden` (role, registry access denied, version withdrawn or not launchable,
+            approval missing for this exact version) or `module_not_licensed`.
+            `error.details[].issue` carries a safe reason code: `access_denied`,
+            `version_withdrawn`, `version_not_published`, `approval_required`.
+          content:
+            application/json:
+              schema: {$ref: '../../common/v1/components.yaml#/components/schemas/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/Error'}
+    get:
+      tags: [runs]
+      operationId: listRuns
+      summary: List runs in the active tenant, newest first.
+      description: |
+        Requires `runtime.run.read`. Viewers see only their own runs; builders and admins see
+        every run in the tenant. List items omit `input` and `output`.
+      parameters:
+        - {name: agent_id, in: query, schema: {type: string, format: uuid}}
+        - {name: agent_version, in: query, schema: {type: integer, minimum: 1}}
+        - {name: status, in: query, schema: {$ref: '#/components/schemas/RunStatus'}}
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: One page of runs.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next_cursor]
+                properties:
+                  items: {type: array, items: {$ref: '#/components/schemas/RunSummary'}}
+                  next_cursor: {type: [string, 'null']}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/Error'}
+  /api/v1/runtime/runs/{run_id}:
+    get:
+      tags: [runs]
+      operationId: getRun
+      summary: Status, output, error, usage and the exact version of one run.
+      parameters: [{$ref: '#/components/parameters/RunId'}]
+      responses:
+        '200':
+          description: The run.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Run'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/Error'}
+  /api/v1/runtime/runs/{run_id}/cancel:
+    post:
+      tags: [runs]
+      operationId: cancelRun
+      summary: Request cancellation.
+      description: |
+        Requires `runtime.run.cancel`. Viewers may cancel only their own runs. A queued run is
+        cancelled immediately; a running run stops at the next safe point and any in-flight
+        provider call is recorded with outcome `unknown` (never retried). Cancelling a finished
+        run returns it unchanged.
+      parameters: [{$ref: '#/components/parameters/RunId'}]
+      responses:
+        '202':
+          description: Cancellation recorded; the returned run may still be `running`.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Run'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/Error'}
+  /api/v1/runtime/runs/{run_id}/events:
+    get:
+      tags: [runs]
+      operationId: streamRunEvents
+      summary: Server-sent events with live run status.
+      description: |
+        Emits `event: status` with a `RunStatusEvent` JSON body whenever the status changes
+        (the first event is the current status), `: keepalive` comments every 15 seconds, and
+        `event: end` once the run is terminal, after which the server closes the stream. Payloads
+        never include input or output; fetch the run for those.
+      parameters: [{$ref: '#/components/parameters/RunId'}]
+      responses:
+        '200':
+          description: Event stream.
+          content:
+            text/event-stream:
+              schema: {type: string}
+              example: |
+                event: status
+                data: {"run_id":"run_5f0c...","status":"running","updated_at":"2026-12-18T19:29:57Z"}
+
+                event: status
+                data: {"run_id":"run_5f0c...","status":"succeeded","updated_at":"2026-12-18T19:29:59Z"}
+
+                event: end
+                data: {"run_id":"run_5f0c...","status":"succeeded","updated_at":"2026-12-18T19:29:59Z"}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+  /api/v1/runtime/tools:
+    get:
+      tags: [tools]
+      operationId: listTools
+      summary: Built-in tools an agent definition may approve.
+      description: Requires `runtime.run.read`. Runtime never executes uploaded code.
+      responses:
+        '200':
+          description: Built-in tools.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: {type: array, items: {$ref: '#/components/schemas/Tool'}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+  /api/v1/runtime/usage:
+    get:
+      tags: [usage]
+      operationId: exportUsage
+      summary: Export native usage records of the active tenant.
+      description: Requires `runtime.usage.read` (admin). Same semantics as the internal export.
+      parameters:
+        - $ref: '#/components/parameters/OccurredFrom'
+        - $ref: '#/components/parameters/OccurredTo'
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/ExportLimit'
+      responses:
+        '200':
+          description: One page of the export.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/UsageExportPage'}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/Error'}
+  /internal/v1/usage:
+    get:
+      tags: [internal, usage]
+      operationId: exportUsageForService
+      summary: Tenant-scoped, paginated usage export for FinOps and Observability backfill.
+      description: |
+        Service token from `finops` or `observability` only. Runtime checks that the tenant
+        holds an active `runtime` license before answering; the caller is responsible for its
+        own entitlement and historical entitlement windows (filter with `occurred_from` /
+        `occurred_to`). Records are ordered by an internal sequence, not by `occurred_at`.
+
+        The first request (no `cursor`) fixes a snapshot boundary reported in `snapshot`.
+        `next_cursor` is opaque, signed, and bound to the tenant, filters and boundary; using it
+        with a different tenant or different filters returns `400 bad_request`. `next_cursor` is
+        null on the last page. `coverage.complete` is false when the requested window starts
+        before `coverage.retained_from` (records older than the retention window are gone).
+      security: [{bearer: []}]
+      parameters:
+        - {name: tenant_id, in: query, required: true, schema: {type: string, format: uuid}}
+        - $ref: '#/components/parameters/OccurredFrom'
+        - $ref: '#/components/parameters/OccurredTo'
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/ExportLimit'
+      responses:
+        '200':
+          description: One page of the export.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/UsageExportPage'}
+              example:
+                items:
+                  - event_id: e1000000-0000-4000-8000-000000000001
+                    tenant_id: 0b7d1c3e-5a40-4c5e-9a43-1f0a7c2e9b01
+                    recorded_at: '2026-12-18T19:29:58Z'
+                    usage_id: native:run_5f0c2d6e9a1b4c7d8e9f0a1b2c3d4e5f:step_1
+                    source:
+                      kind: native
+                      run_id: run_5f0c2d6e9a1b4c7d8e9f0a1b2c3d4e5f
+                      session_id: null
+                      agent_id: 7a1b2c3d-0000-4000-8000-00000000000a
+                      agent_version: 1
+                      simulated: true
+                    occurred_at: '2026-12-18T19:29:58Z'
+                    provider: local
+                    model: sim-small-2026-12
+                    tokens: {input_uncached: 1000, cache_read: 0, cache_write: 0, output: 250, reasoning: 0}
+                    pricing: {status: priced, currency: USD, rate_version: runtime-sim-2026-12-01, estimated_cost: '0.004000'}
+                next_cursor: null
+                snapshot: {as_of: '2026-12-18T19:30:00Z'}
+                coverage: {complete: true, retained_from: null}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/Error'}
+  /internal/v1/runs:
+    post:
+      tags: [internal, runs]
+      operationId: createRunForService
+      summary: Start a run on behalf of a signed-in user (MCP invocations, live evaluations).
+      description: |
+        Service token from `distribution` (mode `mcp`) or `evaluations` (mode `evaluation`)
+        only. Same checks as `createRun`, evaluated for `on_behalf_of` in `tenant_id`.
+        `Idempotency-Key` is required and scoped to the tenant and calling service.
+      security: [{bearer: []}]
+      parameters:
+        - $ref: '#/components/parameters/RequiredIdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/InternalRunCreate'}
+      responses:
+        '202':
+          description: Run accepted and queued.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Run'}
+        '200':
+          description: Idempotent replay.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Run'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/Error'}
+  /internal/v1/runs/{run_id}:
+    get:
+      tags: [internal, runs]
+      operationId: getRunForService
+      summary: Read a run started by the calling service.
+      security: [{bearer: []}]
+      parameters:
+        - $ref: '#/components/parameters/RunId'
+        - {name: tenant_id, in: query, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: The run.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Run'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+components:
+  securitySchemes:
+    bearer: {type: http, scheme: bearer, bearerFormat: JWT}
+    session_cookie: {type: apiKey, in: cookie, name: agentos_at}
+  parameters:
+    RunId:
+      name: run_id
+      in: path
+      required: true
+      schema: {type: string, pattern: '^run_[0-9a-f]{32}$'}
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      schema: {type: string, minLength: 1, maxLength: 128, pattern: '^[A-Za-z0-9._:-]+$'}
+    RequiredIdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema: {type: string, minLength: 1, maxLength: 128, pattern: '^[A-Za-z0-9._:-]+$'}
+    Cursor:
+      name: cursor
+      in: query
+      schema: {type: string, maxLength: 512}
+    Limit:
+      name: limit
+      in: query
+      schema: {type: integer, minimum: 1, maximum: 100, default: 25}
+    ExportLimit:
+      name: limit
+      in: query
+      schema: {type: integer, minimum: 1, maximum: 1000, default: 200}
+    OccurredFrom:
+      name: occurred_from
+      in: query
+      description: Inclusive lower bound on `occurred_at` (UTC).
+      schema: {type: string, format: date-time}
+    OccurredTo:
+      name: occurred_to
+      in: query
+      description: Exclusive upper bound on `occurred_at` (UTC).
+      schema: {type: string, format: date-time}
+  responses:
+    Error:
+      description: Error envelope.
+      content:
+        application/json:
+          schema: {$ref: '../../common/v1/components.yaml#/components/schemas/Error'}
+  schemas:
+    RunStatus:
+      type: string
+      enum: [queued, running, succeeded, failed, cancelled, timed_out]
+    RunMode:
+      type: string
+      enum: [playground, api, mcp, evaluation]
+    RunCreate:
+      type: object
+      additionalProperties: false
+      required: [agent_id, agent_version, input]
+      properties:
+        agent_id: {type: string, format: uuid}
+        agent_version: {type: integer, minimum: 1, description: Exact version. There is no "latest".}
+        input: {type: object, description: Validated against the version's input_schema. At most 64 KiB serialized.}
+        mode: {type: string, enum: [playground, api], default: api}
+    InternalRunCreate:
+      type: object
+      additionalProperties: false
+      required: [tenant_id, on_behalf_of, agent_id, agent_version, input]
+      properties:
+        tenant_id: {type: string, format: uuid}
+        on_behalf_of:
+          type: object
+          additionalProperties: false
+          required: [user_id, role]
+          properties:
+            user_id: {type: string, format: uuid}
+            role: {type: string, enum: [viewer, builder, admin]}
+        agent_id: {type: string, format: uuid}
+        agent_version: {type: integer, minimum: 1}
+        input: {type: object}
+    RunError:
+      type: object
+      additionalProperties: false
+      required: [code, message, retryable]
+      properties:
+        code:
+          type: string
+          description: Stable reason code.
+          enum:
+            - provider_rejected
+            - provider_unavailable
+            - provider_rate_limited
+            - provider_outcome_unknown
+            - model_not_configured
+            - tool_failed
+            - tool_not_permitted
+            - limit_exceeded
+            - timed_out
+            - cancelled
+            - license_revoked
+            - internal_error
+        message: {type: string, description: Safe English message; never contains prompts, outputs or secrets.}
+        retryable:
+          type: boolean
+          description: |
+            True only when the provider certainly did not process the request. Runtime never
+            retries automatically; start a new run with a new idempotency key.
+    Execution:
+      type: object
+      description: Exactly what ran. `simulated` is true for the deterministic local provider.
+      additionalProperties: false
+      required: [digest, provider, model, simulated]
+      properties:
+        digest: {type: string, pattern: '^sha256:[0-9a-f]{64}$', description: Digest of the published snapshot that ran.}
+        provider: {type: string, examples: [local, openai, anthropic]}
+        model: {type: string}
+        simulated: {type: boolean}
+        rate_version: {type: [string, 'null'], description: Rate card applied to estimated cost; null when unpriced.}
+    UsageSummary:
+      type: object
+      additionalProperties: false
+      required: [tokens, pricing_status, currency, estimated_cost, usage_ids]
+      properties:
+        tokens: {$ref: '#/components/schemas/Tokens'}
+        pricing_status: {type: string, enum: [priced, missing_rate, unpriced]}
+        currency: {const: USD}
+        estimated_cost: {$ref: '#/components/schemas/DecimalOrNull'}
+        usage_ids: {type: array, items: {type: string}}
+    Step:
+      type: object
+      additionalProperties: false
+      required: [seq, kind, status, started_at, finished_at]
+      properties:
+        seq: {type: integer, minimum: 1}
+        kind: {type: string, enum: [model, tool]}
+        status: {type: string, enum: [dispatched, completed, failed, unknown]}
+        provider: {type: [string, 'null']}
+        model: {type: [string, 'null']}
+        tool_id: {type: [string, 'null']}
+        usage_id: {type: [string, 'null']}
+        latency_ms: {type: [integer, 'null'], minimum: 0}
+        started_at: {type: string, format: date-time}
+        finished_at: {type: [string, 'null'], format: date-time}
+    RunSummary:
+      type: object
+      required: [run_id, agent_id, agent_version, status, mode, execution, created_by, created_at, started_at, finished_at]
+      properties:
+        run_id: {type: string, pattern: '^run_[0-9a-f]{32}$'}
+        agent_id: {type: string, format: uuid}
+        agent_version: {type: integer, minimum: 1}
+        status: {$ref: '#/components/schemas/RunStatus'}
+        mode: {$ref: '#/components/schemas/RunMode'}
+        execution: {$ref: '#/components/schemas/Execution'}
+        created_by: {type: string, description: User id, or `service:<id>` acting for a user.}
+        created_at: {type: string, format: date-time}
+        started_at: {type: [string, 'null'], format: date-time}
+        finished_at: {type: [string, 'null'], format: date-time}
+        latency_ms: {type: [integer, 'null'], minimum: 0}
+        error_code: {type: [string, 'null']}
+    Run:
+      allOf:
+        - $ref: '#/components/schemas/RunSummary'
+        - type: object
+          required: [input, output, error, usage, steps, tool_call_count, deadline_at, cancel_requested]
+          properties:
+            input: {type: object}
+            output:
+              type: [object, 'null']
+              required: [text]
+              properties:
+                text: {type: string}
+            error:
+              oneOf:
+                - {$ref: '#/components/schemas/RunError'}
+                - {type: 'null'}
+            usage: {$ref: '#/components/schemas/UsageSummary'}
+            steps: {type: array, items: {$ref: '#/components/schemas/Step'}}
+            tool_call_count: {type: integer, minimum: 0}
+            deadline_at: {type: string, format: date-time}
+            cancel_requested: {type: boolean}
+    RunStatusEvent:
+      type: object
+      required: [run_id, status, updated_at]
+      properties:
+        run_id: {type: string}
+        status: {$ref: '#/components/schemas/RunStatus'}
+        updated_at: {type: string, format: date-time}
+        error_code: {type: [string, 'null']}
+    Tool:
+      type: object
+      required: [id, name, description, input_schema, timeout_ms, max_results, data]
+      properties:
+        id: {type: string, examples: [catalog.search]}
+        name: {type: string}
+        description: {type: string}
+        input_schema: {type: object}
+        timeout_ms: {type: integer}
+        max_results: {type: integer}
+        data: {type: string, enum: [synthetic_seed], description: The tool reads only seeded synthetic data.}
+    Tokens:
+      type: object
+      additionalProperties: false
+      required: [input_uncached, cache_read, cache_write, output]
+      properties:
+        input_uncached: {type: integer, minimum: 0}
+        cache_read: {type: integer, minimum: 0}
+        cache_write: {type: integer, minimum: 0}
+        output: {type: integer, minimum: 0}
+        reasoning: {type: integer, minimum: 0, description: Subset of output.}
+    DecimalOrNull:
+      anyOf:
+        - {type: string, pattern: '^-?[0-9]+(\.[0-9]{1,12})?$'}
+        - {type: 'null'}
+    UsageRecord:
+      type: object
+      description: |
+        One native model call. Fields after `recorded_at` are exactly the `data` of
+        `usage.recorded.v1`; `event_id` is the id of the corresponding live event.
+      additionalProperties: false
+      required: [event_id, tenant_id, recorded_at, usage_id, source, occurred_at, provider, model, tokens, pricing]
+      properties:
+        event_id: {type: string, format: uuid}
+        tenant_id: {type: string, format: uuid}
+        recorded_at: {type: string, format: date-time}
+        usage_id: {type: string, examples: ['native:run_5f0c2d6e9a1b4c7d8e9f0a1b2c3d4e5f:step_1']}
+        source:
+          type: object
+          additionalProperties: false
+          required: [kind, run_id, session_id, agent_id, agent_version, simulated]
+          properties:
+            kind: {const: native}
+            run_id: {type: string}
+            session_id: {type: 'null'}
+            agent_id: {type: string, format: uuid}
+            agent_version: {type: integer, minimum: 1}
+            simulated: {type: boolean}
+        occurred_at: {type: string, format: date-time}
+        provider: {type: string}
+        model: {type: string}
+        tokens: {$ref: '#/components/schemas/Tokens'}
+        pricing:
+          type: object
+          additionalProperties: false
+          required: [status, currency, rate_version, estimated_cost]
+          properties:
+            status: {type: string, enum: [priced, missing_rate, unpriced]}
+            currency: {const: USD}
+            rate_version: {type: [string, 'null']}
+            estimated_cost: {$ref: '#/components/schemas/DecimalOrNull'}
+    UsageExportPage:
+      type: object
+      additionalProperties: false
+      required: [items, next_cursor, snapshot, coverage]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/UsageRecord'}}
+        next_cursor: {type: [string, 'null']}
+        snapshot:
+          type: object
+          additionalProperties: false
+          required: [as_of]
+          properties:
+            as_of: {type: string, format: date-time, description: Records written after this instant are not in this export.}
+        coverage:
+          type: object
+          additionalProperties: false
+          required: [complete, retained_from]
+          properties:
+            complete: {type: boolean}
+            retained_from:
+              type: [string, 'null']
+              format: date-time
+              description: Oldest occurred_at still retained; null when nothing has been purged.
