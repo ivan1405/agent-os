@@ -24,6 +24,8 @@ AuditAction = Literal[
 
 _LIMIT_KEY = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 MAX_LIMITS = 32
+MAX_LIMIT_INTEGER_DIGITS = 18
+MAX_LIMIT_FRACTION_DIGITS = 10
 Limits = dict[str, Decimal]
 
 
@@ -141,6 +143,16 @@ def parse_limits(raw: Mapping[str, object]) -> Limits:
             raise InvalidLicenseError(f"limit {key} must be a decimal string") from None
         if not number.is_finite() or number < 0:
             raise InvalidLicenseError(f"limit {key} must be a non-negative decimal")
+        exponent = number.as_tuple().exponent
+        if (
+            not isinstance(exponent, int)
+            or number.adjusted() >= MAX_LIMIT_INTEGER_DIGITS
+            or -exponent > MAX_LIMIT_FRACTION_DIGITS
+        ):
+            raise InvalidLicenseError(
+                f"limit {key} allows at most {MAX_LIMIT_INTEGER_DIGITS} integer and "
+                f"{MAX_LIMIT_FRACTION_DIGITS} fraction digits"
+            )
         limits[key] = number
     return limits
 

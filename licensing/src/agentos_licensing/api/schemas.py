@@ -2,14 +2,22 @@ from datetime import datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictInt,
+    StrictStr,
+    StringConstraints,
+)
 
 Decision = Literal["active", "none", "expired", "suspended", "revoked"]
 EntitlementName = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9-]{0,62}$")]
 PlanId = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9-]{0,62}$")]
 LimitName = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,63}$")]
 LimitValue = Annotated[
-    str | int,
+    StrictStr | StrictInt,
     Field(description="Non-negative decimal; money is a decimal string in USD."),
 ]
 LimitsIn = Annotated[dict[LimitName, LimitValue], Field(max_length=32)]
