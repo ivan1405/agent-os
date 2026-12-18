@@ -4,7 +4,7 @@ import os
 import sys
 from pathlib import Path
 
-from agentos_bootstrap.broker import provision_stream
+from agentos_bootstrap.broker import provision_stream, reload_config
 from agentos_bootstrap.catalog import load_catalog
 from agentos_bootstrap.postgres import DatabaseGrant, connect_admin, provision_databases
 from agentos_bootstrap.secret_files import generate_secrets
@@ -36,17 +36,18 @@ def _postgres(args: argparse.Namespace) -> None:
 
 
 def _nats(args: argparse.Namespace) -> None:
-    password = (Path(args.secrets_dir) / "admin_password").read_text()
+    root = Path(args.secrets_dir)
     url = os.environ.get("AGENTOS_NATS_URL", "nats://nats:4222")
+    asyncio.run(reload_config(url, (root / "system_password").read_text()))
     result = asyncio.run(
         provision_stream(
             url,
-            password,
+            (root / "admin_password").read_text(),
             max_age_days=int(os.environ.get("AGENTOS_EVENTS_MAX_AGE_DAYS", "30")),
             max_bytes=int(os.environ.get("AGENTOS_EVENTS_MAX_BYTES", str(1024**3))),
         )
     )
-    print(f"stream EVENTS {result}")
+    print(f"configuration reloaded; stream EVENTS {result}")
 
 
 def main(argv: list[str] | None = None) -> None:

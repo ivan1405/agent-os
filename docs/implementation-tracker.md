@@ -24,6 +24,6 @@ Base branch for all work: `integration` (baseline 024b643, infrastructure 194f7b
 | D | observability, finops | — | [62a12b20](https://parser.devinenterprise.com/sessions/62a12b20917745aebe4004795dbd7e3c) | running | — | — |
 | E | studio, runtime, model-gateway | — | [21c4f280](https://parser.devinenterprise.com/sessions/21c4f28047424d8fa1d428da1a11fa84) | running | — | — |
 | F | distribution | — | [47240f35](https://parser.devinenterprise.com/sessions/47240f3518b14b4aaf7c2f3adffbea6f) | running | — | — |
-| G | evaluations, governance | — | [24ce32f8](https://parser.devinenterprise.com/sessions/24ce32f887dd4330974ea3908ee51786) | running | — | — |
+| G | evaluations, governance | `devin/1797623661-evaluations-governance` | [24ce32f8](https://parser.devinenterprise.com/sessions/24ce32f887dd4330974ea3908ee51786) | merged ([#1](https://github.com/ivan1405/agent-os/pull/1)) | governance 75, evaluations 74 tests; both profiles boot healthy | identity approval requirements (A), runtime executions (E) |
 | H | frontend | — | [57e8c0b3](https://parser.devinenterprise.com/sessions/57e8c0b3d7914fbebcca9a77f1a8fd45) | running; design choice pending | — | — |
-| I | tests | — | [d2451636](https://parser.devinenterprise.com/sessions/d2451636126743519e3b69ca61d82e34) | running | — | — |
+| I | tests | `devin/1797623663-tests-suites` | [d2451636](https://parser.devinenterprise.com/sessions/d2451636126743519e3b69ca61d82e34) | merged ([#2](https://github.com/ivan1405/agent-os/pull/2)) | contracts 128 passed after merge; integration journeys skip until services land | `compose.test.yaml` once api-gateway lands |
