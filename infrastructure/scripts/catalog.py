@@ -5,7 +5,9 @@
 """Validate every <module>/module.yaml and print the module catalog as JSON.
 
     uv run infrastructure/scripts/catalog.py            # validate and print the catalog
-    uv run infrastructure/scripts/catalog.py --check    # validate only
+    uv run infrastructure/scripts/catalog.py --check            # validate only
+    uv run infrastructure/scripts/catalog.py --write            # validate and update contracts/modules/catalog.json
+    uv run infrastructure/scripts/catalog.py --check-catalog    # validate and fail if catalog.json is stale
 """
 
 import json
@@ -16,6 +18,7 @@ import yaml
 from jsonschema import Draft202012Validator
 
 ROOT = Path(__file__).resolve().parents[2]
+CATALOG = ROOT / "contracts/modules/catalog.json"
 
 
 def load_manifests(root: Path) -> list[dict]:
@@ -66,11 +69,20 @@ def cross_checks(manifests: list[dict], root: Path) -> list[str]:
 
 def main() -> None:
     manifests = load_manifests(ROOT)
-    if "--check" in sys.argv:
+    rendered = json.dumps({"schema_version": 1, "modules": manifests}, indent=2) + "\n"
+    if "--write" in sys.argv:
+        CATALOG.write_text(rendered)
+        print(f"wrote {len(manifests)} modules to {CATALOG.relative_to(ROOT)}")
+    elif "--check" in sys.argv:
         print(f"{len(manifests)} module manifests valid")
-        return
-    json.dump({"schema_version": 1, "modules": manifests}, sys.stdout, indent=2)
-    sys.stdout.write("\n")
+    elif "--check-catalog" in sys.argv:
+        if not CATALOG.exists() or CATALOG.read_text() != rendered:
+            raise SystemExit(
+                f"{CATALOG.relative_to(ROOT)} is stale; run uv run infrastructure/scripts/catalog.py --write"
+            )
+        print(f"{len(manifests)} module manifests valid; catalog up to date")
+    else:
+        sys.stdout.write(rendered)
 
 
 if __name__ == "__main__":
