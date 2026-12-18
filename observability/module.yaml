@@ -1,0 +1,38 @@
+schema_version: 1
+id: observability
+name: Observability
+kind: optional
+profile: observability
+entitlement: observability
+version: 0.1.0
+description: Session, run and usage projections with filters, trends, success rate and p95 latency with denominators, data freshness and drill-down to usage records.
+service:
+  host: observability
+  port: 8000
+  health: /health/ready
+  database: true
+  worker: true
+routes:
+  - prefix: /api/v1/observability
+dependencies:
+  required: [identity, licensing]
+  optional: [ingestion, runtime]
+actions:
+  - id: observability.read
+    description: Read session, run and usage projections, trends, metrics, freshness and coverage.
+    min_role: viewer
+    licensed: true
+  - id: observability.backfill.run
+    description: Pull eligible usage history from source exports after a license grant.
+    min_role: admin
+    licensed: true
+events:
+  publishes: []
+  consumes:
+    - session.imported.v1
+    - run.completed.v1
+    - usage.recorded.v1
+ui:
+  feature: observability
+  label: Observability
+  group: Operate

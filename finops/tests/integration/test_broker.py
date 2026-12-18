@@ -3,7 +3,6 @@
 import asyncio
 from collections.abc import Callable
 from datetime import datetime
-from decimal import Decimal
 
 import nats
 import pytest
@@ -134,6 +133,5 @@ async def test_consumer_catches_up_dedupes_and_survives_a_failed_delivery(
             await conn.execute(select(license_states.c.tenant_id, license_states.c.status))
         ).all()
     assert [tuple(row) for row in state] == [(TENANT_B, "active")]
-    assert Decimal("0") == Decimal(0)
     for broker in (runtime, ingestion, licensing_broker, finops):
         await broker.close()
