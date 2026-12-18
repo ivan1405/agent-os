@@ -477,7 +477,8 @@ class ChannelService:
             )
             if decision == "approved" or not latest:
                 return
-            for channel in await repo.live_channels_for(tenant_id, agent_id, version):
+            live = await repo.live_channels_for(tenant_id, agent_id, version, for_update=True)
+            for channel in live:
                 if not rules.affected_by_approval(channel.type, scope):
                     continue
                 updated = rules.disabled(channel, f"approval_{decision}", now)

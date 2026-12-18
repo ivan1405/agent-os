@@ -329,7 +329,7 @@ class Repository:
         return [_channel(row) for row in (await self.conn.execute(query)).all()]
 
     async def live_channels_for(
-        self, tenant_id: UUID, agent_id: UUID, agent_version: int
+        self, tenant_id: UUID, agent_id: UUID, agent_version: int, *, for_update: bool = False
     ) -> list[Channel]:
         query = select(channels).where(
             channels.c.tenant_id == tenant_id,
@@ -337,6 +337,8 @@ class Repository:
             channels.c.agent_version == agent_version,
             channels.c.state == ChannelState.ACTIVE.value,
         )
+        if for_update:
+            query = query.with_for_update()
         return [_channel(row) for row in (await self.conn.execute(query)).all()]
 
     async def add_credential(self, credential: Credential, token_hash: str) -> None:
