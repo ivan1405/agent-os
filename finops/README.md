@@ -26,10 +26,23 @@ and reprices with an audit trail. Estimates are not invoices.
 3. Totals and breakdowns add stored line amounts (`NUMERIC(24,12)`) with no
    further rounding. JSON carries decimal strings without trailing zeros;
    rounding for display is the client's job.
-4. Each line has a basis: `provider_reported` (the provider's own figure,
-   wins when present and is never repriced), `estimated` (price table), or
-   `unpriced` (no price version or no rate for a used category; counted, never
-   guessed, with an `unpriced_reason`).
+4. Each line has a basis: `provider_reported` (the provider's own figure in
+   its own currency, wins when present and is never repriced), `estimated`
+   (price table), or `unpriced` (counted, never guessed, with an
+   `unpriced_reason`: `missing_tokens:<categories>`, `no_price_version` or
+   `no_rate:<category>`).
+5. `usage.recorded.v1` 1.1: a `null` token category, or one listed in
+   `missing_categories`, was not reported and is stored as `null`, never `0`.
+   A line missing a billable category (`input_uncached`, `cache_read`,
+   `cache_write`, `output`) is `unpriced` with reason
+   `missing_tokens:<categories>`: comma-separated in that order, for example
+   `missing_tokens:cache_read,cache_write`, decided before any price lookup.
+   A missing `reasoning` count alone does not block pricing. Summaries,
+   budgets and repricing audits count `missing_token_records` and
+   `missing_rate_records` separately.
+6. A later delivery of the same usage key replaces the line only when its
+   missing categories are a strict subset of the stored ones: a complete
+   record upgrades a partial line, and nothing downgrades a line.
 
 Acceptance example: USD 2 (uncached input) and USD 8 (output) per million;
 1,000 + 250 tokens cost exactly `0.004`.
@@ -65,10 +78,18 @@ Acceptance example: USD 2 (uncached input) and USD 8 (output) per million;
   and repeated backfills converge on one line. A run that reads every source
   completely marks the covered skipped days as recovered; otherwise it ends
   `partial` with per-source status, and `freshness.partial` stays true.
-- Usage export contract assumed until ingestion and runtime publish theirs:
-  `GET /internal/v1/usage-exports/{tenant_id}?from&until&limit&cursor` with a
-  service token, returning `{items: [usage.recorded.v1 data], next_cursor,
-  snapshot_at, available_from}`.
+- Backfill reads each source's usage export, `exportUsageForService` in
+  `contracts/http/ingestion/v1/openapi.yaml` (runtime exposes the same path and
+  shape): `GET /internal/v1/tenants/{tenant_id}/usage?occurred_from&occurred_to&limit&cursor[&since_boundary]`
+  with a finops service token, returning `UsagePage {items, next_cursor,
+  snapshot {boundary, as_of}, coverage}`, 1,000 records per page (the contract
+  maximum).
+- `mode: incremental` (default) passes `since_boundary` = the highest
+  `snapshot.boundary` of an earlier complete export of a window that contains
+  the requested one, so only usage recorded after it is read again; `full`
+  re-reads the whole window. A source whose `coverage.complete` is false ends
+  `incomplete` with its `coverage_reasons` and saves no checkpoint, so the next
+  incremental run resumes from the last complete export.
 
 ## Configuration
 

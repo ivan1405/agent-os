@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-os.local/contracts/events/agent.version.withdrawn/v1/schema.json",
+  "title": "Agent version withdrawn",
+  "description": "Registry withdrew a published agent version. A withdrawn version must never be launched again; listings and channels pinned to it stop offering it. The free-text reason stays in the registry.",
+  "x-owner": "registry",
+  "x-consumers": [
+    "marketplace",
+    "distribution",
+    "governance"
+  ],
+  "x-subject": "events.agent.version.withdrawn.v1",
+  "allOf": [
+    {
+      "$ref": "../../envelope/v1/schema.json"
+    }
+  ],
+  "properties": {
+    "type": {
+      "const": "agent.version.withdrawn"
+    },
+    "version": {
+      "const": 1
+    },
+    "data": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "agent_id",
+        "version",
+        "digest",
+        "withdrawn_by",
+        "revision"
+      ],
+      "properties": {
+        "agent_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "digest": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "withdrawn_by": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    }
+  }
+}

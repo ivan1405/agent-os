@@ -23,7 +23,7 @@ drill-down from every aggregate to the usage records behind it.
 | --- | --- | --- |
 | `runs` | `(tenant_id, run_id)` | first `run.completed.v1` wins; duration = `finished_at - started_at` |
 | `sessions` | `(tenant_id, session_id)` | a higher `revision` replaces the row; equal or lower is ignored |
-| `usage_records` | `(tenant_id, usage_id)` | first wins; live, replay, reimport and backfill converge |
+| `usage_records` | `(tenant_id, usage_id)` | first wins unless a later delivery reports a strict subset of its missing token categories; live, replay, reimport and backfill converge |
 | `telemetry_sources` | `(tenant_id, source)` | first/last event time and last receipt per source |
 
 Events are recorded in the inbox per consumer, so redelivery is a no-op.
@@ -52,6 +52,14 @@ outputs, tool arguments or raw paths (`project_label` is the redacted label).
 - Run details list `missing_usage_ids` (reported by the run, not received);
   session details are `incomplete` while fewer usage records arrived than the
   import reported.
+- `usage.recorded.v1` 1.1: a `null` token category, or one listed in
+  `missing_categories`, was not reported and is stored as `null`, never `0`.
+  A record missing a billable category (`input_uncached`, `cache_read`,
+  `cache_write`, `output`) has `telemetry: incomplete` and its
+  `missing_categories`; a missing `reasoning` count alone does not. Aggregates
+  report `incomplete_records` next to `records` (token totals sum reported
+  counts only), `GET /usage-records?telemetry=incomplete` drills down to them,
+  and run and session details are `incomplete` while a linked record is.
 - Every trend bucket and breakdown row carries a `drilldown` query for
   `GET /usage-records`.
 - Freshness: request time, oldest consumer heartbeat, last receipt for the
@@ -70,10 +78,18 @@ outputs, tool arguments or raw paths (`project_label` is the redacted label).
   events. A complete run marks skipped usage days recovered. Session and run
   history have no export contract yet, so their skipped days stay pending and
   the data stays `partial`.
-- Usage export contract assumed until ingestion and runtime publish theirs:
-  `GET /internal/v1/usage-exports/{tenant_id}?from&until&limit&cursor` with a
-  service token, returning `{items: [usage.recorded.v1 data], next_cursor,
-  snapshot_at, available_from}`.
+- Backfill reads each source's usage export, `exportUsageForService` in
+  `contracts/http/ingestion/v1/openapi.yaml` (runtime exposes the same path and
+  shape): `GET /internal/v1/tenants/{tenant_id}/usage?occurred_from&occurred_to&limit&cursor[&since_boundary]`
+  with an observability service token, returning `UsagePage {items, next_cursor,
+  snapshot {boundary, as_of}, coverage}`, 1,000 records per page (the contract
+  maximum).
+- `mode: incremental` (default) passes `since_boundary` = the highest
+  `snapshot.boundary` of an earlier complete export of a window that contains
+  the requested one, so only usage recorded after it is read again; `full`
+  re-reads the whole window. A source whose `coverage.complete` is false ends
+  `incomplete` with its `coverage_reasons` and saves no checkpoint, so the next
+  incremental run resumes from the last complete export.
 
 ## Configuration
 

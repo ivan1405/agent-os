@@ -1,23 +1,26 @@
 """Explicit, authorized backfill from the source services' usage exports.
 
+An incremental backfill passes `since_boundary` from the highest boundary of a complete export
+of a window that contains the requested one, so only usage recorded after it is read again.
+
 Backfilled usage goes through the same `store_usage` as live events, so overlapping live
 delivery, replays and repeated backfills converge on one cost line per usage key.
 """
 
 import logging
 from collections.abc import Callable, Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID, uuid4
 
 from pydantic import ValidationError
-from sqlalchemy import Row, select, update
+from sqlalchemy import Row, func, select, update
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from agentos_finops.adapters.exports import SourceUnavailableError, UsageExportSource
 from agentos_finops.adapters.licensing import LicenseGate, LicensingUnavailableError
-from agentos_finops.adapters.tables import backfills, skipped_periods
+from agentos_finops.adapters.tables import backfills, export_checkpoints, skipped_periods
 from agentos_finops.application.budgets import evaluate_budgets
 from agentos_finops.application.costlines import store_usage
 from agentos_finops.domain.budgets import month_of
@@ -36,8 +39,11 @@ class SourceResult:
     duplicates: int = 0
     rejected: int = 0
     outside_window: int = 0
+    since_boundary: str | None = None
+    boundary: str | None = None
     snapshot_at: str | None = None
-    available_from: str | None = None
+    coverage_complete: bool | None = None
+    coverage_reasons: list[str] = field(default_factory=list)
     error: str | None = None
 
 
@@ -53,6 +59,7 @@ async def request_backfill(
     from_at: datetime,
     until_at: datetime,
     now: datetime,
+    mode: str = "incremental",
 ) -> Row[Any]:
     """Queue a backfill. One queued or running backfill per tenant at a time."""
     active = (
@@ -75,6 +82,7 @@ async def request_backfill(
                 requested_by=actor,
                 from_at=from_at,
                 until_at=until_at,
+                mode=mode,
                 status="queued",
                 created_at=now,
             )
@@ -194,28 +202,36 @@ class BackfillRunner:
             if stopped:
                 result.status = "cancelled"
                 continue
+            if job.mode == "incremental":
+                result.since_boundary = await self._checkpoint(
+                    tenant_id, source.name, from_at, until_at
+                )
             try:
-                async for page in source.pages(tenant_id, from_at, until_at):
+                async for page in source.pages(tenant_id, from_at, until_at, result.since_boundary):
                     if stopped := await self._licensed(tenant_id):
                         result.status = "cancelled"
                         break
                     result.pages += 1
                     if result.pages == 1:
-                        result.snapshot_at = (
-                            page.snapshot_at.isoformat() if page.snapshot_at else None
-                        )
-                        result.available_from = (
-                            page.available_from.isoformat() if page.available_from else None
-                        )
+                        result.boundary = page.boundary
+                        result.snapshot_at = page.as_of.isoformat()
+                        result.coverage_complete = True
+                    if not page.coverage_complete:
+                        result.coverage_complete = False
+                    result.coverage_reasons = sorted(
+                        {*result.coverage_reasons, *page.coverage_reasons}
+                    )
                     await self._store_page(
                         tenant_id, source.name, from_at, until_at, page.items, result, months
                     )
                 else:
-                    expired = (
-                        result.available_from is not None
-                        and datetime.fromisoformat(result.available_from) > from_at
-                    )
-                    result.status = "incomplete" if expired else "completed"
+                    if result.coverage_complete:
+                        result.status = "completed"
+                        await self._save_checkpoint(
+                            backfill_id, tenant_id, from_at, until_at, result
+                        )
+                    else:
+                        result.status = "incomplete"
             except SourceUnavailableError as exc:
                 result.status = "unavailable"
                 result.error = str(exc)
@@ -242,6 +258,52 @@ class BackfillRunner:
         if any(result.status in ("completed", "incomplete") for result in results):
             return await self._finish(backfill_id, "partial", results, "incomplete_coverage")
         return await self._finish(backfill_id, "failed", results, "sources_unavailable")
+
+    async def _checkpoint(
+        self, tenant_id: UUID, source: str, from_at: datetime, until_at: datetime
+    ) -> str | None:
+        """Highest boundary of a complete export of a window that contains this one."""
+        async with self._engine.connect() as conn:
+            return (
+                await conn.execute(
+                    select(export_checkpoints.c.boundary)
+                    .where(
+                        export_checkpoints.c.tenant_id == tenant_id,
+                        export_checkpoints.c.source == source,
+                        export_checkpoints.c.from_at <= from_at,
+                        export_checkpoints.c.until_at >= until_at,
+                    )
+                    .order_by(
+                        func.length(export_checkpoints.c.boundary).desc(),
+                        export_checkpoints.c.boundary.desc(),
+                    )
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+
+    async def _save_checkpoint(
+        self,
+        backfill_id: UUID,
+        tenant_id: UUID,
+        from_at: datetime,
+        until_at: datetime,
+        result: SourceResult,
+    ) -> None:
+        if result.boundary is None or result.snapshot_at is None:
+            return
+        async with self._engine.begin() as conn:
+            await conn.execute(
+                export_checkpoints.insert().values(
+                    tenant_id=tenant_id,
+                    source=result.source,
+                    backfill_id=backfill_id,
+                    from_at=from_at,
+                    until_at=until_at,
+                    boundary=result.boundary,
+                    as_of=datetime.fromisoformat(result.snapshot_at),
+                    created_at=self._clock(),
+                )
+            )
 
     async def _store_page(
         self,

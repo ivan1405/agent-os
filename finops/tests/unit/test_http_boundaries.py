@@ -1,14 +1,24 @@
 from collections.abc import AsyncIterator, Callable
 from datetime import datetime
-from typing import Any
 
 import httpx
 import pytest
 from agentos_auth import ServiceTokenProvider
+from jsonschema import Draft202012Validator
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from agentos_finops.adapters.exports import HttpUsageExport, SourceUnavailableError
-from tests.conftest import NOW, TENANT_A, TENANT_B, FakeLicensing, build_test_app, usage_data
+from tests.conftest import (
+    NOW,
+    TENANT_A,
+    TENANT_B,
+    FakeLicensing,
+    build_test_app,
+    export_record,
+    usage_data,
+    usage_page,
+    usage_page_schema,
+)
 
 
 @pytest.fixture
@@ -84,28 +94,49 @@ def _export_client(responses: list[httpx.Response], seen: list[httpx.Request]) -
     return HttpUsageExport("ingestion", "http://ingestion:8000", tokens, http, page_size=2)
 
 
-async def test_export_client_follows_cursors_with_a_service_token() -> None:
+async def test_export_client_follows_the_export_contract_with_a_service_token() -> None:
     seen: list[httpx.Request] = []
-    page: dict[str, Any] = {"snapshot_at": "2026-12-18T12:00:00Z", "available_from": None}
+    first = usage_page(
+        [export_record(usage_data("claude_code:u-1", kind="claude_code"), 5)],
+        boundary=6,
+        next_cursor="c2",
+    )
+    second = usage_page(
+        [export_record(usage_data("claude_code:u-2", kind="claude_code", output=None), 6)],
+        boundary=6,
+        complete=False,
+    )
+    contract = Draft202012Validator(usage_page_schema())
+    contract.validate(first)
+    contract.validate(second)
     client = _export_client(
-        [
-            httpx.Response(200, json={**page, "items": [usage_data("u-1")], "next_cursor": "c2"}),
-            httpx.Response(200, json={**page, "items": [usage_data("u-2")], "next_cursor": None}),
-        ],
-        seen,
+        [httpx.Response(200, json=first), httpx.Response(200, json=second)], seen
     )
     pages = [
         p
         async for p in client.pages(
-            TENANT_A, datetime.fromisoformat("2026-12-01T00:00:00+00:00"), NOW
+            TENANT_A, datetime.fromisoformat("2026-12-01T00:00:00+00:00"), NOW, "4"
         )
     ]
-    assert [[item["usage_id"] for item in p.items] for p in pages] == [["u-1"], ["u-2"]]
-    assert pages[0].snapshot_at == datetime.fromisoformat("2026-12-18T12:00:00+00:00")
-    assert seen[0].url.path == f"/internal/v1/usage-exports/{TENANT_A}"
-    assert seen[0].url.params["limit"] == "2"
-    assert "cursor" not in seen[0].url.params
-    assert seen[1].url.params["cursor"] == "c2"
+    assert [[item["usage_id"] for item in p.items] for p in pages] == [
+        ["claude_code:u-1"],
+        ["claude_code:u-2"],
+    ]
+    assert [
+        (p.boundary, p.next_cursor, p.coverage_complete, p.coverage_reasons) for p in pages
+    ] == [
+        ("6", "c2", True, ()),
+        ("6", None, False, ("last_import_failed",)),
+    ]
+    assert pages[0].as_of == datetime.fromisoformat("2026-12-18T12:00:00+00:00")
+    assert seen[0].url.path == f"/internal/v1/tenants/{TENANT_A}/usage"
+    assert dict(seen[0].url.params) == {
+        "occurred_from": "2026-12-01T00:00:00+00:00",
+        "occurred_to": "2026-12-18T12:00:00+00:00",
+        "limit": "2",
+        "since_boundary": "4",
+    }
+    assert dict(seen[1].url.params) == {**dict(seen[0].url.params), "cursor": "c2"}
     assert {request.headers["authorization"] for request in seen} == {"Bearer svc-token"}
 
 
@@ -115,6 +146,22 @@ async def test_export_client_follows_cursors_with_a_service_token() -> None:
         (httpx.Response(404), "http_404"),
         (httpx.Response(200, json={"items": "nope"}), "invalid_response"),
         (httpx.Response(200, text="not json"), "invalid_response"),
+        (
+            httpx.Response(
+                200,
+                json={
+                    **usage_page([], boundary=1),
+                    "snapshot": {"boundary": "-1", "as_of": "2026-12-18T12:00:00Z"},
+                },
+            ),
+            "invalid_response",
+        ),
+        (
+            httpx.Response(
+                200, json={**usage_page([], boundary=1), "coverage": {"complete": "yes"}}
+            ),
+            "invalid_response",
+        ),
     ],
 )
 async def test_export_failures_become_safe_reason_codes(

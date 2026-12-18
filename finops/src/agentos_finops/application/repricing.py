@@ -17,7 +17,7 @@ from agentos_finops.application.costlines import cost_columns, fact_from_row
 from agentos_finops.application.prices import load_versions
 from agentos_finops.domain.budgets import month_of
 from agentos_finops.domain.money import format_decimal
-from agentos_finops.domain.pricing import applicable_version, price_usage
+from agentos_finops.domain.pricing import MISSING_TOKENS, applicable_version, price_usage
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,7 +61,7 @@ async def reprice(
     versions = await load_versions(conn, tenant_id, scope.provider, scope.model)
     before: dict[str, Decimal] = defaultdict(Decimal)
     after: dict[str, Decimal] = defaultdict(Decimal)
-    unpriced_before = unpriced_after = 0
+    unpriced_before = unpriced_after = missing_tokens_before = missing_tokens_after = 0
     changes: list[dict[str, Any]] = []
     months: set[str] = set()
     for row in rows:
@@ -70,11 +70,17 @@ async def reprice(
             fact, applicable_version(versions, fact.provider, fact.model, fact.occurred_at)
         )
         if row.amount is None:
-            unpriced_before += 1
+            if (row.unpriced_reason or "").startswith(MISSING_TOKENS):
+                missing_tokens_before += 1
+            else:
+                unpriced_before += 1
         else:
             before[row.currency] += row.amount
         if new.amount is None or new.currency is None:
-            unpriced_after += 1
+            if (new.unpriced_reason or "").startswith(MISSING_TOKENS):
+                missing_tokens_after += 1
+            else:
+                unpriced_after += 1
         else:
             after[new.currency] += new.amount
         old_key = (row.basis, row.amount, row.currency, row.price_version_id, row.rate_version)
@@ -112,6 +118,7 @@ async def reprice(
             for currency in currencies
         },
         "missing_rate_records": {"before": unpriced_before, "after": unpriced_after},
+        "missing_token_records": {"before": missing_tokens_before, "after": missing_tokens_after},
     }
     record = (
         await conn.execute(

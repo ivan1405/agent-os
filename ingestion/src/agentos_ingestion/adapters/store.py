@@ -31,7 +31,7 @@ from agentos_ingestion.domain import identity
 from agentos_ingestion.domain.checkpoints import Checkpoint
 from agentos_ingestion.domain.diagnostics import QuarantineCode
 from agentos_ingestion.domain.records import LineResult, UsageObservation
-from agentos_ingestion.domain.tokens import REQUIRED_CATEGORIES, TokenCounts
+from agentos_ingestion.domain.tokens import TokenCounts
 
 PRICING_UNPRICED: dict[str, Any] = {
     "status": "unpriced",
@@ -407,7 +407,7 @@ async def mark_file(conn: AsyncConnection, tenant_id: UUID, file_pk: UUID, statu
 async def settle(
     conn: AsyncConnection, tenant_id: UUID, usage_ids: Iterable[str], *, correlation_id: str
 ) -> int:
-    """Give unsettled usage export sequence numbers and publish the complete ones.
+    """Give unsettled usage export sequence numbers and publish each as usage.recorded.v1.
 
     The per-tenant counter row is locked until commit, so sequences become visible in
     commit order and an export snapshot never has gaps that fill in later.
@@ -471,7 +471,7 @@ async def settle(
         tokens = TokenCounts(
             row.input_uncached, row.cache_read, row.cache_write, row.output, row.reasoning
         )
-        confirmed = all(getattr(row, name) is not None for name in REQUIRED_CATEGORIES)
+        confirmed = tokens.complete
         agent = project_agents.get(row.project_key or "") or source_agents.get(row.source_id)
         updates.append(
             {
@@ -482,33 +482,33 @@ async def settle(
                 "b_settled": settled_at,
             }
         )
-        if confirmed:
-            events.append(
-                EventEnvelope.new(
-                    "usage.recorded.v1",
-                    producer=MODULE_ID,
-                    tenant_id=tenant_id,
-                    correlation_id=correlation_id,
-                    occurred_at=settled_at,
-                    event_id=identity.usage_event_id(tenant_id, row.usage_id),
-                    data={
-                        "usage_id": row.usage_id,
-                        "source": {
-                            "kind": row.kind,
-                            "run_id": None,
-                            "session_id": row.session_id,
-                            "agent_id": str(agent) if agent else None,
-                            "agent_version": None,
-                            "simulated": row.simulated,
-                        },
-                        "occurred_at": iso(row.occurred_at),
-                        "provider": row.provider,
-                        "model": row.model,
-                        "tokens": tokens.event_payload(),
-                        "pricing": dict(PRICING_UNPRICED),
+        events.append(
+            EventEnvelope.new(
+                "usage.recorded.v1",
+                producer=MODULE_ID,
+                tenant_id=tenant_id,
+                correlation_id=correlation_id,
+                occurred_at=settled_at,
+                event_id=identity.usage_event_id(tenant_id, row.usage_id),
+                data={
+                    "usage_id": row.usage_id,
+                    "source": {
+                        "kind": row.kind,
+                        "run_id": None,
+                        "session_id": row.session_id,
+                        "agent_id": str(agent) if agent else None,
+                        "agent_version": None,
+                        "simulated": row.simulated,
                     },
-                )
+                    "occurred_at": iso(row.occurred_at),
+                    "provider": row.provider,
+                    "model": row.model,
+                    "tokens": tokens.event_payload(),
+                    "missing_categories": tokens.missing_categories,
+                    "pricing": dict(PRICING_UNPRICED),
+                },
             )
+        )
     await conn.execute(
         update(usage_records)
         .where(usage_records.c.id == bindparam("b_id"))

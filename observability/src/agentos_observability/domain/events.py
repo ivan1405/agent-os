@@ -12,6 +12,9 @@ RUN_STATUSES: tuple[RunStatus, ...] = ("succeeded", "failed", "cancelled", "time
 SOURCES: tuple[SourceKind, ...] = ("native", "claude_code", "codex")
 Identifier = Annotated[str, StringConstraints(min_length=1, max_length=300)]
 Count = Annotated[int, Field(ge=0)]
+TokenCategory = Literal["input_uncached", "cache_read", "cache_write", "output", "reasoning"]
+BILLABLE_CATEGORIES: tuple[str, ...] = ("input_uncached", "cache_read", "cache_write", "output")
+TOKEN_CATEGORIES: tuple[str, ...] = (*BILLABLE_CATEGORIES, "reasoning")
 
 
 class _Model(BaseModel):
@@ -69,10 +72,12 @@ class UsageSource(_Model):
 
 
 class UsageTokens(_Model):
-    input_uncached: Count
-    cache_read: Count
-    cache_write: Count
-    output: Count
+    """usage.recorded.v1 1.1: null means the source did not report the category, never zero."""
+
+    input_uncached: Count | None
+    cache_read: Count | None
+    cache_write: Count | None
+    output: Count | None
     reasoning: Count | None = None
 
 
@@ -87,7 +92,27 @@ class UsageRecordedV1(_Model):
     provider: Annotated[str, StringConstraints(min_length=1, max_length=100)]
     model: Annotated[str, StringConstraints(min_length=1, max_length=200)]
     tokens: UsageTokens
+    missing_categories: tuple[TokenCategory, ...] = ()
     pricing: UsagePricing
+
+    def missing(self) -> tuple[str, ...]:
+        """Unreported categories in canonical order: a null or declared billable category, or
+        reasoning when declared (reasoning is an optional subset of output)."""
+        declared = set(self.missing_categories)
+        return tuple(
+            category
+            for category in TOKEN_CATEGORIES
+            if category in declared
+            or (category != "reasoning" and getattr(self.tokens, category) is None)
+        )
+
+    def reported(self, category: str) -> int | None:
+        return None if category in self.missing() else getattr(self.tokens, category)
+
+    @property
+    def incomplete(self) -> bool:
+        """Incomplete telemetry: at least one billable category was not reported."""
+        return any(category in BILLABLE_CATEGORIES for category in self.missing())
 
 
 def duration_ms(started_at: datetime, finished_at: datetime) -> int:

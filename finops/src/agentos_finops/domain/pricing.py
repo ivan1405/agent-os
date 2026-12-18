@@ -60,15 +60,34 @@ def applicable_version(
     return max(candidates, key=lambda version: (version.effective_from, version.revision))
 
 
+MISSING_TOKENS = "missing_tokens:"
+
+
 def price_usage(fact: UsageFact, version: PriceVersion | None) -> CostResult:
-    """Provider-reported cost wins; otherwise estimate from the price table; otherwise unpriced."""
+    """Provider-reported cost wins; otherwise estimate from the price table; otherwise unpriced.
+
+    Unpriced reasons, in order of precedence:
+    - `missing_tokens:<category>[,<category>...]`: the source did not report these billable
+      categories (null in usage.recorded.v1 1.1). A missing count is never priced as zero.
+    - `no_price_version`: no price table version applies to the provider model at that time.
+    - `no_rate:<category>`: the applicable version has no rate for a category with tokens.
+    """
     if fact.provider_reported_cost is not None:
         return CostResult(
             basis="provider_reported",
             amount=round_amount(fact.provider_reported_cost),
-            currency="USD",
+            currency=fact.provider_reported_currency or "USD",
             price_version_id=None,
             rate_version=None,
+        )
+    if missing := fact.missing_billable():
+        return CostResult(
+            basis="unpriced",
+            amount=None,
+            currency=None,
+            price_version_id=None,
+            rate_version=None,
+            unpriced_reason=MISSING_TOKENS + ",".join(missing),
         )
     if version is None:
         return CostResult(
@@ -81,7 +100,7 @@ def price_usage(fact: UsageFact, version: PriceVersion | None) -> CostResult:
         )
     components: dict[str, Decimal] = {}
     for category, tokens in fact.billable_tokens().items():
-        if tokens == 0:
+        if not tokens:
             continue
         rate = version.rates.get(category)
         if rate is None:

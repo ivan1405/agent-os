@@ -33,7 +33,7 @@ from agentos_finops.adapters.tables import (
     team_allocations,
 )
 from agentos_finops.application.ingest import USAGE_CONSUMER
-from agentos_finops.domain.pricing import TOKEN_CATEGORIES
+from agentos_finops.domain.pricing import MISSING_TOKENS, TOKEN_CATEGORIES
 
 DIMENSIONS = ("team", "agent", "model", "provider", "source", "date")
 UNASSIGNED_TEAM = "unassigned"
@@ -106,6 +106,7 @@ class CostGroup:
     estimated_records: int = 0
     provider_reported_records: int = 0
     missing_rate_records: int = 0
+    missing_token_records: int = 0
     costs: dict[str, CurrencyAmounts] = field(default_factory=dict)
     tokens: dict[str, int] = field(default_factory=lambda: dict.fromkeys(TOKEN_CATEGORIES, 0))
 
@@ -136,7 +137,10 @@ async def aggregate(
 ) -> list[CostGroup]:
     """Exact sums of stored line amounts (never re-rounded), split by currency and basis."""
     key = (_key_expression(dimension) if dimension else literal_column("'total'")).label("key")
-    group_by: list[Any] = [cost_lines.c.currency, cost_lines.c.basis]
+    missing_tokens = func.coalesce(
+        cost_lines.c.unpriced_reason.startswith(MISSING_TOKENS), False
+    ).label("missing_tokens")
+    group_by: list[Any] = [cost_lines.c.currency, cost_lines.c.basis, missing_tokens]
     if dimension:
         group_by.insert(0, key)
     query = (
@@ -144,6 +148,7 @@ async def aggregate(
             key,
             cost_lines.c.currency,
             cost_lines.c.basis,
+            missing_tokens,
             func.count().label("records"),
             func.sum(cost_lines.c.amount).label("amount"),
             *[func.sum(cost_lines.c[category]).label(category) for category in TOKEN_CATEGORIES],
@@ -167,7 +172,10 @@ async def aggregate(
         for category in TOKEN_CATEGORIES:
             group.tokens[category] += int(row._mapping[category] or 0)
         if row.basis == "unpriced":
-            group.missing_rate_records += row.records
+            if row.missing_tokens:
+                group.missing_token_records += row.records
+            else:
+                group.missing_rate_records += row.records
             continue
         amounts = group.costs.setdefault(row.currency, CurrencyAmounts())
         if row.basis == "estimated":

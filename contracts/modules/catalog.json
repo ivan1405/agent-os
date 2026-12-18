@@ -3,6 +3,37 @@
   "modules": [
     {
       "schema_version": 1,
+      "id": "api-gateway",
+      "name": "API gateway",
+      "kind": "core",
+      "profile": null,
+      "version": "0.1.0",
+      "description": "The only published HTTP entry point. Routes manifest prefixes to modules, strips spoofable headers, enforces CSRF, size limits and fail-closed licensing, and reports capabilities.",
+      "service": {
+        "host": "api-gateway",
+        "port": 8000,
+        "health": "/health/ready",
+        "database": false,
+        "worker": false
+      },
+      "routes": [],
+      "dependencies": {
+        "required": [
+          "identity",
+          "licensing"
+        ],
+        "optional": []
+      },
+      "entitlement": null,
+      "actions": [],
+      "events": {
+        "publishes": [],
+        "consumes": []
+      },
+      "ui": null
+    },
+    {
+      "schema_version": 1,
       "id": "evaluations",
       "name": "Evaluations",
       "kind": "optional",
@@ -22,7 +53,10 @@
         }
       ],
       "dependencies": {
-        "required": [],
+        "required": [
+          "identity",
+          "licensing"
+        ],
         "optional": []
       },
       "entitlement": "evaluations",
@@ -94,8 +128,13 @@
         }
       ],
       "dependencies": {
-        "required": [],
-        "optional": []
+        "required": [
+          "identity",
+          "licensing"
+        ],
+        "optional": [
+          "ingestion"
+        ]
       },
       "actions": [
         {
@@ -181,7 +220,10 @@
         }
       ],
       "dependencies": {
-        "required": [],
+        "required": [
+          "identity",
+          "licensing"
+        ],
         "optional": [
           "evaluations"
         ]
@@ -242,6 +284,78 @@
     },
     {
       "schema_version": 1,
+      "id": "identity",
+      "name": "Identity",
+      "kind": "core",
+      "profile": null,
+      "version": "0.1.0",
+      "description": "Users, tenants, memberships and roles; sign-in sessions, service tokens and the signing keys every service verifies tokens against.",
+      "service": {
+        "host": "identity",
+        "port": 8000,
+        "health": "/health/ready",
+        "database": true,
+        "worker": false
+      },
+      "routes": [
+        {
+          "prefix": "/api/v1/auth",
+          "public": true
+        },
+        {
+          "prefix": "/api/v1/me"
+        },
+        {
+          "prefix": "/api/v1/identity"
+        },
+        {
+          "prefix": "/api/v1/tenants"
+        }
+      ],
+      "dependencies": {
+        "required": [],
+        "optional": []
+      },
+      "entitlement": null,
+      "actions": [
+        {
+          "id": "identity.members.read",
+          "description": "List the members of the active tenant and their roles.",
+          "min_role": "admin"
+        },
+        {
+          "id": "identity.members.manage",
+          "description": "Change the role of another member of the active tenant.",
+          "min_role": "admin"
+        },
+        {
+          "id": "identity.tenants.read",
+          "description": "List every tenant on the platform.",
+          "min_role": "operator"
+        },
+        {
+          "id": "identity.approvals.read",
+          "description": "Read which actions need a governance approval in the active tenant.",
+          "min_role": "admin"
+        },
+        {
+          "id": "identity.approvals.manage",
+          "description": "Choose which actions need a governance approval in the active tenant.",
+          "min_role": "admin"
+        }
+      ],
+      "events": {
+        "publishes": [],
+        "consumes": []
+      },
+      "ui": {
+        "feature": "identity",
+        "label": "Members",
+        "group": "Administer"
+      }
+    },
+    {
+      "schema_version": 1,
       "id": "ingestion",
       "name": "Ingestion",
       "kind": "optional",
@@ -261,7 +375,10 @@
         }
       ],
       "dependencies": {
-        "required": [],
+        "required": [
+          "identity",
+          "licensing"
+        ],
         "optional": []
       },
       "entitlement": "ingestion",
@@ -324,6 +441,138 @@
     },
     {
       "schema_version": 1,
+      "id": "licensing",
+      "name": "Licensing",
+      "kind": "core",
+      "profile": null,
+      "version": "0.1.0",
+      "description": "Plans and per-tenant module grants with validity windows, limits, status and an append-only audit; answers the entitlement checks every service makes.",
+      "service": {
+        "host": "licensing",
+        "port": 8000,
+        "health": "/health/ready",
+        "database": true,
+        "worker": false
+      },
+      "routes": [
+        {
+          "prefix": "/api/v1/licensing"
+        }
+      ],
+      "dependencies": {
+        "required": [
+          "identity"
+        ],
+        "optional": []
+      },
+      "entitlement": null,
+      "actions": [
+        {
+          "id": "licensing.tenant.read",
+          "description": "View the active tenant's module licenses, validity windows and limits.",
+          "min_role": "admin"
+        },
+        {
+          "id": "licensing.grants.read",
+          "description": "List licensable modules, plans and every tenant's grants.",
+          "min_role": "operator"
+        },
+        {
+          "id": "licensing.grants.manage",
+          "description": "Grant, change, suspend, revoke and reactivate tenant module licenses.",
+          "min_role": "operator"
+        },
+        {
+          "id": "licensing.plans.manage",
+          "description": "Create and change plans.",
+          "min_role": "operator"
+        },
+        {
+          "id": "licensing.audit.read",
+          "description": "Read the append-only license audit trail.",
+          "min_role": "operator"
+        }
+      ],
+      "events": {
+        "publishes": [
+          "license.changed.v1"
+        ],
+        "consumes": []
+      },
+      "ui": {
+        "feature": "licensing",
+        "label": "Licenses",
+        "group": "Administer"
+      }
+    },
+    {
+      "schema_version": 1,
+      "id": "marketplace",
+      "name": "Marketplace",
+      "kind": "optional",
+      "profile": "marketplace",
+      "version": "0.1.0",
+      "description": "Private marketplace of approved agent versions with listings, search and filters, version detail and an authorized launch hand-off re-checked against the registry.",
+      "service": {
+        "host": "marketplace",
+        "port": 8000,
+        "health": "/health/ready",
+        "database": true,
+        "worker": true
+      },
+      "routes": [
+        {
+          "prefix": "/api/v1/marketplace"
+        }
+      ],
+      "dependencies": {
+        "required": [
+          "identity",
+          "licensing",
+          "registry"
+        ],
+        "optional": [
+          "governance"
+        ]
+      },
+      "entitlement": "marketplace",
+      "actions": [
+        {
+          "id": "marketplace.listings.read",
+          "description": "Browse and search listings, inspect listed versions and listable agents.",
+          "min_role": "viewer",
+          "licensed": true
+        },
+        {
+          "id": "marketplace.listings.manage",
+          "description": "Publish or withdraw the listing of an agent the caller manages in the registry.",
+          "min_role": "builder",
+          "licensed": true
+        },
+        {
+          "id": "marketplace.listings.launch",
+          "description": "Request an authorized launch hand-off for a listed version.",
+          "min_role": "viewer",
+          "licensed": true
+        }
+      ],
+      "events": {
+        "publishes": [],
+        "consumes": [
+          "agent.registered.v1",
+          "agent.updated.v1",
+          "agent.version.published.v1",
+          "agent.version.withdrawn.v1"
+        ]
+      },
+      "ui": {
+        "feature": "marketplace",
+        "label": "Marketplace",
+        "group": "Discover"
+      }
+    },
+    {
+      "schema_version": 1,
       "id": "observability",
       "name": "Observability",
       "kind": "optional",
@@ -344,8 +593,13 @@
         }
       ],
       "dependencies": {
-        "required": [],
-        "optional": []
+        "required": [
+          "identity",
+          "licensing"
+        ],
+        "optional": [
+          "ingestion"
+        ]
       },
       "actions": [
         {
@@ -373,6 +627,75 @@
         "feature": "observability",
         "label": "Observability",
         "group": "Operate"
+      }
+    },
+    {
+      "schema_version": 1,
+      "id": "registry",
+      "name": "Registry",
+      "kind": "core",
+      "profile": null,
+      "version": "0.1.0",
+      "description": "Canonical catalog of native, external and partner agents with owners, visibility, access grants, A2A imports and immutable published versions.",
+      "service": {
+        "host": "registry",
+        "port": 8000,
+        "health": "/health/ready",
+        "database": true,
+        "worker": false
+      },
+      "routes": [
+        {
+          "prefix": "/api/v1/registry"
+        }
+      ],
+      "dependencies": {
+        "required": [
+          "identity"
+        ],
+        "optional": []
+      },
+      "entitlement": null,
+      "actions": [
+        {
+          "id": "registry.agents.read",
+          "description": "List and inspect agents, versions and grants the caller can view.",
+          "min_role": "viewer"
+        },
+        {
+          "id": "registry.agents.register",
+          "description": "Manually register an external or partner agent.",
+          "min_role": "builder"
+        },
+        {
+          "id": "registry.agents.manage",
+          "description": "Change agent metadata, owner, visibility, lifecycle and access grants (owner, manage grantee or admin).",
+          "min_role": "builder"
+        },
+        {
+          "id": "registry.versions.publish",
+          "description": "Publish or withdraw an immutable version of an agent the caller manages.",
+          "min_role": "builder"
+        },
+        {
+          "id": "registry.imports.manage",
+          "description": "Upload, review, approve and reject A2A Agent Card imports.",
+          "min_role": "builder"
+        }
+      ],
+      "events": {
+        "publishes": [
+          "agent.registered.v1",
+          "agent.updated.v1",
+          "agent.version.published.v1",
+          "agent.version.withdrawn.v1"
+        ],
+        "consumes": []
+      },
+      "ui": {
+        "feature": "registry",
+        "label": "Registry",
+        "group": "Discover"
       }
     }
   ]

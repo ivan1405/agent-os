@@ -4,7 +4,7 @@ import json
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import replace
 from datetime import datetime, timedelta
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from agentos_auth import Principal
@@ -177,6 +177,7 @@ def _usage(u: queries.UsageTotals) -> UsageTotalsOut:
     return UsageTotalsOut(
         records=u.records,
         simulated_records=u.simulated_records,
+        incomplete_records=u.incomplete_records,
         tokens=TokenTotals(**u.tokens),
     )
 
@@ -262,6 +263,8 @@ def _usage_record(row: Row[Any]) -> UsageRecordOut:
             output=row.output,
             reasoning=row.reasoning,
         ),
+        missing_categories=list(row.missing_categories),
+        telemetry="incomplete" if row.incomplete else "complete",
         pricing_status=row.pricing_status,
         ingested_via=row.ingested_via,
     )
@@ -272,6 +275,7 @@ def _backfill_out(row: Row[Any]) -> BackfillOut:
         id=row.id,
         status=row.status,
         window=Window.model_validate({"from": row.from_at, "until": row.until_at}),
+        mode=row.mode,
         requested_by=row.requested_by,
         inserted=row.inserted,
         duplicates=row.duplicates,
@@ -466,7 +470,7 @@ async def get_run(
             "usage": _usage(totals),
             "usage_ids": list(row.usage_ids),
             "missing_usage_ids": missing,
-            "telemetry": "incomplete" if missing else "complete",
+            "telemetry": "incomplete" if missing or totals.incomplete_records else "complete",
         }
     )
 
@@ -506,7 +510,11 @@ async def get_session(
         {
             **_session_out(row),
             "usage": _usage(totals),
-            "telemetry": "incomplete" if totals.records < row.usage_record_count else "complete",
+            "telemetry": (
+                "incomplete"
+                if totals.records < row.usage_record_count or totals.incomplete_records
+                else "complete"
+            ),
         }
     )
 
@@ -518,11 +526,15 @@ async def list_usage_records(
     f: FiltersDep,
     run_id: Annotated[str | None, Query(min_length=1, max_length=300)] = None,
     session_id: Annotated[str | None, Query(min_length=1, max_length=300)] = None,
+    telemetry: Annotated[
+        Literal["complete", "incomplete"] | None,
+        Query(description="incomplete: records missing a billable token category"),
+    ] = None,
     limit: Limit = 50,
     cursor: Cursor = None,
 ) -> UsagePage:
     tenant_id = tenant_of(principal)
-    f = replace(f, run_id=run_id, session_id=session_id)
+    f = replace(f, run_id=run_id, session_id=session_id, telemetry=telemetry)
     scope = _scope("usage", f)
     after = _after(container, tenant_id, scope, cursor)
     async with container.engine.connect() as conn:
@@ -551,6 +563,7 @@ async def request_backfill(
                 actor=principal.user_id,
                 from_at=from_at,
                 until_at=until_at,
+                mode=body.mode,
                 now=now,
             )
     except backfill.BackfillConflictError as exc:
