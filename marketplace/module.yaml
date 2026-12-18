@@ -14,7 +14,7 @@ service:
 routes:
   - prefix: /api/v1/marketplace
 dependencies:
-  required: [registry]
+  required: [identity, licensing, registry]
   optional: [governance]
 entitlement: marketplace
 actions:
