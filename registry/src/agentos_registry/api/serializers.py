@@ -122,4 +122,5 @@ def decision_out(decision: Decision, agent: Agent | None, agent_id: Any) -> dict
         "version_status": version.status.value if version else None,
         "digest": version.digest if version and decision.allowed else None,
         "kind": agent.kind if agent else None,
+        "endpoint": version.snapshot.get("endpoint") if version and decision.allowed else None,
     }

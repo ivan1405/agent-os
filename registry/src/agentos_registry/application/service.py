@@ -342,7 +342,9 @@ class RegistryService:
         async with self._uow() as repo:
             replay = await self._replay(repo, actor.tenant_id, scope, key, request_hash)
             if replay is not None:
-                agent, permission = await self._load(repo, actor, replay[0])
+                agent, permission = await self._authorize(
+                    repo, actor, replay[0], AccessAction.VIEW, lock=False
+                )
                 return AgentView(agent, permission), False
             self._endpoint_issue("endpoint_url", data.get("endpoint_url"))
             agent = self._new_agent(
@@ -456,6 +458,7 @@ class RegistryService:
         async with self._uow() as repo:
             replay = await self._replay(repo, actor.tenant_id, scope, key, request_hash)
             if replay is not None and replay[1] is not None:
+                await self._authorize(repo, actor, agent_id, AccessAction.VIEW, lock=False)
                 existing = await repo.get_version(actor.tenant_id, agent_id, replay[1])
                 if existing is not None:
                     return existing, False

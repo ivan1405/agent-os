@@ -35,3 +35,17 @@ def test_external_agents_hand_off_to_their_declared_endpoint() -> None:
         "endpoint_url": "https://agents.example.com/a2a",
         "protocol": "a2a",
     }
+
+
+def test_a_version_endpoint_overrides_the_agent_default() -> None:
+    projection = agent()
+    endpoint = {"url": "https://agents.example.com/a2a/v2", "protocol": "mcp"}
+    handoff = LaunchHandoff(
+        listing(projection), projection, 2, "sha256:" + "b" * 64, "external", NOW, endpoint
+    )
+    assert handoff_out(handoff)["target"] == {
+        "mode": "external",
+        "module": None,
+        "endpoint_url": "https://agents.example.com/a2a/v2",
+        "protocol": "mcp",
+    }
