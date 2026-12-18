@@ -120,6 +120,11 @@ def test_counts_without_cache_counters_leave_cache_and_uncached_input_null() -> 
         "cache_read",
         "cache_write",
     ]
+    # Same usage id as before cache write stayed unknown, so a rescan does not duplicate it.
+    assert step.usage[0].identity == (
+        'total:{"cache_write_input_tokens":0,"cached_input_tokens":null,"input_tokens":1000,'
+        '"output_tokens":250,"reasoning_output_tokens":40,"total_tokens":1250}'
+    )
 
 
 def test_resumed_state_continues_the_cumulative_baseline() -> None:
