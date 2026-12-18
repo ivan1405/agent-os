@@ -250,6 +250,16 @@ def _document_mcp(app: FastAPI) -> None:
     app.openapi = openapi  # type: ignore[method-assign]
 
 
+def host_patterns(allowed: tuple[str, ...]) -> list[str]:
+    """The SDK matches `host:*` only when the Host header has a port; requests on the default HTTPS
+    port carry none, so each port wildcard also admits its bare host."""
+    patterns = list(allowed)
+    for item in allowed:
+        if item.endswith(":*") and item[:-2] not in patterns:
+            patterns.append(item[:-2])
+    return patterns
+
+
 def mount_mcp(app: FastAPI, service: McpService, settings: Settings, version: str) -> MCPServer:
     server = build_server(service, version)
     inner = server.streamable_http_app(
@@ -258,7 +268,7 @@ def mount_mcp(app: FastAPI, service: McpService, settings: Settings, version: st
         stateless_http=True,
         transport_security=TransportSecuritySettings(
             enable_dns_rebinding_protection=True,
-            allowed_hosts=list(settings.allowed_hosts),
+            allowed_hosts=host_patterns(settings.allowed_hosts),
             allowed_origins=["http://localhost:*", "http://127.0.0.1:*"],
         ),
     )
