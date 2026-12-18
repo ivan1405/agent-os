@@ -320,6 +320,13 @@ export interface components {
              */
             from: string;
             /**
+             * Mode
+             * @description incremental resumes after the last complete export of a window that contains this one (since_boundary); full re-reads the whole window
+             * @default incremental
+             * @enum {string}
+             */
+            mode: "incremental" | "full";
+            /**
              * Until
              * Format: date-time
              */
@@ -355,6 +362,11 @@ export interface components {
             id: string;
             /** Inserted */
             inserted: number;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "incremental" | "full";
             /** Rejected */
             rejected: number;
             /**
@@ -379,8 +391,23 @@ export interface components {
         };
         /** BackfillSourceOut */
         BackfillSourceOut: {
-            /** Available From */
-            available_from: string | null;
+            /**
+             * Available From
+             * @description Deprecated, always null: coverage reports gaps instead
+             */
+            available_from?: string | null;
+            /**
+             * Boundary
+             * @description Snapshot boundary of this export (highest sequence included)
+             */
+            boundary?: string | null;
+            /** Coverage Complete */
+            coverage_complete?: boolean | null;
+            /**
+             * Coverage Reasons
+             * @description Distinct reasons the source reported incomplete coverage
+             */
+            coverage_reasons?: string[];
             /** Duplicates */
             duplicates: number;
             /** Error */
@@ -395,7 +422,15 @@ export interface components {
             records: number;
             /** Rejected */
             rejected: number;
-            /** Snapshot At */
+            /**
+             * Since Boundary
+             * @description Boundary of the previous export this incremental pull resumed
+             */
+            since_boundary?: string | null;
+            /**
+             * Snapshot At
+             * @description When the source fixed the snapshot
+             */
             snapshot_at: string | null;
             /** Source */
             source: string;
@@ -528,6 +563,8 @@ export interface components {
             crossed_thresholds: number[];
             /** Missing Rate Records */
             missing_rate_records: number;
+            /** Missing Token Records */
+            missing_token_records: number;
             /** Month */
             month: string;
             /** Other Currency Records */
@@ -575,6 +612,8 @@ export interface components {
             key: string;
             /** Missing Rate Records */
             missing_rate_records: number;
+            /** Missing Token Records */
+            missing_token_records: number;
             /** Provider Reported Records */
             provider_reported_records: number;
             /** Records */
@@ -607,6 +646,11 @@ export interface components {
              * @enum {string}
              */
             ingested_via: "live" | "backfill";
+            /**
+             * Missing Categories
+             * @description Token categories the source did not report (null, not zero)
+             */
+            missing_categories: string[];
             /** Model */
             model: string;
             /**
@@ -652,7 +696,10 @@ export interface components {
             /** Source Kind */
             source_kind: string;
             tokens: components["schemas"]["LineTokens"];
-            /** Unpriced Reason */
+            /**
+             * Unpriced Reason
+             * @description missing_tokens:<categories>, no_price_version or no_rate:<category>
+             */
             unpriced_reason: string | null;
             /** Usage Id */
             usage_id: string;
@@ -681,6 +728,11 @@ export interface components {
              * @enum {string}
              */
             ingested_via: "live" | "backfill";
+            /**
+             * Missing Categories
+             * @description Token categories the source did not report (null, not zero)
+             */
+            missing_categories: string[];
             /** Model */
             model: string;
             /**
@@ -726,7 +778,10 @@ export interface components {
             /** Source Kind */
             source_kind: string;
             tokens: components["schemas"]["LineTokens"];
-            /** Unpriced Reason */
+            /**
+             * Unpriced Reason
+             * @description missing_tokens:<categories>, no_price_version or no_rate:<category>
+             */
             unpriced_reason: string | null;
             /** Usage Id */
             usage_id: string;
@@ -867,16 +922,19 @@ export interface components {
              */
             requested_by: string;
         };
-        /** LineTokens */
+        /**
+         * LineTokens
+         * @description Null: the source did not report the category (usage.recorded.v1 1.1); never zero.
+         */
         LineTokens: {
             /** Cache Read */
-            cache_read: number;
+            cache_read: number | null;
             /** Cache Write */
-            cache_write: number;
+            cache_write: number | null;
             /** Input Uncached */
-            input_uncached: number;
+            input_uncached: number | null;
             /** Output */
-            output: number;
+            output: number | null;
             /** Reasoning */
             reasoning: number | null;
         };

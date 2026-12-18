@@ -28,7 +28,7 @@ export function MarketplacePage() {
   const [text, setText] = useSearchText(s.q, commit);
   const listings = useListings({ ...s, cursor });
   const categories = useCategories();
-  const canInstall = useCan("marketplace.listing.install");
+  const canInstall = useCan("marketplace.listings.launch");
   const install = useInstallListing();
   const toast = useToast();
   const [pending, setPending] = useState<Listing | null>(null);

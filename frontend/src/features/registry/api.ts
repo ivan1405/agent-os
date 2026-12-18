@@ -6,6 +6,7 @@ import { useMemo } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api/client";
 import { useTenantKey } from "@/lib/api/queryKeys";
+import type { registry } from "@/lib/api/generated";
 import type { DecimalString, Page, PricingStatus } from "@/lib/api/types";
 
 export type AgentSource = "native" | "external" | "partner";
@@ -215,5 +216,21 @@ export function useCardPreview() {
   return useMutation({
     mutationFn: (body: { url: string } | { card: unknown }) =>
       api<AgentCardPreview>("/api/v1/agents/card-preview", { method: "POST", body }),
+  });
+}
+
+/** Agent names by id, for labelling usage, runs and sessions that only carry the agent id. */
+export function useAgentNames(enabled = true) {
+  const key = useTenantKey();
+  return useQuery({
+    queryKey: key("registry", "agent-names"),
+    queryFn: ({ signal }) =>
+      api<registry.components["schemas"]["AgentPage"]>("/api/v1/registry/agents", {
+        query: { limit: 100 },
+        signal,
+      }),
+    select: (page) => new Map(page.items.map((a) => [a.id, a.name])),
+    staleTime: 60_000,
+    enabled,
   });
 }

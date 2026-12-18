@@ -14,7 +14,7 @@ import { useCan } from "@/lib/capabilities/CapabilitiesProvider";
 import { useCardPreview, type AgentCardPreview } from "../api";
 
 export function ImportCardPage() {
-  const canWrite = useCan("registry.agent.write");
+  const canWrite = useCan("registry.imports.manage");
   return (
     <PageFrame title="Import Agent Card">
       <PageHeader

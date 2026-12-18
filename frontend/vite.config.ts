@@ -37,8 +37,9 @@ export default defineConfig(({ command, mode }) => {
       proxy: useMocks
         ? undefined
         : {
-            "/api": { target: gateway, changeOrigin: false },
-            "/mcp": { target: gateway, changeOrigin: false },
+            // The gateway only accepts unsafe requests from its own origin, so present as it.
+            "/api": { target: gateway, changeOrigin: true, headers: { origin: gateway } },
+            "/mcp": { target: gateway, changeOrigin: true, headers: { origin: gateway } },
           },
     },
     build: { target: "es2022", sourcemap: false, assetsInlineLimit: 0 },

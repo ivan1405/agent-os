@@ -200,6 +200,13 @@ export interface components {
              */
             from: string;
             /**
+             * Mode
+             * @description incremental resumes after the last complete export of a window that contains this one (since_boundary); full re-reads the whole window
+             * @default incremental
+             * @enum {string}
+             */
+            mode: "incremental" | "full";
+            /**
              * Until
              * Format: date-time
              */
@@ -230,6 +237,11 @@ export interface components {
             id: string;
             /** Inserted */
             inserted: number;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "incremental" | "full";
             /** Rejected */
             rejected: number;
             /**
@@ -344,16 +356,19 @@ export interface components {
             usage: components["schemas"]["UsageTotalsOut"];
             window: components["schemas"]["Window"];
         };
-        /** RecordTokens */
+        /**
+         * RecordTokens
+         * @description Null: the source did not report the category (usage.recorded.v1 1.1); never zero.
+         */
         RecordTokens: {
             /** Cache Read */
-            cache_read: number;
+            cache_read: number | null;
             /** Cache Write */
-            cache_write: number;
+            cache_write: number | null;
             /** Input Uncached */
-            input_uncached: number;
+            input_uncached: number | null;
             /** Output */
-            output: number;
+            output: number | null;
             /** Reasoning */
             reasoning: number | null;
         };
@@ -396,6 +411,7 @@ export interface components {
             status: "succeeded" | "failed" | "cancelled" | "timed_out";
             /**
              * Telemetry
+             * @description incomplete while reported usage is missing or a linked usage record lacks token categories.
              * @enum {string}
              */
             telemetry: "complete" | "incomplete";
@@ -509,7 +525,7 @@ export interface components {
             started_at: string;
             /**
              * Telemetry
-             * @description incomplete while fewer usage records arrived than the import reported.
+             * @description incomplete while fewer usage records arrived than the import reported or a linked usage record lacks token categories.
              * @enum {string}
              */
             telemetry: "complete" | "incomplete";
@@ -680,6 +696,8 @@ export interface components {
              * @enum {string}
              */
             ingested_via: "live" | "backfill";
+            /** Missing Categories */
+            missing_categories: string[];
             /** Model */
             model: string;
             /**
@@ -704,12 +722,23 @@ export interface components {
              * @enum {string}
              */
             source: "native" | "claude_code" | "codex";
+            /**
+             * Telemetry
+             * @description incomplete when a billable token category was not reported.
+             * @enum {string}
+             */
+            telemetry: "complete" | "incomplete";
             tokens: components["schemas"]["RecordTokens"];
             /** Usage Id */
             usage_id: string;
         };
         /** UsageTotalsOut */
         UsageTotalsOut: {
+            /**
+             * Incomplete Records
+             * @description Records missing at least one token category (null, not zero); token totals sum reported counts only.
+             */
+            incomplete_records: number;
             /** Records */
             records: number;
             /** Simulated Records */
@@ -1532,6 +1561,8 @@ export interface operations {
                 session_id?: string | null;
                 source?: ("native" | "claude_code" | "codex") | null;
                 status?: ("succeeded" | "failed" | "cancelled" | "timed_out") | null;
+                /** @description incomplete: records missing a billable token category */
+                telemetry?: ("complete" | "incomplete") | null;
                 until?: string | null;
             };
             header?: never;

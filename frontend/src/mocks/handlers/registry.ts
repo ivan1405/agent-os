@@ -5,7 +5,52 @@ import type {
   AgentSummary,
   RegisterAgentRequest,
 } from "@/features/registry/api";
+import type { registry } from "@/lib/api/generated";
 import { errorResponse, guard, matches, paginate, API } from "../http";
+
+type RegistryAgent = registry.components["schemas"]["Agent"];
+
+const LIFECYCLE: Record<AgentDetail["status"], RegistryAgent["lifecycle"]> = {
+  draft: "draft",
+  in_review: "draft",
+  eval_failed: "draft",
+  approved: "active",
+  withdrawn: "retired",
+};
+
+/** The seeded agent as contracts/http/registry/v1 returns it. */
+export function registryAgent(a: AgentDetail, tenantId: string): RegistryAgent {
+  const version = a.latest_version ? Number.parseInt(a.latest_version.replace(/^v/, ""), 10) : NaN;
+  return {
+    id: a.id,
+    tenant_id: tenantId,
+    name: a.name,
+    description: a.description,
+    kind: a.source,
+    protocol: a.protocol === "openapi" ? "rest" : a.protocol,
+    lifecycle: LIFECYCLE[a.status],
+    visibility: "tenant",
+    owner_id: a.owner.id,
+    team: a.owner.team,
+    provider: a.provider,
+    endpoint_url: a.endpoint_url,
+    tags: a.tags,
+    capabilities: a.skills.map((s) => s.id),
+    latest_version: Number.isNaN(version) ? null : version,
+    execution: {
+      mode: a.source === "native" ? "hosted" : "external",
+      endpoint_verified: a.source !== "native" && Boolean(a.endpoint_url),
+    },
+    provenance: {
+      source: a.source === "native" ? "studio" : a.card_url ? "a2a_card" : "manual",
+      registered_by: a.owner.id,
+      untrusted_fields: [],
+    },
+    revision: 1,
+    created_at: a.created_at,
+    updated_at: a.updated_at,
+  };
+}
 
 function summary(agent: AgentDetail): AgentSummary {
   const {
@@ -48,8 +93,14 @@ const SORTS: Record<string, (a: AgentDetail, b: AgentDetail) => number> = {
 };
 
 export const registryHandlers = [
+  http.get(`${API}/registry/agents`, async ({ request }) => {
+    const ctx = await guard("registry.agents.read");
+    if (ctx instanceof Response) return ctx;
+    const items = ctx.data.agents.map((a) => registryAgent(a, ctx.tenantId));
+    return HttpResponse.json(paginate(items, new URL(request.url), 50));
+  }),
   http.get(`${API}/agents/facets`, async () => {
-    const ctx = await guard("registry.agent.read");
+    const ctx = await guard("registry.agents.read");
     if (ctx instanceof Response) return ctx;
     const agents = ctx.data.agents;
     return HttpResponse.json({
@@ -68,7 +119,7 @@ export const registryHandlers = [
     });
   }),
   http.get(`${API}/agents`, async ({ request }) => {
-    const ctx = await guard("registry.agent.read");
+    const ctx = await guard("registry.agents.read");
     if (ctx instanceof Response) return ctx;
     const url = new URL(request.url);
     const p = url.searchParams;
@@ -88,7 +139,7 @@ export const registryHandlers = [
     return HttpResponse.json({ ...page, total: items.length });
   }),
   http.post(`${API}/agents/card-preview`, async ({ request }) => {
-    const ctx = await guard("registry.agent.write");
+    const ctx = await guard("registry.agents.register");
     if (ctx instanceof Response) return ctx;
     const body = (await request.json().catch(() => ({}))) as { url?: string; card?: unknown };
     let card: Record<string, unknown>;
@@ -201,14 +252,14 @@ export const registryHandlers = [
     return HttpResponse.json(preview);
   }),
   http.get(`${API}/agents/:id`, async ({ params }) => {
-    const ctx = await guard("registry.agent.read");
+    const ctx = await guard("registry.agents.read");
     if (ctx instanceof Response) return ctx;
     const agent = ctx.data.agents.find((a) => a.id === params.id);
     if (!agent) return errorResponse(404, "not_found", "No agent with that id in this tenant.");
     return HttpResponse.json(agent);
   }),
   http.post(`${API}/agents`, async ({ request }) => {
-    const ctx = await guard("registry.agent.write");
+    const ctx = await guard("registry.agents.register");
     if (ctx instanceof Response) return ctx;
     const body = (await request.json()) as RegisterAgentRequest;
     const issues: { field: string; issue: string }[] = [];

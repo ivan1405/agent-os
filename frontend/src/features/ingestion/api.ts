@@ -1,107 +1,177 @@
-/** Ingestion API. Provisional until contracts/http/ingestion/v1/openapi.yaml is published. */
+/** Ingestion API, typed from contracts/http/ingestion/v1/openapi.yaml. */
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api/client";
+import type { ingestion } from "@/lib/api/generated";
 import { useTenantKey } from "@/lib/api/queryKeys";
-import type { DecimalString, Freshness, Page, PricingStatus } from "@/lib/api/types";
+import type { Page } from "@/lib/api/types";
 
-export type SourceKind = "claude_code" | "codex";
-export type SourceStatus = "idle" | "syncing" | "error" | "paused";
-
-export interface IngestionError {
-  id: string;
-  code: string;
-  message: string;
-  /** Redacted reference to the item that failed; never a raw file path. */
-  item: string;
-  hint: string;
-  occurred_at: string;
-  retryable: boolean;
-}
-
-export interface IngestionSource {
-  id: string;
-  kind: SourceKind;
-  name: string;
-  status: SourceStatus;
-  last_sync_at: string | null;
-  next_sync_at: string | null;
-  progress: { processed: number; total: number } | null;
-  counts: {
-    projects: number;
-    sessions: number;
-    messages: number;
-    usage_records: number;
-    skipped: number;
-  };
-  errors: IngestionError[];
-  parser_revision: string;
-}
-
-export interface ImportedSession {
-  id: string;
-  source: SourceKind;
-  project: string;
-  model: string;
-  started_at: string;
-  ended_at: string;
-  messages: number;
-  tokens: number;
-  cost: DecimalString | null;
-  pricing_status: PricingStatus;
-}
+type S = ingestion.components["schemas"];
+export type Source = S["Source"];
+export type SourceKind = S["SourceKind"];
+export type SourceStatus = S["SourceStatus"];
+export type SourceState = SourceStatus["state"];
+export type SourceCreate = S["SourceCreate"];
+export type SourceUpdate = S["SourceUpdate"];
+export type ImportRun = S["ImportRun"];
+export type ImportMode = "incremental" | "rescan" | "retry";
+export type ActionableError = S["ActionableError"];
+export type Counts = S["Counts"];
+export type QuarantineEntry = S["QuarantineEntry"];
+export type IngestedSession = S["Session"];
+export type Project = S["Project"];
+export type Root = S["Root"];
+export type ToolKind = S["ToolKind"];
 
 export const SOURCE_KIND_LABEL: Record<SourceKind, string> = {
   claude_code: "Claude Code",
   codex: "Codex",
+  normalized_batch: "Normalized batch",
 };
+
+export const SOURCE_STATE: Record<
+  SourceState,
+  { label: string; tone: "ok" | "warn" | "bad" | "neutral" }
+> = {
+  never_synced: { label: "Never imported", tone: "neutral" },
+  queued: { label: "Queued", tone: "warn" },
+  running: { label: "Importing", tone: "warn" },
+  ok: { label: "Up to date", tone: "ok" },
+  partial: { label: "Partly imported", tone: "warn" },
+  error: { label: "Failing", tone: "bad" },
+  disabled: { label: "Disabled", tone: "neutral" },
+};
+
+export const ERROR_ACTION: Record<ActionableError["action"], string> = {
+  retry: "Retry the import. Files whose last read failed are read again.",
+  check_mount: "Check that the folder is mounted read-only into the ingestion service, then retry.",
+  raise_limit: "Ask the platform operator to raise the import limit, then retry.",
+  contact_operator: "Contact the platform operator; this needs a fix on the server.",
+  renew_license: "Renew the ingestion licence in Licensing, then retry.",
+};
+
+export const QUARANTINE_CODE: Record<QuarantineEntry["code"], string> = {
+  invalid_json: "Line is not valid JSON",
+  not_an_object: "Line is not a JSON object",
+  record_too_large: "Line is larger than the record limit",
+  invalid_encoding: "Line is not valid UTF-8",
+  invalid_timestamp: "Timestamp cannot be read",
+  invalid_usage: "Token counts are invalid",
+  missing_identity: "Session or message ID is missing",
+  invalid_item: "Item does not match the expected shape",
+  unsupported_shape: "Transcript format is not supported yet",
+};
+
+export function isBusy(source: Pick<Source, "status">): boolean {
+  return source.status.state === "queued" || source.status.state === "running";
+}
 
 export function useSources() {
   const key = useTenantKey();
   return useQuery({
     queryKey: key("ingestion", "sources"),
     queryFn: ({ signal }) =>
-      api<{ items: IngestionSource[]; freshness: Freshness }>("/api/v1/ingestion/sources", {
-        signal,
-      }),
-    refetchInterval: (query) =>
-      query.state.data?.items.some((s) => s.status === "syncing") ? 2000 : false,
+      api<Page<Source>>("/api/v1/ingestion/sources", { query: { limit: 50 }, signal }),
+    refetchInterval: (query) => (query.state.data?.items.some(isBusy) ? 1500 : false),
   });
 }
 
-export function useImportedSessions(source: string, cursor: string | null) {
+export function useRoots(enabled: boolean) {
   const key = useTenantKey();
   return useQuery({
-    queryKey: key("ingestion", "sessions", source, cursor),
-    queryFn: ({ signal }) =>
-      api<Page<ImportedSession> & { total?: number }>("/api/v1/ingestion/sessions", {
-        query: { source, cursor, limit: 10 },
-        signal,
-      }),
-    placeholderData: keepPreviousData,
+    queryKey: key("ingestion", "roots"),
+    queryFn: ({ signal }) => api<{ items: Root[] }>("/api/v1/ingestion/roots", { signal }),
+    enabled,
   });
 }
 
-export function useSyncSource() {
+export function useCreateSource() {
   const key = useTenantKey();
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (sourceId: string) =>
-      api<IngestionSource>(`/api/v1/ingestion/sources/${encodeURIComponent(sourceId)}/sync`, {
+    mutationFn: (body: SourceCreate) =>
+      api<Source>("/api/v1/ingestion/sources", { method: "POST", body }),
+    onSuccess: () => client.invalidateQueries({ queryKey: key("ingestion", "sources") }),
+  });
+}
+
+export function useUpdateSource() {
+  const key = useTenantKey();
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, ...body }: SourceUpdate & { id: string }) =>
+      api<Source>(`/api/v1/ingestion/sources/${encodeURIComponent(id)}`, {
+        method: "PATCH",
+        body,
+      }),
+    onSuccess: () => client.invalidateQueries({ queryKey: key("ingestion", "sources") }),
+  });
+}
+
+/** Queues an import; a source has at most one queued or running import (409 otherwise). */
+export function useStartImport() {
+  const key = useTenantKey();
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ sourceId, mode }: { sourceId: string; mode: ImportMode }) =>
+      api<ImportRun>(`/api/v1/ingestion/sources/${encodeURIComponent(sourceId)}/imports`, {
         method: "POST",
+        body: { mode },
       }),
     onSuccess: () => client.invalidateQueries({ queryKey: key("ingestion") }),
   });
 }
 
-export function useRetryError() {
+export function useQuarantine(sourceId: string, enabled: boolean) {
+  const key = useTenantKey();
+  return useQuery({
+    queryKey: key("ingestion", "quarantine", sourceId),
+    queryFn: ({ signal }) =>
+      api<Page<QuarantineEntry>>(
+        `/api/v1/ingestion/sources/${encodeURIComponent(sourceId)}/quarantine`,
+        { query: { limit: 20 }, signal },
+      ),
+    enabled,
+  });
+}
+
+export function useIngestedSessions(
+  filters: { kind: string; mapped: string },
+  cursor: string | null,
+) {
+  const key = useTenantKey();
+  const query = {
+    kind: filters.kind || null,
+    mapped: filters.mapped === "" ? null : filters.mapped === "yes",
+    cursor,
+    limit: 10,
+  };
+  return useQuery({
+    queryKey: key("ingestion", "sessions", query),
+    queryFn: ({ signal }) =>
+      api<Page<IngestedSession>>("/api/v1/ingestion/sessions", { query, signal }),
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function useProjects(cursor: string | null) {
+  const key = useTenantKey();
+  return useQuery({
+    queryKey: key("ingestion", "projects", cursor),
+    queryFn: ({ signal }) =>
+      api<Page<Project>>("/api/v1/ingestion/projects", { query: { cursor, limit: 10 }, signal }),
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function useSetProjectMapping() {
   const key = useTenantKey();
   const client = useQueryClient();
   return useMutation({
-    mutationFn: ({ sourceId, errorId }: { sourceId: string; errorId: string }) =>
-      api<IngestionSource>(
-        `/api/v1/ingestion/sources/${encodeURIComponent(sourceId)}/errors/${encodeURIComponent(errorId)}/retry`,
-        { method: "POST" },
-      ),
+    mutationFn: ({ projectKey, agentId }: { projectKey: string; agentId: string | null }) =>
+      api<Project>(`/api/v1/ingestion/projects/${encodeURIComponent(projectKey)}/mapping`, {
+        method: "PUT",
+        body: { agent_id: agentId },
+      }),
     onSuccess: () => client.invalidateQueries({ queryKey: key("ingestion") }),
   });
 }

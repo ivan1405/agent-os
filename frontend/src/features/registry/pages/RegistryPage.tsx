@@ -54,7 +54,7 @@ export function RegistryPage() {
   const { cursor, hasPrevious, next, previous } = useCursor();
   const { theme } = useTheme();
   const view = (s.view || theme.discoveryView) === "cards" ? "cards" : "table";
-  const canWrite = useCan("registry.agent.write");
+  const canWrite = useCan("registry.agents.register");
   const commitQuery = useCallback((q: string) => set({ q }), [set]);
   const [text, setText] = useSearchText(s.q, commitQuery);
   const facets = useAgentFacets();

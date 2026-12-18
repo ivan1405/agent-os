@@ -26,9 +26,9 @@ export function TenantSwitcher({ collapsed }: { collapsed?: boolean }) {
   const { me } = useSession();
   const navigate = useNavigate();
   if (!me) return null;
-  const active = me.active_tenant;
+  const active = me.tenant;
   const label = active?.name ?? "Platform";
-  const detail = active ? `Tenant · ${me.role ?? "member"}` : "Platform operator";
+  const detail = active ? `Tenant · ${active.role}` : "Platform operator";
 
   const trigger = (
     <MenuTrigger
@@ -61,21 +61,21 @@ export function TenantSwitcher({ collapsed }: { collapsed?: boolean }) {
         <MenuLabel>Switch tenant</MenuLabel>
         {me.memberships.length === 0 ? <MenuItem disabled>No tenant memberships</MenuItem> : null}
         {me.memberships.map((membership) => {
-          const isActive = membership.tenant.id === active?.id;
+          const isActive = membership.id === active?.id;
           return (
             <MenuItem
-              key={membership.tenant.id}
+              key={membership.id}
               onSelect={() => {
                 if (isActive) return;
                 // Navigating first lets an unsaved-changes guard ask before the session changes.
-                navigate(`/switch-tenant/${encodeURIComponent(membership.tenant.id)}`, {
+                navigate(`/switch-tenant/${encodeURIComponent(membership.id)}`, {
                   replace: true,
                 });
               }}
             >
-              <TenantMark name={membership.tenant.name} className="size-5 text-[10px]" />
+              <TenantMark name={membership.name} className="size-5 text-[10px]" />
               <span className="flex-1">
-                {membership.tenant.name}
+                {membership.name}
                 <span className="block text-xs text-muted capitalize">{membership.role}</span>
               </span>
               {isActive ? <Check aria-label="Current tenant" /> : null}
@@ -97,7 +97,7 @@ export function SwitchTenantPage() {
   useEffect(() => {
     if (started.current) return;
     started.current = true;
-    const name = me?.memberships.find((m) => m.tenant.id === tenantId)?.tenant.name ?? "tenant";
+    const name = me?.memberships.find((m) => m.id === tenantId)?.name ?? "tenant";
     void switchTenant(tenantId)
       .then(() => toast.success(`Switched to ${name}`))
       .catch(() => toast.error("Could not switch tenant. Try again."))

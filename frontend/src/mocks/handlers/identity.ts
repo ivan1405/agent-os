@@ -9,7 +9,7 @@ export const identityHandlers = [
     return HttpResponse.json({ items: ctx.data.members });
   }),
   http.patch(`${API}/tenants/current/members/:userId`, async ({ params, request }) => {
-    const ctx = await guard("identity.members.write");
+    const ctx = await guard("identity.members.manage");
     if (ctx instanceof Response) return ctx;
     if (params.userId === ctx.userId)
       return errorResponse(412, "precondition_failed", "You can't change your own role.");

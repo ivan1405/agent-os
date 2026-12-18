@@ -3,7 +3,7 @@ import { lazyPage, type FeatureModule } from "@/app/featureModule";
 export const distributionFeature: FeatureModule = {
   id: "distribution",
   nav: { label: "Channels", group: "Govern", icon: "channels", path: "/channels" },
-  actions: ["distribution.channel.read", "distribution.publication.create"],
+  actions: ["distribution.channels.read", "distribution.channels.manage"],
   routes: [
     {
       path: "channels",

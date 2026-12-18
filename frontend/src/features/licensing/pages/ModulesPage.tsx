@@ -33,7 +33,7 @@ const DEFAULTS: Record<"tenant", string> = { tenant: "" };
 
 export function ModulesPage() {
   const { me } = useSession();
-  const operator = Boolean(me?.platform_operator) && !me?.active_tenant;
+  const operator = Boolean(me?.user.platform_operator) && !me?.tenant;
   return (
     <PageFrame title="Modules & licenses">
       <PageHeader
@@ -51,7 +51,7 @@ export function ModulesPage() {
 
 function TenantModules() {
   const caps = useCapabilitiesQuery();
-  const canReadGrants = useCan("licensing.grant.read");
+  const canReadGrants = useCan("licensing.grants.read");
   const { tenantId } = useSession();
   return (
     <>

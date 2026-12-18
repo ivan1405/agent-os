@@ -1,24 +1,13 @@
-export type Role = "viewer" | "builder" | "admin";
+import type { identity } from "@/lib/api/generated";
 
-export interface TenantRef {
-  id: string;
-  slug: string;
-  name: string;
-}
+type I = identity.components["schemas"];
 
-export interface Membership {
-  tenant: TenantRef;
-  role: Role;
-}
+/** A tenant the user belongs to, with their role in it. */
+export type TenantRef = I["TenantRef"];
+export type Role = TenantRef["role"];
 
-/** GET /api/v1/me. Provisional shape until contracts/http/identity/v1/openapi.yaml exists. */
-export interface Me {
-  user: { id: string; email: string; name: string };
-  platform_operator: boolean;
-  active_tenant: TenantRef | null;
-  role: Role | null;
-  memberships: Membership[];
-}
+/** GET /api/v1/me: the user, the active tenant (null for a platform operator) and all memberships. */
+export type Me = I["MeOut"];
 
 export interface LoginRequest {
   email: string;

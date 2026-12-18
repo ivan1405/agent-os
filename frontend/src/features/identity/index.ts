@@ -10,7 +10,7 @@ export const identityFeature: FeatureModule = {
     path: "/admin/members",
     requires: "identity.members.read",
   },
-  actions: ["identity.members.read", "identity.members.write"],
+  actions: ["identity.members.read", "identity.members.manage"],
   routes: [
     {
       path: "admin/members",
