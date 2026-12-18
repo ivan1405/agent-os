@@ -6,6 +6,8 @@ name: agentos
 
 include:
   - infrastructure/compose.yaml
+  - registry/compose.yaml
+  - marketplace/compose.yaml
   - governance/compose.yaml
   - evaluations/compose.yaml
   - ingestion/compose.yaml
