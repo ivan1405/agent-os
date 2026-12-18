@@ -465,7 +465,7 @@ class ChannelService:
         async with self._store.transaction() as repo:
             if not await repo.claim_event(envelope, APPROVAL_CONSUMER):
                 return
-            await repo.record_approval(
+            latest = await repo.record_approval(
                 tenant_id=tenant_id,
                 agent_id=agent_id,
                 agent_version=version,
@@ -475,7 +475,7 @@ class ChannelService:
                 decided_at=envelope.occurred_at,
                 now=now,
             )
-            if decision == "approved":
+            if decision == "approved" or not latest:
                 return
             for channel in await repo.live_channels_for(tenant_id, agent_id, version):
                 if not rules.affected_by_approval(channel.type, scope):

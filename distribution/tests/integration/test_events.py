@@ -196,3 +196,22 @@ async def test_platform_decisions_disable_only_that_platform_and_other_actions_a
         "claude": ("disabled", "approval_revoked"),
         "chatgpt": ("active", None),
     }
+
+
+async def test_a_stale_denial_does_not_disable_a_channel_after_a_newer_approval(
+    distribution: Running, siblings: Siblings, approvals: Approvals, tokens: TokenMinter
+) -> None:
+    tenant = uuid4()
+    agent = siblings.publish_version(tenant, SCHEMA)
+    now = datetime.now(UTC)
+    await approvals.decide(tenant, agent, 1, "approved", occurred_at=now)
+    async with api(distribution, tokens.user(tenant)) as admin:
+        body = {"type": "claude", "agent_id": str(agent), "agent_version": 1, "display_name": "c"}
+        channel = (await admin.post("/channels", json=body)).json()
+        earlier = now - timedelta(minutes=5)
+        await approvals.decide(tenant, agent, 1, "rejected", occurred_at=earlier, mirror=False)
+        after = (await admin.get(f"/channels/{channel['id']}")).json()
+        disabled = (await admin.get("/audit", params={"action": "channel.disabled"})).json()
+    assert (after["state"], after["state_reason"]) == ("active", None)
+    assert disabled["items"] == []
+    assert await approvals.projection(tenant, agent, 1) == [("mcp", "approved")]

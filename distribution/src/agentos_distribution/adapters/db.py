@@ -514,8 +514,9 @@ class Repository:
         approval_id: UUID,
         decided_at: datetime,
         now: datetime,
-    ) -> None:
-        """Keep the latest decision per version and scope; older redeliveries do not win."""
+    ) -> bool:
+        """Keep the latest decision per version and scope; older redeliveries do not win.
+        Returns whether this decision is now the latest one."""
         statement = pg_insert(approvals).values(
             tenant_id=tenant_id,
             agent_id=agent_id,
@@ -526,7 +527,7 @@ class Repository:
             decided_at=decided_at,
             updated_at=now,
         )
-        await self.conn.execute(
+        result = await self.conn.execute(
             statement.on_conflict_do_update(
                 index_elements=["tenant_id", "agent_id", "agent_version", "scope"],
                 set_={
@@ -536,8 +537,9 @@ class Repository:
                     "updated_at": statement.excluded.updated_at,
                 },
                 where=approvals.c.decided_at <= statement.excluded.decided_at,
-            )
+            ).returning(approvals.c.approval_id)
         )
+        return result.first() is not None
 
     async def distributed_versions(self, tenant_id: UUID, limit: int) -> list[tuple[UUID, int]]:
         """Versions with at least one active channel, most recently configured first."""
