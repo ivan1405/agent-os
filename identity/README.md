@@ -41,7 +41,8 @@ Implements [`contracts/auth/README.md`](../contracts/auth/README.md) and
 | `AGENTOS_SECRETS_DIR` | `/run/agentos` (`db_password`, `signing_key.pem`, optional `signing_key.previous.pem`, `service_clients.json`) |
 | `AGENTOS_DATABASE_HOST` / `_PORT` / `_NAME` / `_USER` | `postgres` / `5432` / `identity` / `identity` |
 | `AGENTOS_DATABASE_URL` | unset; overrides the above (tests) |
-| `AGENTOS_SECURE_COOKIES` | `true`; set `false` only for plain-HTTP local use |
+
+Cookies carry the `Secure` flag except when `AGENTOS_ENV=development` (plain-HTTP localhost).
 
 ## Commands
 

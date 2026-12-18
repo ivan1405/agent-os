@@ -1,0 +1,186 @@
+openapi: 3.1.0
+info:
+  title: Agent OS API gateway
+  description: The only published backend. Forwards catalog route prefixes unchanged
+    to `http://<service.host>:<port>`, `/mcp` to distribution and other non-API paths
+    to the frontend; never exposes `/internal`. Owns `GET /api/v1/me/capabilities`.
+  version: 0.1.0
+paths:
+  /api/v1/me/capabilities:
+    get:
+      tags:
+      - capabilities
+      summary: What the signed-in user can see and do in the active tenant
+      description: Every catalog module with `available` (readiness), `licensed` (core,
+        or an active grant) and the caller's effective `actions`, plus a reason code.
+        The UI uses this only to show or hide features; services enforce every action
+        themselves.
+      operationId: read_capabilities_api_v1_me_capabilities_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CapabilitiesOut'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorOut'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorOut'
+components:
+  schemas:
+    CapabilitiesOut:
+      properties:
+        tenant_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Tenant Id
+        principal:
+          $ref: '#/components/schemas/PrincipalOut'
+        generated_at:
+          type: string
+          format: date-time
+          title: Generated At
+        partial:
+          type: boolean
+          title: Partial
+          description: Licensing could not answer; licensed modules report licensed
+            false.
+        modules:
+          items:
+            $ref: '#/components/schemas/ModuleCapabilityOut'
+          type: array
+          title: Modules
+      type: object
+      required:
+      - tenant_id
+      - principal
+      - generated_at
+      - partial
+      - modules
+      title: CapabilitiesOut
+      description: contracts/auth/capabilities.example.json plus `reason` and `partial`.
+    ErrorBody:
+      properties:
+        code:
+          type: string
+          title: Code
+        message:
+          type: string
+          title: Message
+        correlation_id:
+          type: string
+          title: Correlation Id
+        details:
+          anyOf:
+          - items:
+              $ref: '#/components/schemas/ErrorDetail'
+            type: array
+          - type: 'null'
+          title: Details
+      type: object
+      required:
+      - code
+      - message
+      - correlation_id
+      title: ErrorBody
+    ErrorDetail:
+      properties:
+        field:
+          type: string
+          title: Field
+        issue:
+          type: string
+          title: Issue
+      type: object
+      required:
+      - field
+      - issue
+      title: ErrorDetail
+    ErrorOut:
+      properties:
+        error:
+          $ref: '#/components/schemas/ErrorBody'
+      type: object
+      required:
+      - error
+      title: ErrorOut
+      description: contracts/http/common/v1/components.yaml#/components/schemas/Error
+    ModuleCapabilityOut:
+      properties:
+        id:
+          type: string
+          title: Id
+        kind:
+          type: string
+          enum:
+          - core
+          - optional
+          title: Kind
+        available:
+          type: boolean
+          title: Available
+          description: Deployed and passing its readiness check.
+        licensed:
+          type: boolean
+          title: Licensed
+          description: Core, or the tenant holds an active grant.
+        actions:
+          items:
+            type: string
+          type: array
+          title: Actions
+          description: Actions the caller may perform now.
+        reason:
+          type: string
+          enum:
+          - available
+          - unavailable
+          - unlicensed
+          - forbidden
+          title: Reason
+          description: unavailable, then unlicensed, then forbidden (no permitted
+            action), else available.
+      type: object
+      required:
+      - id
+      - kind
+      - available
+      - licensed
+      - actions
+      - reason
+      title: ModuleCapabilityOut
+    PrincipalOut:
+      properties:
+        user_id:
+          type: string
+          format: uuid
+          title: User Id
+        role:
+          anyOf:
+          - type: string
+            enum:
+            - viewer
+            - builder
+            - admin
+          - type: 'null'
+          title: Role
+        platform_operator:
+          type: boolean
+          title: Platform Operator
+      type: object
+      required:
+      - user_id
+      - role
+      - platform_operator
+      title: PrincipalOut
