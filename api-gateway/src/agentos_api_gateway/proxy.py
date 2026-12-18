@@ -38,16 +38,14 @@ def internal_client() -> httpx.AsyncClient:
 
 def public_location(headers: list[tuple[bytes, bytes]], base: str) -> list[tuple[bytes, bytes]]:
     """A redirect the upstream built from its own address points back through the gateway."""
-    origin = base.encode("latin-1").lower()
+    origin = base.lower()
     rewritten = []
     for name, value in headers:
-        rest = value[len(origin) :]
-        if (
-            name == b"location"
-            and value.lower().startswith(origin)
-            and rest[:1] in (b"/", b"?", b"")
-        ):
-            value = rest if rest.startswith(b"/") else b"/" + rest
+        if name == b"location":
+            location = value.decode("latin-1")
+            rest = location[len(origin) :]
+            if location.lower().startswith(origin) and rest[:1] in ("/", "?", ""):
+                value = (rest if rest.startswith("/") else "/" + rest).encode("latin-1")
         rewritten.append((name, value))
     return rewritten
 
