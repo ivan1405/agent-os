@@ -17,7 +17,7 @@ def summary(row: Any) -> dict[str, Any]:
     if row.started_at is not None and row.finished_at is not None:
         latency = max(int((row.finished_at - row.started_at).total_seconds() * 1000), 0)
     return {
-        "run_id": row.id,
+        "id": row.id,
         "agent_id": str(row.agent_id),
         "agent_version": row.agent_version,
         "status": row.status,

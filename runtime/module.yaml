@@ -17,12 +17,13 @@ service:
   worker: true
 routes:
   - prefix: /api/v1/runtime
-# registry (required), identity (required: approval requirements) and governance (optional:
-# only tenants whose Core setting requires approval of agent.execute) are added once their
-# manifests are on integration; until then catalog.py rejects unknown module ids.
+# registry and identity (Core) are added to `required` once their manifests are on integration;
+# until then catalog.py rejects unknown module ids. Optional dependencies degrade per action:
+# model-gateway is only needed for live providers (local models run in-process) and governance
+# only for tenants whose Core setting requires approval of agent.execute.
 dependencies:
-  required: [model-gateway]
-  optional: []
+  required: []
+  optional: [governance, model-gateway]
 actions:
   - id: runtime.run.create
     min_role: viewer

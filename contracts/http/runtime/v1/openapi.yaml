@@ -471,9 +471,9 @@ components:
     Execution:
       type: object
       description: Every `Run` field, except that `output` is the final text.
-      required: [run_id, agent_id, agent_version, status, mode, execution, usage, output]
+      required: [id, agent_id, agent_version, status, mode, execution, usage, output]
       properties:
-        run_id: {type: string}
+        id: {type: string}
         agent_id: {type: string, format: uuid}
         agent_version: {type: integer, minimum: 1}
         status: {type: string, enum: [succeeded]}
@@ -560,9 +560,9 @@ components:
         finished_at: {type: [string, 'null'], format: date-time}
     RunSummary:
       type: object
-      required: [run_id, agent_id, agent_version, status, mode, execution, created_by, created_at, started_at, finished_at]
+      required: [id, agent_id, agent_version, status, mode, execution, created_by, created_at, started_at, finished_at]
       properties:
-        run_id: {type: string, pattern: '^run_[0-9a-f]{32}$'}
+        id: {type: string, pattern: '^run_[0-9a-f]{32}$'}
         agent_id: {type: string, format: uuid}
         agent_version: {type: integer, minimum: 1}
         status: {$ref: '#/components/schemas/RunStatus'}

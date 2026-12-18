@@ -1,0 +1,73 @@
+# Runtime (optional, profile "runtime"). Included from the root compose.yaml by the lead.
+# Local models run in-process; enable the `model-gateway` profile for live providers.
+x-runtime: &runtime
+  image: agentos/runtime:${AGENTOS_TAG:-dev}
+  build:
+    context: ..
+    dockerfile: runtime/Dockerfile
+  profiles: [runtime]
+  environment:
+    AGENTOS_ENV: ${AGENTOS_ENV:-development}
+    AGENTOS_MODULE_ID: runtime
+    AGENTOS_SECRETS_DIR: /run/agentos
+    AGENTOS_DATABASE_HOST: postgres
+    AGENTOS_DATABASE_PORT: "5432"
+    AGENTOS_DATABASE_NAME: runtime
+    AGENTOS_DATABASE_USER: runtime
+    AGENTOS_NATS_URL: nats://nats:4222
+    AGENTOS_IDENTITY_URL: http://identity:8000
+    AGENTOS_LICENSING_URL: http://licensing:8000
+    AGENTOS_REGISTRY_URL: http://registry:8000
+    AGENTOS_GOVERNANCE_URL: http://governance:8000
+    AGENTOS_MODEL_GATEWAY_URL: http://model-gateway:8000
+    AGENTOS_LOG_LEVEL: ${AGENTOS_LOG_LEVEL:-INFO}
+    # builtin (default) runs `local` models in-process; model-gateway sends them there too.
+    AGENTOS_RUNTIME_LOCAL_INFERENCE: ${AGENTOS_RUNTIME_LOCAL_INFERENCE:-builtin}
+    # identity (default) reads Core's approval requirements; static is a development stand-in.
+    AGENTOS_RUNTIME_REQUIREMENTS_SOURCE: ${AGENTOS_RUNTIME_REQUIREMENTS_SOURCE:-identity}
+    AGENTOS_RUNTIME_STATIC_REQUIREMENTS: ${AGENTOS_RUNTIME_STATIC_REQUIREMENTS:-}
+  volumes:
+    - type: volume
+      source: secrets
+      target: /run/agentos
+      read_only: true
+      volume: {subpath: runtime}
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+
+services:
+  runtime-migrate:
+    <<: *runtime
+    command: ["agentos-runtime", "migrate"]
+    restart: "no"
+    depends_on:
+      postgres-provision: {condition: service_completed_successfully}
+
+  runtime:
+    <<: *runtime
+    command: ["agentos-runtime", "api"]
+    restart: unless-stopped
+    depends_on:
+      runtime-migrate: {condition: service_completed_successfully}
+      nats-provision: {condition: service_completed_successfully}
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=2)"
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  runtime-worker:
+    <<: *runtime
+    command: ["agentos-runtime", "worker"]
+    restart: unless-stopped
+    depends_on:
+      runtime-migrate: {condition: service_completed_successfully}
+      nats-provision: {condition: service_completed_successfully}
+
+volumes:
+  secrets: {}

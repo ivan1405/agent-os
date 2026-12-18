@@ -28,6 +28,7 @@ from agentos_runtime.adapters.clients import (
     HttpRegistry,
     StaticApprovalRequirements,
 )
+from agentos_runtime.adapters.local import BuiltinLocalProvider, RoutingGateway
 from agentos_runtime.adapters.store import RunStore
 from agentos_runtime.api.routes import Services, build_router
 from agentos_runtime.application.cursors import CursorCodec
@@ -76,6 +77,13 @@ def wire(
     secret = read_secret(settings.secrets_dir / "service_secret")
     tokens = ServiceTokenProvider(settings.identity_url.rstrip("/"), MODULE_ID, secret, client)
     entitlements = EntitlementClient(settings.licensing_url, tokens, client)
+    if gateway is None:
+        remote = HttpModelGateway(client, settings.model_gateway_url, tokens)
+        gateway = (
+            remote
+            if settings.local_inference == "model-gateway"
+            else RoutingGateway(BuiltinLocalProvider(), remote)
+        )
     if requirements is None:
         requirements = (
             StaticApprovalRequirements.parse(settings.static_requirements)
@@ -92,7 +100,7 @@ def wire(
         requirements=requirements,
         governance=governance or HttpGovernance(client, settings.governance_url, tokens),
         licensing=HttpLicensing(entitlements),
-        gateway=gateway or HttpModelGateway(client, settings.model_gateway_url, tokens),
+        gateway=gateway,
         rates=RateCard.load(settings.rate_card_path),
         secret=secret,
     )

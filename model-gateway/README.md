@@ -5,7 +5,8 @@ exactly one provider call and returns normalized output, usage and errors. It is
 image with its own Compose profile and entitlement (`model-gateway`); only runtime calls it, and
 runtime declares it as a required dependency, so enable both profiles together.
 
-- `local` (default): deterministic, no keys, no network. Models `sim-small` and `sim-large`.
+- `local` (default): deterministic, no keys, no network. Models `deterministic`, `sim-small`
+  and `sim-large`.
   Every response is `simulated: true`; text contains fingerprints of the instructions and input,
   never the text itself. Tokens are estimated as `ceil(characters / 4)`.
 - `openai`: Responses API (`POST /v1/responses`, `store: false`).

@@ -31,7 +31,7 @@ async def test_version_integrity_acceptance(harness: Harness) -> None:
 
     first = await h.start(1)
     assert first.status_code == 202, first.text
-    run_id = first.json()["run_id"]
+    run_id = first.json()["id"]
     assert first.headers["location"] == f"/api/v1/runtime/runs/{run_id}"
     assert first.json()["status"] == "queued"
     assert await h.drain() == 1
@@ -59,7 +59,7 @@ async def test_version_integrity_acceptance(harness: Harness) -> None:
 
     second = await h.start(2)
     await h.drain()
-    run2 = await h.run(second.json()["run_id"])
+    run2 = await h.run(second.json()["id"])
     assert run2["output"] == {"text": "[sim-large] Answer in detail with prices."}
     assert run2["usage"]["estimated_cost"] == "0.008000"
 
@@ -82,7 +82,7 @@ async def test_repeated_idempotency_key_makes_one_provider_request(harness: Harn
     headers = h.user(**{"Idempotency-Key": "retry-7"})
     responses = await asyncio.gather(*(h.start(1, headers=headers) for _ in range(5)))
     assert sorted(r.status_code for r in responses) == [200, 200, 200, 200, 202]
-    assert len({r.json()["run_id"] for r in responses}) == 1
+    assert len({r.json()["id"] for r in responses}) == 1
     await h.drain()
     again = await h.start(1, headers=headers)
     assert (again.status_code, again.json()["status"]) == (200, "succeeded")
@@ -122,7 +122,7 @@ async def test_input_is_validated_against_the_version_schema(harness: Harness) -
 async def test_tenant_isolation_and_viewer_scope(harness: Harness) -> None:
     h = harness
     h.registry.publish(TENANT, V1)
-    run_id = (await h.start(1)).json()["run_id"]
+    run_id = (await h.start(1)).json()["id"]
     outsider = h.user(sub=ADMIN, role="admin", tenant=OTHER_TENANT)
     viewer = h.user(sub=VIEWER, role="viewer")
     for headers in (outsider, viewer):
@@ -131,11 +131,11 @@ async def test_tenant_isolation_and_viewer_scope(harness: Harness) -> None:
         cancel = await h.client.post(f"/api/v1/runtime/runs/{run_id}/cancel", headers=headers)
         assert cancel.status_code == 404
     assert (await h.start(1, headers=outsider)).status_code == 404
-    mine = (await h.start(1, headers=viewer)).json()["run_id"]
+    mine = (await h.start(1, headers=viewer)).json()["id"]
     listed = await h.client.get("/api/v1/runtime/runs", headers=viewer)
-    assert [item["run_id"] for item in listed.json()["items"]] == [mine]
+    assert [item["id"] for item in listed.json()["items"]] == [mine]
     everyone = await h.client.get("/api/v1/runtime/runs", headers=h.user(sub=ADMIN, role="admin"))
-    assert [item["run_id"] for item in everyone.json()["items"]] == [mine, run_id]
+    assert [item["id"] for item in everyone.json()["items"]] == [mine, run_id]
     bad_id = await h.client.get("/api/v1/runtime/runs/run_x", headers=h.user())
     assert bad_id.status_code == 404
 
@@ -143,14 +143,14 @@ async def test_tenant_isolation_and_viewer_scope(harness: Harness) -> None:
 async def test_list_pagination_cursor_is_tenant_bound(harness: Harness) -> None:
     h = harness
     h.registry.publish(TENANT, V1)
-    ids = [(await h.start(1)).json()["run_id"] for _ in range(3)]
+    ids = [(await h.start(1)).json()["id"] for _ in range(3)]
     page = (await h.client.get("/api/v1/runtime/runs?limit=2", headers=h.user())).json()
-    assert [item["run_id"] for item in page["items"]] == ids[::-1][:2]
+    assert [item["id"] for item in page["items"]] == ids[::-1][:2]
     assert "input" not in page["items"][0]
     rest = await h.client.get(
         "/api/v1/runtime/runs", params={"limit": 2, "cursor": page["next_cursor"]}, headers=h.user()
     )
-    assert ([item["run_id"] for item in rest.json()["items"]], rest.json()["next_cursor"]) == (
+    assert ([item["id"] for item in rest.json()["items"]], rest.json()["next_cursor"]) == (
         ids[:1],
         None,
     )
@@ -197,7 +197,7 @@ async def test_approval_is_required_for_the_exact_version(harness: Harness) -> N
     h.requirements.available = True
 
     h.governance.approve(TENANT, 1, digest_of(V1))
-    approved = (await h.start(1)).json()["run_id"]
+    approved = (await h.start(1)).json()["id"]
     assert h.governance.calls[-1] == (TENANT, AGENT, 1, "agent.execute", digest_of(V1))
     await h.drain()
     assert (await h.run(approved))["status"] == "succeeded"
@@ -208,7 +208,7 @@ async def test_approval_revoked_before_start_fails_the_run(harness: Harness) -> 
     h.registry.publish(TENANT, V1)
     h.requirements.require(TENANT, "agent.execute")
     h.governance.approve(TENANT, 1, digest_of(V1))
-    run_id = (await h.start(1)).json()["run_id"]
+    run_id = (await h.start(1)).json()["id"]
     h.governance.approved.clear()
     await h.drain()
     run = await h.run(run_id)
@@ -234,7 +234,7 @@ async def test_dependencies_fail_closed(harness: Harness) -> None:
 async def test_withdrawal_after_queueing_is_enforced_at_start(harness: Harness) -> None:
     h = harness
     h.registry.publish(TENANT, V1)
-    run_id = (await h.start(1)).json()["run_id"]
+    run_id = (await h.start(1)).json()["id"]
     h.registry.withdraw(TENANT, 1)
     await h.drain()
     run = await h.run(run_id)
@@ -245,7 +245,7 @@ async def test_withdrawal_after_queueing_is_enforced_at_start(harness: Harness) 
 async def test_license_is_rechecked_by_the_worker(harness: Harness) -> None:
     h = harness
     h.registry.publish(TENANT, V1)
-    revoked = (await h.start(1)).json()["run_id"]
+    revoked = (await h.start(1)).json()["id"]
     h.core.entitlements[(str(TENANT), "runtime")] = "revoked"
     await h.drain()
     del h.core.entitlements[(str(TENANT), "runtime")]
@@ -258,7 +258,7 @@ async def test_license_is_rechecked_by_the_worker(harness: Harness) -> None:
             "retryable": False,
         },
     )
-    down = (await h.start(1)).json()["run_id"]
+    down = (await h.start(1)).json()["id"]
     h.core.licensing_status = 503
     await h.drain()
     h.core.licensing_status = 200
@@ -280,7 +280,7 @@ async def test_built_in_tool_runs_over_seeded_data(harness: Harness) -> None:
         return reply(call, "Two hardware products are listed.")
 
     h.gateway.script = [ask_tool, answer]
-    run_id = (await h.start(1)).json()["run_id"]
+    run_id = (await h.start(1)).json()["id"]
     await h.drain()
     run = await h.run(run_id)
     assert (run["status"], run["output"], run["tool_call_count"]) == (
@@ -309,7 +309,7 @@ async def test_unapproved_tool_is_never_executed(harness: Harness) -> None:
         return reply(call, None, tool_calls=[ToolCall("c1", "catalog_search", {"query": "x"})])
 
     h.gateway.script = [ask_tool]
-    run_id = (await h.start(1)).json()["run_id"]
+    run_id = (await h.start(1)).json()["id"]
     await h.drain()
     run = await h.run(run_id)
     assert (run["status"], run["error"]["code"], run["tool_call_count"]) == (
@@ -340,7 +340,7 @@ async def test_provider_failures_are_never_retried(
         raise failure
 
     h.gateway.script = [fail]
-    run_id = (await h.start(1)).json()["run_id"]
+    run_id = (await h.start(1)).json()["id"]
     await h.drain()
     await h.drain()
     run = await h.run(run_id)
@@ -357,7 +357,7 @@ async def test_provider_failures_are_never_retried(
 async def test_crash_after_dispatch_is_resolved_unknown_without_resending(harness: Harness) -> None:
     h = harness
     h.registry.publish(TENANT, V1)
-    run_id = (await h.start(1)).json()["run_id"]
+    run_id = (await h.start(1)).json()["id"]
     store = RunStore(h.engine)
     claimed = await store.claim("crashed-worker", utcnow())
     assert claimed is not None and claimed.id == run_id
@@ -386,7 +386,7 @@ async def test_a_claimed_run_is_not_claimed_twice(harness: Harness) -> None:
 async def test_cancel_queued_and_running_runs(harness: Harness) -> None:
     h = harness
     h.registry.publish(TENANT, V1)
-    queued = (await h.start(1)).json()["run_id"]
+    queued = (await h.start(1)).json()["id"]
     response = await h.client.post(f"/api/v1/runtime/runs/{queued}/cancel", headers=h.user())
     assert response.status_code == 202
     assert (response.json()["status"], response.json()["error"]["code"]) == (
@@ -394,7 +394,7 @@ async def test_cancel_queued_and_running_runs(harness: Harness) -> None:
         "cancelled",
     )
 
-    running = (await h.start(1)).json()["run_id"]
+    running = (await h.start(1)).json()["id"]
     h.gateway.gate = asyncio.Event()
     worker = asyncio.create_task(h.executor.run_once())
     await wait_for(lambda: len(h.gateway.calls) == 1)
@@ -421,7 +421,7 @@ async def test_timeouts(harness: Harness) -> None:
         raise ModelFailure(ErrorCode.PROVIDER_OUTCOME_UNKNOWN, processed=None, retryable=False)
 
     h.gateway.script = [hang]
-    slow = (await h.start(1)).json()["run_id"]
+    slow = (await h.start(1)).json()["id"]
     await h.drain()
     run = await h.run(slow)
     assert (run["status"], run["error"]["code"], run["steps"][0]["status"]) == (
@@ -429,7 +429,7 @@ async def test_timeouts(harness: Harness) -> None:
         "timed_out",
         "unknown",
     )
-    stale = (await h.start(1)).json()["run_id"]
+    stale = (await h.start(1)).json()["id"]
     late = h.make_executor("late-worker", shift=timedelta(minutes=5))
     assert await late.run_once()
     assert (await h.run(stale))["status"] == "timed_out"
@@ -439,7 +439,7 @@ async def test_timeouts(harness: Harness) -> None:
 async def test_sse_reports_status_until_terminal(harness: Harness) -> None:
     h = harness
     h.registry.publish(TENANT, V1)
-    run_id = (await h.start(1)).json()["run_id"]
+    run_id = (await h.start(1)).json()["id"]
     stream = asyncio.create_task(
         h.client.get(f"/api/v1/runtime/runs/{run_id}/events", headers=h.user())
     )
@@ -468,7 +468,7 @@ async def test_outbox_carries_contract_events_in_the_same_transaction(harness: H
 
     h = harness
     h.registry.publish(TENANT, V1)
-    run_id = (await h.start(1)).json()["run_id"]
+    run_id = (await h.start(1)).json()["id"]
     await h.drain()
     usage, completed = await h.events()
     assert list(validator("usage.recorded").iter_errors(usage)) == []
@@ -504,11 +504,11 @@ async def test_internal_runs_for_services(harness: Harness) -> None:
         json=body,
         headers=h.service("distribution", **{"Idempotency-Key": "mcp-1"}),
     )
-    assert (replay.status_code, replay.json()["run_id"]) == (200, run["run_id"])
-    path = f"/internal/v1/runs/{run['run_id']}?tenant_id={TENANT}"
+    assert (replay.status_code, replay.json()["id"]) == (200, run["id"])
+    path = f"/internal/v1/runs/{run['id']}?tenant_id={TENANT}"
     assert (await h.client.get(path, headers=h.service("distribution"))).status_code == 200
     assert (await h.client.get(path, headers=h.service("evaluations"))).status_code == 404
-    wrong_tenant = f"/internal/v1/runs/{run['run_id']}?tenant_id={OTHER_TENANT}"
+    wrong_tenant = f"/internal/v1/runs/{run['id']}?tenant_id={OTHER_TENANT}"
     assert (await h.client.get(wrong_tenant, headers=h.service("distribution"))).status_code == 404
     no_key = await h.client.post("/internal/v1/runs", json=body, headers=h.service("evaluations"))
     assert no_key.status_code == 422
@@ -566,7 +566,7 @@ async def test_evaluation_executions_return_output_and_record_usage(harness: Har
     response = await _execute(h, _execution())
     assert response.status_code == 200, response.text
     result = response.json()
-    run_id = result["run_id"]
+    run_id = result["id"]
     assert result["output"] == "[sim-small] Answer in one sentence."
     assert (result["status"], result["mode"], result["created_by"], result["agent_version"]) == (
         "succeeded",

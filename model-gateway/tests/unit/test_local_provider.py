@@ -100,4 +100,9 @@ async def test_unknown_model_is_not_processed() -> None:
         )
     else:
         raise AssertionError("expected ProviderError")
-    assert provider.supports("sim-small") and not provider.supports("gpt-x")
+    assert [provider.supports(m) for m in ("deterministic", "sim-small", "sim-large", "gpt-x")] == [
+        True,
+        True,
+        True,
+        False,
+    ]

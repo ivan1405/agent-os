@@ -25,7 +25,7 @@ from agentos_model_gateway.domain.models import (
     Usage,
 )
 
-LOCAL_MODELS = ("sim-small", "sim-large")
+LOCAL_MODELS = ("deterministic", "sim-small", "sim-large")
 
 
 def fingerprint(text: str) -> str:

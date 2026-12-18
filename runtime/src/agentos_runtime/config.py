@@ -29,6 +29,7 @@ class Settings:
     log_level: str
     manifest_path: Path
     rate_card_path: Path
+    local_inference: str = "builtin"
     requirements_source: str = "identity"
     static_requirements: str = "{}"
     worker_concurrency: int = 4
@@ -44,6 +45,9 @@ class Settings:
             raise ValueError("AGENTOS_RUNTIME_REQUIREMENTS_SOURCE must be identity or static")
         if source == "static" and env.get("AGENTOS_ENV") == "production":
             raise ValueError("static approval requirements are for local development only")
+        local_inference = env.get("AGENTOS_RUNTIME_LOCAL_INFERENCE", "builtin")
+        if local_inference not in ("builtin", "model-gateway"):
+            raise ValueError("AGENTOS_RUNTIME_LOCAL_INFERENCE must be builtin or model-gateway")
         return cls(
             env=env.get("AGENTOS_ENV", "development"),
             secrets_dir=Path(env.get("AGENTOS_SECRETS_DIR", "/run/agentos")),
@@ -65,6 +69,7 @@ class Settings:
             rate_card_path=Path(
                 env.get("AGENTOS_RUNTIME_RATE_CARD", str(PACKAGE_DIR / "data" / "rates.json"))
             ),
+            local_inference=local_inference,
             requirements_source=source,
             static_requirements=env.get("AGENTOS_RUNTIME_STATIC_REQUIREMENTS", "{}"),
             worker_concurrency=int(env.get("AGENTOS_RUNTIME_WORKER_CONCURRENCY", "4")),
