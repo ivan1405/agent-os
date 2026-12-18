@@ -1,0 +1,42 @@
+{
+  "id": "e1000000-0000-4000-8000-000000000031",
+  "type": "usage.recorded",
+  "version": 1,
+  "occurred_at": "2026-12-18T19:40:00Z",
+  "producer": "ingestion",
+  "tenant_id": "0b7d1c3e-5a40-4c5e-9a43-1f0a7c2e9b01",
+  "correlation_id": null,
+  "causation_id": null,
+  "data": {
+    "usage_id": "codex:7f3a9c21d4e8b6a0",
+    "source": {
+      "kind": "codex",
+      "run_id": null,
+      "session_id": "sess-synthetic-002",
+      "agent_id": null,
+      "agent_version": null,
+      "simulated": true
+    },
+    "occurred_at": "2026-12-18T19:39:58Z",
+    "provider": "openai",
+    "model": "gpt-5-codex",
+    "tokens": {
+      "input_uncached": 1000,
+      "cache_read": null,
+      "cache_write": null,
+      "output": 250,
+      "reasoning": null
+    },
+    "missing_categories": [
+      "cache_read",
+      "cache_write",
+      "reasoning"
+    ],
+    "pricing": {
+      "status": "unpriced",
+      "currency": "USD",
+      "rate_version": null,
+      "estimated_cost": null
+    }
+  }
+}

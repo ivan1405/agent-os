@@ -1,0 +1,49 @@
+# FinOps (optional module, profile and entitlement "finops"). Included by the root compose.yaml.
+x-finops: &finops
+  image: agentos/finops:${AGENTOS_TAG:-dev}
+  build:
+    context: ..
+    dockerfile: finops/Dockerfile
+  profiles: [finops]
+  environment:
+    AGENTOS_ENV: ${AGENTOS_ENV:-development}
+    AGENTOS_LOG_LEVEL: ${AGENTOS_LOG_LEVEL:-INFO}
+  volumes:
+    - type: volume
+      source: secrets
+      target: /run/agentos
+      read_only: true
+      volume: {subpath: finops}
+
+services:
+  finops-migrate:
+    <<: *finops
+    command: ["agentos-finops", "migrate"]
+    restart: "no"
+    depends_on:
+      postgres-provision: {condition: service_completed_successfully}
+
+  finops:
+    <<: *finops
+    command: ["agentos-finops", "api"]
+    depends_on:
+      finops-migrate: {condition: service_completed_successfully}
+      nats-provision: {condition: service_completed_successfully}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 5s
+    restart: unless-stopped
+
+  finops-worker:
+    <<: *finops
+    command: ["agentos-finops", "worker"]
+    depends_on:
+      finops-migrate: {condition: service_completed_successfully}
+      nats-provision: {condition: service_completed_successfully}
+    restart: unless-stopped
+
+volumes:
+  secrets: {}
