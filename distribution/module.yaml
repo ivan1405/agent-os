@@ -20,8 +20,8 @@ routes:
   - prefix: /mcp/v1
     public: true
 dependencies:
-  required: []
-  optional: []
+  required: [identity, licensing, registry]
+  optional: [governance]
 entitlement: distribution
 actions:
   - id: distribution.channels.read

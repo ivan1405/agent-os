@@ -34,6 +34,85 @@
     },
     {
       "schema_version": 1,
+      "id": "distribution",
+      "name": "Distribution",
+      "kind": "optional",
+      "profile": "distribution",
+      "version": "0.1.0",
+      "description": "Authenticated local MCP server that exposes approved, pinned agent versions, plus per-tenant channel setup for ChatGPT, Claude, Microsoft 365 Copilot (Copilot Studio) and custom MCP clients.",
+      "service": {
+        "host": "distribution",
+        "port": 8000,
+        "health": "/health/ready",
+        "database": true,
+        "worker": false
+      },
+      "routes": [
+        {
+          "prefix": "/api/v1/distribution"
+        },
+        {
+          "prefix": "/mcp/v1",
+          "public": true
+        }
+      ],
+      "dependencies": {
+        "required": [
+          "identity",
+          "licensing",
+          "registry"
+        ],
+        "optional": [
+          "governance"
+        ]
+      },
+      "entitlement": "distribution",
+      "actions": [
+        {
+          "id": "distribution.channels.read",
+          "description": "View channel configurations, setup status, evidence and setup guides.",
+          "min_role": "viewer",
+          "licensed": true
+        },
+        {
+          "id": "distribution.channels.manage",
+          "description": "Configure channels, run connection tests, record publication, disable, enable and revoke.",
+          "min_role": "admin",
+          "licensed": true
+        },
+        {
+          "id": "distribution.credentials.manage",
+          "description": "Issue, list and revoke tenant-scoped local MCP test credentials.",
+          "min_role": "admin",
+          "licensed": true
+        },
+        {
+          "id": "distribution.audit.read",
+          "description": "Read the MCP and channel audit trail.",
+          "min_role": "admin",
+          "licensed": true
+        },
+        {
+          "id": "distribution.mcp.use",
+          "description": "Discover and invoke approved agent versions through the MCP endpoint with an Agent OS session.",
+          "min_role": "viewer",
+          "licensed": true
+        }
+      ],
+      "events": {
+        "publishes": [],
+        "consumes": [
+          "approval.decided.v1"
+        ]
+      },
+      "ui": {
+        "feature": "distribution",
+        "label": "Distribution",
+        "group": "Operate"
+      }
+    },
+    {
+      "schema_version": 1,
       "id": "evaluations",
       "name": "Evaluations",
       "kind": "optional",

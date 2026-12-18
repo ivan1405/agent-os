@@ -16,3 +16,4 @@ include:
   - ingestion/compose.yaml
   - observability/compose.yaml
   - finops/compose.yaml
+  - distribution/compose.yaml
