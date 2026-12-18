@@ -1,12 +1,13 @@
-import { Download, RefreshCw, X } from "lucide-react";
+import { RefreshCw, X } from "lucide-react";
 import { useMemo } from "react";
 import { Link } from "react-router";
 import { PageFrame } from "@/app/shell/PageFrame";
 import { CostValue, PricingBadge } from "@/components/domain/Cost";
 import { SimulatedTag, StatusPill } from "@/components/ui/Badge";
 import { StackedBarChart, type ChartBucket } from "@/components/ui/BarChart";
-import { Button, buttonClass, IconButton } from "@/components/ui/Button";
+import { Button, IconButton } from "@/components/ui/Button";
 import { FilterSelect } from "@/components/ui/Form";
+import { FreshnessLine } from "@/components/ui/Freshness";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Pagination } from "@/components/ui/Pagination";
 import { Panel, PanelFooter, PanelHeader } from "@/components/ui/Panel";
@@ -17,7 +18,6 @@ import { Stat, StatGrid } from "@/components/ui/Stat";
 import { EmptyState, LoadingState, PartialDataBanner } from "@/components/ui/States";
 import { Table, TD, TH, TR } from "@/components/ui/Table";
 import { useToast } from "@/components/ui/Toast";
-import { FreshnessLine } from "@/components/ui/Freshness";
 import { errorMessage } from "@/lib/api/errors";
 import { useCan, useModuleState } from "@/lib/capabilities/CapabilitiesProvider";
 import {
@@ -33,24 +33,34 @@ import {
   timeZoneLabel,
 } from "@/lib/format";
 import { useCursor, useSearchState } from "@/lib/hooks/useSearchState";
-import { useSources, useSyncSource } from "@/features/ingestion/api";
+import { isBusy, useSources, useStartImport } from "@/features/ingestion/api";
+import { useAgentNames } from "@/features/registry/api";
 import {
+  BASIS_LABEL,
   SOURCE_LABEL,
+  SOURCES,
+  groupPricing,
+  linePricing,
+  primaryCost,
+  tokenSum,
   useBudgets,
-  useUsageFacets,
-  useUsageRecords,
-  useUsageSummary,
-  usageExportUrl,
-  type GroupBy,
+  useCostBreakdown,
+  useCostFacet,
+  useCostLines,
+  useCostSummary,
+  useDailyCost,
+  useOverview,
+  type CostDrill,
+  type CostGroup,
+  type CostGroupBy,
+  type CostSummary,
   type UsageFilters,
   type UsageSource,
-  type UsageSummary,
 } from "../api";
 
-const DEFAULTS: Record<
-  "range" | "tz" | "agent" | "source" | "provider" | "model" | "group" | "day" | "key",
-  string
-> = {
+type Param = "range" | "tz" | "agent" | "source" | "provider" | "model" | "group" | "day" | "key";
+
+const DEFAULTS: Record<Param, string> = {
   range: "30d",
   tz: "UTC",
   agent: "",
@@ -62,50 +72,53 @@ const DEFAULTS: Record<
   key: "",
 };
 
-const SERIES: { key: UsageSource; label: string }[] = [
-  { key: "runtime", label: SOURCE_LABEL.runtime },
-  { key: "claude_code", label: SOURCE_LABEL.claude_code },
-  { key: "codex", label: SOURCE_LABEL.codex },
-];
+const SERIES = SOURCES.map((key) => ({ key, label: SOURCE_LABEL[key] }));
 
-const GROUP_LABEL: Record<GroupBy, string> = {
+const GROUP_LABEL: Record<CostGroupBy, string> = {
   model: "Model",
   agent: "Agent",
   team: "Team",
+  provider: "Provider",
   source: "Source",
 };
+
+type Names = Map<string, string> | undefined;
+type SetFn = ReturnType<typeof useSearchState<Param>>[1];
+
+/** Label for a breakdown key. An empty key groups records with no agent or no team. */
+function groupLabel(group: CostGroupBy, key: string, names: Names): string {
+  if (group === "source") return SOURCE_LABEL[key as UsageSource] ?? key;
+  if (group === "agent")
+    return key ? (names?.get(key) ?? "Unknown agent") : "No agent (imported sessions)";
+  if (group === "team") return key || "Unallocated";
+  return key;
+}
 
 export function UsagePage() {
   const [s, set] = useSearchState(DEFAULTS);
   const filters: UsageFilters = {
     range: s.range,
-    tz: s.tz,
     agent: s.agent,
     source: s.source,
     provider: s.provider,
     model: s.model,
-    group: (s.group as GroupBy) || "model",
+    group: (s.group as CostGroupBy) || "model",
   };
-  const summary = useUsageSummary(filters);
-  const facets = useUsageFacets();
-  const local = browserTimeZone();
+  const summary = useCostSummary(filters);
+  const providers = useCostFacet(s.range, "provider");
+  const models = useCostFacet(s.range, "model");
+  const canReadAgents = useCan("registry.agents.read");
+  const names = useAgentNames(canReadAgents);
+  const canRunImports = useCan("ingestion.imports.run");
   const ingestion = useModuleState("ingestion");
-  const canSync = useCan("ingestion.imports.run") && ingestion === "available";
+  const local = browserTimeZone();
 
   return (
     <PageFrame title="Usage & cost">
       <PageHeader
         title="Usage & cost"
         description="Estimated spend across native runs, Claude Code and Codex sessions. Estimates, not invoices."
-        actions={
-          <>
-            <a href={usageExportUrl(filters)} className={buttonClass("secondary")} download>
-              <Download aria-hidden="true" />
-              Export CSV
-            </a>
-            {canSync ? <SyncButton /> : null}
-          </>
-        }
+        actions={canRunImports && ingestion === "available" ? <ImportButton /> : null}
       />
       <div role="search" aria-label="Filter usage" className="flex flex-wrap items-center gap-2">
         <FilterSelect
@@ -125,7 +138,7 @@ export function UsagePage() {
           value={s.tz}
           allLabel={null}
           defaultValue={DEFAULTS.tz}
-          onChange={(tz) => set({ tz, day: "" })}
+          onChange={(tz) => set({ tz })}
           options={[
             { value: "UTC", label: "UTC" },
             ...(local !== "UTC"
@@ -137,7 +150,9 @@ export function UsagePage() {
           label="Agent"
           value={s.agent}
           onChange={(agent) => set({ agent })}
-          options={(facets.data?.agents ?? []).map((a) => ({ value: a.id, label: a.name }))}
+          options={[...(names.data ?? [])]
+            .sort((a, b) => a[1].localeCompare(b[1]))
+            .map(([value, label]) => ({ value, label }))}
         />
         <FilterSelect
           label="Source"
@@ -149,13 +164,13 @@ export function UsagePage() {
           label="Provider"
           value={s.provider}
           onChange={(provider) => set({ provider })}
-          options={(facets.data?.providers ?? []).map((p) => ({ value: p, label: p }))}
+          options={(providers.data ?? []).map((p) => ({ value: p, label: p }))}
         />
         <FilterSelect
           label="Model"
           value={s.model}
           onChange={(model) => set({ model })}
-          options={(facets.data?.models ?? []).map((m) => ({ value: m, label: m }))}
+          options={(models.data ?? []).map((m) => ({ value: m, label: m }))}
         />
       </div>
       <QueryView
@@ -163,73 +178,85 @@ export function UsagePage() {
         moduleName="FinOps"
         loading={<LoadingState label="Loading usage" rows={8} />}
       >
-        {(data) => <UsageBody data={data} filters={filters} s={s} set={set} />}
+        {(data) => <UsageBody data={data} filters={filters} names={names.data} s={s} set={set} />}
       </QueryView>
     </PageFrame>
   );
 }
 
-function SyncButton() {
+function ImportButton() {
   const sources = useSources();
-  const sync = useSyncSource();
+  const start = useStartImport();
   const toast = useToast();
-  const syncing = sources.data?.items.some((x) => x.status === "syncing") ?? false;
+  const items = sources.data?.items ?? [];
+  const busy = items.some(isBusy);
+  const ready = items.filter((x) => x.enabled && x.kind !== "normalized_batch" && !isBusy(x));
   return (
     <Button
       variant="primary"
       icon={<RefreshCw aria-hidden="true" />}
-      loading={sync.isPending || syncing}
-      disabled={!sources.data}
+      loading={start.isPending || busy}
+      disabled={!ready.length && !busy}
       onClick={async () => {
         try {
-          for (const source of sources.data?.items ?? []) {
-            if (source.status !== "paused") await sync.mutateAsync(source.id);
-          }
-          toast.success("Sync started. New sessions appear here when it finishes.");
+          for (const source of ready)
+            await start.mutateAsync({ sourceId: source.id, mode: "incremental" });
+          toast.success("Import started. New sessions appear here when it finishes.");
         } catch (e) {
           toast.error(errorMessage(e));
         }
       }}
     >
-      {syncing ? "Syncing…" : "Sync sources"}
+      {busy ? "Importing…" : "Import sessions"}
     </Button>
   );
 }
 
-type SetFn = ReturnType<
-  typeof useSearchState<
-    "range" | "tz" | "agent" | "source" | "provider" | "model" | "group" | "day" | "key"
-  >
->[1];
-
 function UsageBody({
   data,
   filters,
+  names,
   s,
   set,
 }: {
-  data: UsageSummary;
+  data: CostSummary;
   filters: UsageFilters;
-  s: Record<keyof typeof DEFAULTS, string>;
+  names: Names;
+  s: Record<Param, string>;
   set: SetFn;
 }) {
+  const observability = useModuleState("observability");
+  const canObserve = useCan("observability.read");
+  const canBudgets = useCan("finops.budget.read");
+  const overview = useOverview(filters, observability === "available" && canObserve);
+  const daily = useDailyCost(filters);
+  const breakdown = useCostBreakdown(filters, filters.group);
   const t = data.totals;
-  const successRate = t.completed_runs ? t.succeeded_runs / t.completed_runs : null;
+  const cost = primaryCost(t.costs);
+  const pricedShare = t.records ? (t.estimated_records + t.provider_reported_records) / t.records : 1;
+  const o = overview.data;
+  const telemetry = overview.isError
+    ? "Run telemetry unavailable"
+    : observability !== "available" || !canObserve
+      ? "Needs Observability"
+      : "Loading run telemetry";
+  const silent = o?.sources.filter((x) => x.state === "no_telemetry").length ?? 0;
+  const claude = o?.sources.find((x) => x.source === "claude_code");
   const buckets: ChartBucket[] = useMemo(
     () =>
-      data.daily.map((d) => ({
+      daily.days.map((d) => ({
         key: d.day,
         label: formatDay(d.day),
-        values: Object.fromEntries(SERIES.map((x) => [x.key, Number(d.by_source[x.key])])),
-        total: Number(d.total),
+        values: Object.fromEntries(SOURCES.map((x) => [x, d.bySource[x] ?? 0])),
+        total: d.total,
       })),
-    [data.daily],
+    [daily.days],
   );
-  const claude = data.sources.find((x) => x.source === "claude_code");
-  const selectedLabel = s.key
-    ? (data.breakdown.find((b) => b.key === s.key)?.label ?? s.key)
-    : null;
-  const finopsBudgets = useCan("finops.budget.read");
+  const drill: CostDrill = {
+    day: s.day || null,
+    group: s.key ? filters.group : null,
+    key: s.key || null,
+  };
 
   return (
     <>
@@ -237,41 +264,49 @@ function UsageBody({
       <StatGrid label="Usage totals">
         <Stat
           label="Estimated cost"
-          value={formatMoney(t.cost, data.currency)}
-          unit={data.currency}
-          detail={`${formatPercent(t.priced_token_share, 0)} of tokens priced · not an invoice`}
+          value={cost.amount === null ? "—" : formatMoney(cost.amount, cost.currency)}
+          unit={cost.currency}
+          detail={`${formatPercent(pricedShare, 0)} of records priced${
+            cost.others ? ` · +${cost.others} other currencies` : ""
+          } · not an invoice`}
         />
         <Stat
           label="Tokens"
-          value={formatCompact(t.tokens)}
-          detail={`${formatCompact(t.cache_read_tokens)} cache read · ${formatCompact(t.output_tokens)} output`}
+          value={formatCompact(tokenSum(t.tokens))}
+          detail={`${formatCompact(t.tokens.cache_read)} cache read · ${formatCompact(t.tokens.output)} output`}
         />
         <Stat
           label="Runs & sessions"
-          value={formatCount(t.native_runs + t.imported_sessions)}
-          detail={`${formatCount(t.native_runs)} native · ${formatCount(t.imported_sessions)} imported`}
+          value={o ? formatCount(o.runs.runs + o.sessions.sessions) : "—"}
+          detail={
+            o
+              ? `${formatCount(o.runs.runs)} native · ${formatCount(o.sessions.sessions)} imported`
+              : telemetry
+          }
         />
         <Stat
           label="Success rate"
-          value={successRate === null ? "—" : formatPercent(successRate)}
-          detail={`${formatCount(t.completed_runs)} completed native runs`}
+          value={o?.runs.success_rate == null ? "—" : formatPercent(Number(o.runs.success_rate))}
+          detail={o ? `${formatCount(o.runs.success_rate_denominator)} finished native runs` : telemetry}
         />
         <Stat
           label="p95 latency"
-          value={t.p95_latency_ms === null ? "—" : formatDuration(t.p95_latency_ms)}
+          value={o?.runs.p95_latency_ms == null ? "—" : formatDuration(o.runs.p95_latency_ms)}
           detail={
-            t.agents_missing_telemetry
-              ? `${t.agents_missing_telemetry} agents missing telemetry`
-              : "All agents reporting"
+            o
+              ? silent
+                ? `${silent} ${silent === 1 ? "source" : "sources"} without telemetry`
+                : "All sources reporting"
+              : telemetry
           }
         />
       </StatGrid>
       <FreshnessLine
         freshness={data.freshness}
-        timeZone={data.time_zone}
+        timeZone="UTC"
         extra={
-          claude?.last_synced_at
-            ? `Claude Code synced ${formatRelative(claude.last_synced_at)}`
+          claude?.last_received_at
+            ? `Claude Code data received ${formatRelative(claude.last_received_at)}`
             : undefined
         }
       />
@@ -280,28 +315,43 @@ function UsageBody({
           <PanelHeader
             id="daily-cost"
             title="Daily estimated cost by source"
-            subtitle={`${data.currency} · ${timeZoneLabel(data.time_zone)} days · select a bar to open its records`}
+            subtitle={`${daily.currency} · UTC days · select a bar to open its cost lines`}
           />
           <div className="p-4">
-            <StackedBarChart
-              label="Daily estimated cost by source"
-              series={SERIES}
-              buckets={buckets}
-              format={(v) => formatMoney(v.toFixed(2), data.currency)}
-              selected={s.day || null}
-              onSelect={(b) => set({ day: b.key === s.day ? "" : b.key, key: "" })}
-            />
+            {daily.error ? (
+              <RequestError
+                error={daily.error}
+                moduleName="FinOps"
+                compact
+                onRetry={daily.refetch}
+              />
+            ) : daily.isPending ? (
+              <LoadingState rows={6} />
+            ) : (
+              <StackedBarChart
+                label="Daily estimated cost by source"
+                series={SERIES}
+                buckets={buckets}
+                format={(v) => formatMoney(v.toFixed(2), daily.currency)}
+                selected={s.day || null}
+                onSelect={(b) => set({ day: b.key === s.day ? "" : b.key, key: "" })}
+              />
+            )}
           </div>
         </Panel>
-        {finopsBudgets ? <BudgetsSummary /> : null}
+        {canBudgets ? <BudgetsSummary /> : null}
       </div>
-      {s.day || s.key ? (
-        <RecordsPanel
+      {drill.day || drill.key ? (
+        <CostLinesPanel
           filters={filters}
-          day={s.day || null}
-          groupKey={s.key || null}
-          title={s.day ? formatDay(s.day) : (selectedLabel ?? "")}
-          timeZone={data.time_zone}
+          drill={drill}
+          title={
+            drill.day
+              ? `${formatDay(drill.day)} (UTC)`
+              : groupLabel(filters.group, drill.key ?? "", names)
+          }
+          timeZone={s.tz}
+          names={names}
           onClose={() => set({ day: "", key: "" })}
         />
       ) : null}
@@ -309,101 +359,139 @@ function UsageBody({
         <PanelHeader
           id="breakdown"
           title={`Cost by ${GROUP_LABEL[filters.group].toLowerCase()}`}
-          subtitle="Rates from the versioned rate table"
+          subtitle="Priced with the versioned price table"
           actions={
             <Segmented
               label="Group by"
               value={filters.group}
               onChange={(group) => set({ group, key: "" })}
-              items={(Object.keys(GROUP_LABEL) as GroupBy[]).map((g) => ({
+              items={(Object.keys(GROUP_LABEL) as CostGroupBy[]).map((g) => ({
                 value: g,
                 label: GROUP_LABEL[g],
               }))}
             />
           }
         />
-        {data.breakdown.length === 0 ? (
-          <EmptyState title="No usage in this period" compact>
-            Change the date range or filters.
-          </EmptyState>
-        ) : (
-          <Table label={`Cost by ${GROUP_LABEL[filters.group]}`}>
-            <thead>
-              <tr>
-                <TH>{GROUP_LABEL[filters.group]}</TH>
-                {filters.group === "model" || filters.group === "agent" ? (
-                  <TH className="hidden md:table-cell">Provider</TH>
-                ) : null}
-                <TH align="right" className="hidden sm:table-cell">
-                  Uncached input
-                </TH>
-                <TH align="right" className="hidden lg:table-cell">
-                  Cache read
-                </TH>
-                <TH align="right" className="hidden lg:table-cell">
-                  Cache write
-                </TH>
-                <TH align="right" className="hidden sm:table-cell">
-                  Output
-                </TH>
-                <TH className="hidden md:table-cell">Rate</TH>
-                <TH align="right">Est. cost</TH>
-              </tr>
-            </thead>
-            <tbody>
-              {data.breakdown.map((row) => (
-                <TR key={row.key} aria-selected={s.key === row.key || undefined}>
-                  <TD>
-                    <button
-                      type="button"
-                      className="text-left font-medium text-fg hover:underline"
-                      onClick={() => set({ key: s.key === row.key ? "" : row.key, day: "" })}
-                      aria-pressed={s.key === row.key}
-                    >
-                      {filters.group === "model" ? (
-                        <span className="code text-[12.5px]">{row.label}</span>
-                      ) : (
-                        row.label
-                      )}
-                    </button>
-                  </TD>
-                  {filters.group === "model" || filters.group === "agent" ? (
-                    <TD className="hidden md:table-cell">{row.provider ?? "—"}</TD>
-                  ) : null}
-                  <TD align="right" className="num hidden sm:table-cell">
-                    {formatCount(row.uncached_input)}
-                  </TD>
-                  <TD align="right" className="num hidden lg:table-cell">
-                    {formatCount(row.cache_read)}
-                  </TD>
-                  <TD align="right" className="num hidden lg:table-cell">
-                    {formatCount(row.cache_write)}
-                  </TD>
-                  <TD align="right" className="num hidden sm:table-cell">
-                    {formatCount(row.output)}
-                  </TD>
-                  <TD className="hidden md:table-cell">
-                    <PricingBadge status={row.pricing_status} rateVersion={row.rate_version} />
-                  </TD>
-                  <TD align="right">
-                    <CostValue
-                      cost={row.cost}
-                      currency={data.currency}
-                      status={row.pricing_status}
-                      unmeteredLabel="Unpriced"
-                    />
-                  </TD>
-                </TR>
-              ))}
-            </tbody>
-          </Table>
-        )}
+        <QueryView
+          query={breakdown}
+          moduleName="FinOps"
+          compact
+          loading={<LoadingState rows={5} />}
+          isEmpty={(d) => d.items.length === 0}
+          empty={
+            <EmptyState title="No usage in this period" compact>
+              Change the date range or filters.
+            </EmptyState>
+          }
+        >
+          {(d) => (
+            <BreakdownTable
+              items={d.items}
+              group={filters.group}
+              names={names}
+              selected={s.key}
+              onSelect={(key) => set({ key: s.key === key ? "" : key, day: "" })}
+            />
+          )}
+        </QueryView>
         <PanelFooter>
-          Token counts are exact; costs are estimates in {data.currency}. <SimulatedTag /> rows used
-          the deterministic local provider. Unpriced models have no rate yet.
+          {data.notice} Token counts are exact. <SimulatedTag /> rows used the deterministic local
+          provider. Models without a price version are unpriced.
         </PanelFooter>
       </Panel>
     </>
+  );
+}
+
+function BreakdownTable({
+  items,
+  group,
+  names,
+  selected,
+  onSelect,
+}: {
+  items: CostGroup[];
+  group: CostGroupBy;
+  names: Names;
+  selected: string;
+  onSelect: (key: string) => void;
+}) {
+  return (
+    <Table label={`Cost by ${GROUP_LABEL[group]}`}>
+      <thead>
+        <tr>
+          <TH>{GROUP_LABEL[group]}</TH>
+          <TH align="right" className="hidden md:table-cell">
+            Records
+          </TH>
+          <TH align="right" className="hidden sm:table-cell">
+            Uncached input
+          </TH>
+          <TH align="right" className="hidden lg:table-cell">
+            Cache read
+          </TH>
+          <TH align="right" className="hidden lg:table-cell">
+            Cache write
+          </TH>
+          <TH align="right" className="hidden sm:table-cell">
+            Output
+          </TH>
+          <TH className="hidden md:table-cell">Pricing</TH>
+          <TH align="right">Est. cost</TH>
+        </tr>
+      </thead>
+      <tbody>
+        {items.map((row) => {
+          const label = groupLabel(group, row.key, names);
+          const status = groupPricing(row);
+          const cost = primaryCost(row.costs);
+          return (
+            <TR key={row.key || "none"} aria-selected={(row.key && selected === row.key) || undefined}>
+              <TD>
+                {row.key ? (
+                  <button
+                    type="button"
+                    className="text-left font-medium text-fg hover:underline"
+                    onClick={() => onSelect(row.key)}
+                    aria-pressed={selected === row.key}
+                  >
+                    {group === "model" ? <span className="code text-[12.5px]">{label}</span> : label}
+                  </button>
+                ) : (
+                  <span className="text-fg-2">{label}</span>
+                )}
+              </TD>
+              <TD align="right" className="num hidden md:table-cell">
+                {formatCount(row.records)}
+              </TD>
+              <TD align="right" className="num hidden sm:table-cell">
+                {formatCount(row.tokens.input_uncached)}
+              </TD>
+              <TD align="right" className="num hidden lg:table-cell">
+                {formatCount(row.tokens.cache_read)}
+              </TD>
+              <TD align="right" className="num hidden lg:table-cell">
+                {formatCount(row.tokens.cache_write)}
+              </TD>
+              <TD align="right" className="num hidden sm:table-cell">
+                {formatCount(row.tokens.output)}
+              </TD>
+              <TD className="hidden md:table-cell">
+                <PricingBadge status={status} rateVersion={null} />
+              </TD>
+              <TD align="right">
+                <CostValue
+                  cost={cost.amount}
+                  currency={cost.currency}
+                  status={status}
+                  unmeteredLabel="Unpriced"
+                />
+              </TD>
+            </TR>
+          );
+        })}
+      </tbody>
+    </Table>
   );
 }
 
@@ -433,25 +521,23 @@ function BudgetsSummary() {
         <EmptyState title="No budgets" compact />
       ) : (
         <ul className="flex flex-col gap-3.5 p-4">
-          {budgets.data.items.map((b) => {
-            const ratio = Number(b.spent) / Number(b.limit);
-            return (
-              <li key={b.id}>
-                <div className="mb-1.5 flex items-baseline gap-2 text-sm">
-                  <span className="font-medium">{b.name}</span>
-                  <span className="num ml-auto text-fg-2">
-                    {formatMoney(b.spent, b.currency)} / {formatMoney(b.limit, b.currency)}
-                  </span>
-                </div>
-                <ProgressBar
-                  value={Number(b.spent)}
-                  max={Number(b.limit)}
-                  label={`${b.name} budget used`}
-                  hot={ratio >= Number(b.warn_at)}
-                />
-              </li>
-            );
-          })}
+          {budgets.data.items.map((b) => (
+            <li key={b.id}>
+              <div className="mb-1.5 flex items-baseline gap-2 text-sm">
+                <span className="font-medium">{b.name}</span>
+                <span className="num ml-auto text-fg-2">
+                  {formatMoney(b.current.spend, b.currency)} /{" "}
+                  {formatMoney(b.monthly_limit, b.currency)}
+                </span>
+              </div>
+              <ProgressBar
+                value={Number(b.current.spend)}
+                max={Number(b.monthly_limit)}
+                label={`${b.name} budget used`}
+                hot={b.current.crossed_thresholds.some((x) => x >= 80)}
+              />
+            </li>
+          ))}
           <li className="text-xs text-muted">
             <StatusPill tone="neutral">Advisory</StatusPill> Budgets warn; they don't stop runs.
           </li>
@@ -461,94 +547,109 @@ function BudgetsSummary() {
   );
 }
 
-function RecordsPanel({
+function CostLinesPanel({
   filters,
-  day,
-  groupKey,
+  drill,
   title,
   timeZone,
+  names,
   onClose,
 }: {
   filters: UsageFilters;
-  day: string | null;
-  groupKey: string | null;
+  drill: CostDrill;
   title: string;
   timeZone: string;
+  names: Names;
   onClose: () => void;
 }) {
   const { cursor, hasPrevious, next, previous } = useCursor();
-  const records = useUsageRecords({ ...filters, day, key: groupKey }, cursor);
+  const lines = useCostLines(filters, drill, cursor);
   return (
-    <Panel aria-labelledby="usage-records">
+    <Panel aria-labelledby="cost-lines">
       <PanelHeader
-        id="usage-records"
-        title={`Usage records · ${title}`}
+        id="cost-lines"
+        title={`Cost lines · ${title}`}
         subtitle={`Times in ${timeZoneLabel(timeZone)}`}
         actions={
-          <IconButton label="Close usage records" onClick={onClose}>
+          <IconButton label="Close cost lines" onClick={onClose}>
             <X aria-hidden="true" />
           </IconButton>
         }
       />
       <QueryView
-        query={records}
+        query={lines}
         moduleName="FinOps"
         compact
         loading={<LoadingState rows={4} />}
         isEmpty={(d) => d.items.length === 0}
-        empty={<EmptyState title="No records" compact />}
+        empty={<EmptyState title="No cost lines" compact />}
       >
         {(data) => (
           <>
-            <Table label="Usage records">
+            <Table label="Cost lines">
               <thead>
                 <tr>
                   <TH>Time</TH>
                   <TH>Source</TH>
                   <TH className="hidden md:table-cell">Agent</TH>
                   <TH className="hidden md:table-cell">Model</TH>
-                  <TH align="right">Events</TH>
                   <TH align="right" className="hidden lg:table-cell">
                     Tokens
                   </TH>
+                  <TH className="hidden lg:table-cell">Basis</TH>
                   <TH align="right">Est. cost</TH>
                 </tr>
               </thead>
               <tbody>
-                {data.items.map((r) => (
-                  <TR key={r.id}>
-                    <TD className="whitespace-nowrap">{formatDateTime(r.occurred_at, timeZone)}</TD>
-                    <TD>{SOURCE_LABEL[r.source]}</TD>
-                    <TD className="hidden md:table-cell">
-                      {r.agent ? (
-                        <Link to={`/registry/${r.agent.id}`} className="hover:underline">
-                          {r.agent.name}
-                        </Link>
-                      ) : (
-                        <span className="text-muted">—</span>
-                      )}
-                    </TD>
-                    <TD className="code hidden text-xs md:table-cell">{r.model}</TD>
-                    <TD align="right" className="num">
-                      {formatCount(r.events)}
-                    </TD>
-                    <TD align="right" className="num hidden lg:table-cell">
-                      {formatCount(r.uncached_input + r.cache_read + r.cache_write + r.output)}
-                    </TD>
-                    <TD align="right">
-                      <CostValue
-                        cost={r.cost}
-                        status={r.pricing_status}
-                        precise
-                        unmeteredLabel="Unpriced"
-                      />
-                    </TD>
-                  </TR>
-                ))}
+                {data.items.map((line) => {
+                  const tk = line.tokens;
+                  const tokens =
+                    (tk.input_uncached ?? 0) +
+                    (tk.cache_read ?? 0) +
+                    (tk.cache_write ?? 0) +
+                    (tk.output ?? 0);
+                  return (
+                    <TR key={line.usage_id}>
+                      <TD className="whitespace-nowrap">
+                        {formatDateTime(line.occurred_at, timeZone)}
+                      </TD>
+                      <TD>{SOURCE_LABEL[line.source_kind as UsageSource] ?? line.source_kind}</TD>
+                      <TD className="hidden md:table-cell">
+                        {line.agent_id ? (
+                          <Link to={`/registry/${line.agent_id}`} className="hover:underline">
+                            {names?.get(line.agent_id) ?? "Agent"}
+                            {line.agent_version ? ` · v${line.agent_version}` : ""}
+                          </Link>
+                        ) : (
+                          <span className="text-muted">—</span>
+                        )}
+                      </TD>
+                      <TD className="code hidden text-xs md:table-cell">{line.model}</TD>
+                      <TD align="right" className="num hidden lg:table-cell">
+                        {formatCount(tokens)}
+                      </TD>
+                      <TD className="hidden text-xs lg:table-cell">
+                        {BASIS_LABEL[line.basis]}
+                        {line.rate_version ? (
+                          <span className="code block text-muted">{line.rate_version}</span>
+                        ) : null}
+                      </TD>
+                      <TD align="right">
+                        <CostValue
+                          cost={line.amount}
+                          currency={line.currency ?? "USD"}
+                          status={linePricing(line)}
+                          precise
+                          unmeteredLabel="Unpriced"
+                        />
+                      </TD>
+                    </TR>
+                  );
+                })}
               </tbody>
             </Table>
             <Pagination
-              summary={data.total !== undefined ? `${formatCount(data.total)} records` : "Records"}
+              summary="Cost lines, newest first"
               hasPrevious={hasPrevious}
               nextCursor={data.next_cursor}
               onPrevious={previous}

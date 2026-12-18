@@ -3,9 +3,17 @@ import { DEV_TENANTS, DEV_USERS } from "@/features/identity/devAccounts";
 import type { Member } from "@/features/identity/api";
 import type { ChannelDetail } from "@/features/distribution/api";
 import type { Dataset, EvalCase, EvalRun } from "@/features/evaluations/api";
-import type { Budget, Rate, UsageRecord, UsageSource } from "@/features/finops/api";
+import type { Allocation, Budget, PriceVersion, UsageSource } from "@/features/finops/api";
 import type { Approval, AuditEvent, Policy, Requirements } from "@/features/governance/api";
-import type { ImportedSession, IngestionSource } from "@/features/ingestion/api";
+import type {
+  ActionableError,
+  Counts,
+  ImportRun,
+  IngestedSession,
+  Project,
+  QuarantineEntry,
+  Source,
+} from "@/features/ingestion/api";
 import type { Listing } from "@/features/marketplace/api";
 import type {
   AgentDetail,
@@ -18,13 +26,34 @@ import type {
 } from "@/features/registry/api";
 import type { RunDetail, RunStatus } from "@/features/runtime/api";
 import type { Draft, ToolGrant } from "@/features/studio/api";
+import type { PricingStatus } from "@/lib/api/types";
 import { evidenceFor, policyFor, recordAudit, versionNumber } from "./governance";
 import { hash, rng } from "./rng";
 
-export interface MockUsageRecord extends UsageRecord {
+/** One aggregated usage record. FinOps cost lines and observability totals both derive from these. */
+export interface MockUsageRecord {
+  id: string;
+  occurred_at: string;
+  source: UsageSource;
+  agent: { id: string; name: string } | null;
+  agent_version: number | null;
+  team: string | null;
+  provider: string;
+  model: string;
+  events: number;
+  uncached_input: number;
+  cache_read: number;
+  cache_write: number;
+  output: number;
+  cost: string | null;
+  pricing_status: PricingStatus;
+  rate_version: string | null;
   succeeded: number;
   latency_ms: number;
 }
+
+/** A budget as stored; the handler computes `current` from usage on every read. */
+export type MockBudget = Omit<Budget, "current">;
 
 export interface TenantData {
   slug: string;
@@ -35,10 +64,14 @@ export interface TenantData {
   drafts: Draft[];
   runs: RunDetail[];
   usage: MockUsageRecord[];
-  sources: IngestionSource[];
-  sessions: ImportedSession[];
-  budgets: Budget[];
-  rates: Rate[];
+  sources: Source[];
+  imports: ImportRun[];
+  quarantine: QuarantineEntry[];
+  sessions: IngestedSession[];
+  projects: Project[];
+  budgets: MockBudget[];
+  priceVersions: PriceVersion[];
+  allocations: Allocation[];
   datasets: Dataset[];
   cases: EvalCase[];
   evalRuns: EvalRun[];
@@ -62,7 +95,7 @@ interface RateSpec {
   model: string;
   rates: [number, number | null, number | null, number] | null;
   version: string | null;
-  status: Rate["pricing_status"];
+  status: PricingStatus;
 }
 
 const RATES: RateSpec[] = [
@@ -129,21 +162,31 @@ function priceTokens(
   return cost.toFixed(6);
 }
 
-function seedRates(): Rate[] {
-  return RATES.map((r, i) => ({
-    id: `rate_${i + 1}`,
-    provider: r.provider,
-    model: r.model,
-    input_per_mtok: r.rates ? r.rates[0].toFixed(2) : null,
-    cache_read_per_mtok: r.rates && r.rates[1] !== null ? r.rates[1].toFixed(3) : null,
-    cache_write_per_mtok: r.rates && r.rates[2] !== null ? r.rates[2].toFixed(2) : null,
-    output_per_mtok: r.rates ? r.rates[3].toFixed(2) : null,
-    currency: "USD",
-    version: r.version ?? "—",
-    effective_from: r.version?.startsWith("2026-12") ? "2026-12-01" : "2026-11-15",
-    pricing_status: r.status,
-    source: r.provider === "Self-hosted" ? "tenant_override" : "catalog",
-  }));
+function seedPriceVersions(createdBy: string): PriceVersion[] {
+  const decimal = (v: number | null) => (v === null ? null : String(v));
+  return RATES.filter((r) => r.rates).map((r, i) => {
+    const [input, cacheRead, cacheWrite, output] = r.rates!;
+    const effective = r.version?.startsWith("2026-12") ? "2026-12-01T00:00:00Z" : "2026-11-15T00:00:00Z";
+    return {
+      id: `00000000-0000-4000-8000-${String(i + 1).padStart(12, "0")}`,
+      provider: r.provider,
+      model: r.model,
+      currency: "USD",
+      effective_from: effective,
+      rate_version: r.version ?? "simulated",
+      rates: {
+        input_uncached: decimal(input),
+        cache_read: decimal(cacheRead),
+        cache_write: decimal(cacheWrite),
+        output: decimal(output),
+      },
+      revision: 1,
+      unit: "per_million_tokens",
+      note: r.status === "simulated" ? "Deterministic local provider; always free." : null,
+      created_at: effective,
+      created_by: createdBy,
+    };
+  });
 }
 
 // ---------- Tenant specs ----------
@@ -899,12 +942,13 @@ export function seedTenant(slug: string): TenantData {
       Math.round(v * events * (0.8 + r.next() * 0.4)),
     ) as [number, number, number, number];
     const rate = rateFor(model);
-    const failed = source === "runtime" ? Math.round(events * (r.next() * 0.04)) : 0;
+    const failed = source === "native" ? Math.round(events * (r.next() * 0.04)) : 0;
     usage.push({
       id: `usg_${String(recordId++).padStart(5, "0")}`,
       occurred_at: iso(at),
       source,
       agent: agent ? { id: agent.id, name: agent.name } : null,
+      agent_version: agent?.latest_version ? versionNumber(agent, agent.latest_version) : null,
       team,
       provider: rate.provider,
       model,
@@ -917,7 +961,7 @@ export function seedTenant(slug: string): TenantData {
       pricing_status: rate.status,
       rate_version: rate.version,
       succeeded: events - failed,
-      latency_ms: source === "runtime" ? r.int(900, 5200) : 0,
+      latency_ms: source === "native" ? r.int(900, 5200) : 0,
     });
   };
 
@@ -941,7 +985,7 @@ export function seedTenant(slug: string): TenantData {
       if (runs <= 0) continue;
       pushRecord(
         dayStart + r.int(0, hours - 1) * 3_600_000 + r.int(0, 59) * MIN,
-        "runtime",
+        "native",
         agentSpec.model!,
         runs,
         [5200, 2400, 300, 520],
@@ -1230,93 +1274,152 @@ export function seedTenant(slug: string): TenantData {
     })),
   ];
 
-  // Ingestion sources and imported sessions.
-  const sessions: ImportedSession[] = usage
-    .filter((u) => u.source !== "runtime")
+  // Ingestion (contracts/http/ingestion/v1): sources, their last import, quarantine, sessions, projects.
+  const claudeId = r.uuid();
+  const codexId = r.uuid();
+  const projects: Project[] = (["claude_code", "codex"] as const).flatMap((kind) =>
+    spec.projects
+      .slice(0, kind === "codex" ? Math.max(1, spec.projects.length - 2) : undefined)
+      .map((label, i) => ({
+        project_key: r.hex(16),
+        kind,
+        label,
+        alias: null,
+        agent_id: kind === "claude_code" && i === 0 ? (metered[0]?.id ?? null) : null,
+        session_count: 0,
+      })),
+  );
+  const sessions: IngestedSession[] = usage
+    .filter((u) => u.source !== "native")
     .slice(0, 120)
-    .map((u, i) => ({
-      id: `ses_${r.hex(8)}`,
-      source: u.source as "claude_code" | "codex",
-      project: spec.projects[i % spec.projects.length]!,
-      model: u.model,
-      started_at: u.occurred_at,
-      ended_at: iso(Date.parse(u.occurred_at) + r.int(4, 90) * MIN),
-      messages: r.int(12, 240),
-      tokens: Math.round((u.uncached_input + u.cache_read + u.cache_write + u.output) / u.events),
-      cost: u.cost === null ? null : (Number(u.cost) / u.events).toFixed(4),
-      pricing_status: u.pricing_status,
-    }));
-  const sessionTotals = (source: "claude_code" | "codex") =>
-    usage.filter((u) => u.source === source).reduce((s, u) => s + u.events, 0);
-  const sources: IngestionSource[] = [
+    .map((u) => {
+      const kind = u.source as "claude_code" | "codex";
+      const options = projects.filter((p) => p.kind === kind);
+      const project = options[r.int(0, options.length - 1)]!;
+      project.session_count += 1;
+      const messages = r.int(12, 240);
+      return {
+        id: r.uuid(),
+        session_id: r.uuid(),
+        kind,
+        agent_id: project.agent_id,
+        mapping: project.agent_id ? "project" : "unmapped",
+        project_key: project.project_key,
+        project_label: project.label,
+        models: [u.model],
+        started_at: u.occurred_at,
+        ended_at: iso(Date.parse(u.occurred_at) + r.int(4, 90) * MIN),
+        message_count: messages,
+        tool_call_count: Math.round(messages * 0.4),
+        tool_names: kind === "codex" ? ["shell", "apply_patch"] : ["Read", "Edit", "Bash"],
+        usage_record_count: r.int(4, 60),
+        revision: 1,
+        source_ids: [kind === "codex" ? codexId : claudeId],
+      };
+    });
+  const totals = (kind: "claude_code" | "codex"): Counts => {
+    const events = usage.filter((u) => u.source === kind).reduce((s, u) => s + u.events, 0);
+    return { accepted: events * 23, duplicate: events * 2, failed: 0, skipped: events };
+  };
+  const importRun = (
+    sourceId: string,
+    at: number,
+    accepted: number,
+    error: ActionableError | null,
+  ): ImportRun => ({
+    id: r.uuid(),
+    source_id: sourceId,
+    mode: "poll",
+    status: error ? "failed" : "succeeded",
+    requested_at: iso(at),
+    started_at: iso(at + 2_000),
+    finished_at: iso(at + 9_000),
+    counts: { accepted, duplicate: error ? 0 : r.int(0, 40), failed: 0, skipped: error ? 0 : 1 },
+    files: error
+      ? { seen: 0, read: 0, skipped: 0, rotated: 0 }
+      : { seen: 48, read: 6, skipped: 42, rotated: 0 },
+    usage_recorded: accepted,
+    error,
+  });
+  const quarantined = (sourceId: string, code: QuarantineEntry["code"], detail: string, i: number) => ({
+    id: r.uuid(),
+    source_id: sourceId,
+    file_id: r.uuid(),
+    generation: 1,
+    line: r.int(12, 900),
+    byte_offset: r.int(1_000, 900_000),
+    size_bytes: r.int(200, 4_000),
+    digest: r.hex(32),
+    first_seen_at: ago((i + 1) * 47 * MIN),
+    code,
+    detail,
+  });
+  const codexError: ActionableError | null = spec.codexErrors
+    ? {
+        action: "check_mount",
+        code: "root_unavailable",
+        message: "The Codex sessions folder is not mounted in the ingestion service.",
+      }
+    : null;
+  const claudeRun = importRun(claudeId, NOW - 3 * MIN, 12, null);
+  const codexRun = importRun(codexId, NOW - (codexError ? 41 * MIN : 2 * DAY), 0, codexError);
+  const quarantine: QuarantineEntry[] = [
+    quarantined(claudeId, "unsupported_shape", "Transcript uses a format this parser cannot read yet.", 0),
+    quarantined(claudeId, "invalid_json", "Line is not valid JSON; the file may still be written.", 1),
+    quarantined(claudeId, "invalid_timestamp", "Timestamp is not ISO 8601.", 2),
+    ...(codexError
+      ? [quarantined(codexId, "invalid_json", "Line is not valid JSON; the file may still be written.", 3)]
+      : []),
+  ];
+  const sources: Source[] = [
     {
-      id: "src_claude_code",
+      id: claudeId,
       kind: "claude_code",
       name: "Claude Code",
-      status: "idle",
-      last_sync_at: ago(3 * MIN),
-      next_sync_at: iso(NOW + 12 * MIN),
-      progress: null,
-      counts: {
-        projects: spec.projects.length,
-        sessions: sessionTotals("claude_code"),
-        messages: sessionTotals("claude_code") * 46,
-        usage_records: usage.filter((u) => u.source === "claude_code").length,
-        skipped: 3,
+      enabled: true,
+      root: "claude-code",
+      agent_id: null,
+      poll_interval_seconds: 900,
+      created_at: ago(80 * DAY),
+      updated_at: ago(3 * MIN),
+      status: {
+        state: "ok",
+        error: null,
+        files_tracked: 48,
+        last_attempt_at: claudeRun.requested_at,
+        last_sync_at: claudeRun.finished_at,
+        next_poll_at: iso(NOW + 12 * MIN),
+        pending_bytes: 0,
+        quarantined: 3,
+        last_run: claudeRun,
+        totals: totals("claude_code"),
       },
-      errors: [
-        {
-          id: "err_cc_1",
-          code: "unsupported_schema",
-          message: "Transcript uses schema version 3; this parser reads up to version 2.",
-          item: `Session 7f3a…c2 · ${spec.projects[0]}`,
-          hint: "Retry after the ingestion service is upgraded. Other sessions are unaffected.",
-          occurred_at: ago(3 * MIN),
-          retryable: true,
-        },
-      ],
-      parser_revision: "claude-code/2026.12.1",
     },
     {
-      id: "src_codex",
+      id: codexId,
       kind: "codex",
       name: "Codex",
-      status: spec.codexErrors ? "idle" : "paused",
-      last_sync_at: ago(spec.codexErrors ? 41 * MIN : 2 * DAY),
-      next_sync_at: spec.codexErrors ? iso(NOW + 19 * MIN) : null,
-      progress: null,
-      counts: {
-        projects: Math.max(1, spec.projects.length - 2),
-        sessions: sessionTotals("codex"),
-        messages: sessionTotals("codex") * 31,
-        usage_records: usage.filter((u) => u.source === "codex").length,
-        skipped: spec.codexErrors ? 2 : 0,
+      enabled: Boolean(codexError),
+      root: "codex",
+      agent_id: null,
+      poll_interval_seconds: 900,
+      created_at: ago(60 * DAY),
+      updated_at: ago(41 * MIN),
+      status: {
+        state: codexError ? "error" : "disabled",
+        error: codexError,
+        files_tracked: codexError ? 31 : 0,
+        last_attempt_at: codexRun.requested_at,
+        last_sync_at: codexError ? ago(2 * DAY) : codexRun.finished_at,
+        next_poll_at: codexError ? iso(NOW + 19 * MIN) : null,
+        pending_bytes: codexError ? 182_400 : 0,
+        quarantined: codexError ? 1 : 0,
+        last_run: codexRun,
+        totals: totals("codex"),
       },
-      errors: spec.codexErrors
-        ? [
-            {
-              id: "err_cx_1",
-              code: "permission_denied",
-              message: "The Codex sessions folder is not readable by the ingestion container.",
-              item: "Codex sessions folder",
-              hint: "Mount the folder read-only in your local Compose override, then retry.",
-              occurred_at: ago(41 * MIN),
-              retryable: true,
-            },
-            {
-              id: "err_cx_2",
-              code: "parse_failed",
-              message: "Line 214 of a session log is not valid JSON.",
-              item: `Session 91bd…04 · ${spec.projects[1]}`,
-              hint: "The file may still be written. Retry after the session ends.",
-              occurred_at: ago(44 * MIN),
-              retryable: true,
-            },
-          ]
-        : [],
-      parser_revision: "codex/2026.11.3",
     },
   ];
+  const imports = [claudeRun, codexRun];
 
   // Budgets: monthly, advisory, spend from this month's records.
   const monthStart = new Date(NOW);
@@ -1329,8 +1432,6 @@ export function seedTenant(slug: string): TenantData {
           Date.parse(u.occurred_at) >= monthStart.getTime() && (team === null || u.team === team),
       )
       .reduce((s, u) => s + Number(u.cost ?? 0), 0);
-  const resets = new Date(monthStart);
-  resets.setUTCMonth(resets.getUTCMonth() + 1);
   const budgetSpecs: [string, number][] =
     slug === "northwind"
       ? [
@@ -1344,23 +1445,31 @@ export function seedTenant(slug: string): TenantData {
           ["Store Operations", 0.4],
           ["E-commerce", 0.81],
         ];
-  const budgets: Budget[] = budgetSpecs.map(([team, ratio], i) => {
-    const spent = spentBy(team);
-    const limit = Math.max(50, Math.ceil(spent / ratio / 25) * 25);
+  const budgets: MockBudget[] = budgetSpecs.map(([team, ratio], i) => {
+    const limit = Math.max(50, Math.ceil(spentBy(team) / ratio / 25) * 25);
     return {
-      id: `bdg_${slugify(team)}`,
+      id: r.uuid(),
       name: team,
-      scope: { type: "team", ref: team },
-      limit: limit.toFixed(2),
-      spent: spent.toFixed(2),
+      scope: "team",
+      scope_value: team,
       currency: "USD",
-      warn_at: "0.80",
+      monthly_limit: limit.toFixed(2),
+      thresholds: [50, 80, 100],
       enforcement: "advisory",
-      period: "monthly",
-      resets_at: resets.toISOString(),
-      note: team === "Engineering" ? "Includes Claude Code and Codex." : i === 0 ? null : null,
+      status: "active",
+      created_at: ago((60 - i) * DAY),
+      created_by: spec.people[0]!.id,
+      updated_at: ago((10 - i) * DAY),
     };
   });
+  const allocations: Allocation[] = agents
+    .filter((a) => a.source === "native" && a.owner.team)
+    .map((a) => ({
+      agent_id: a.id,
+      team: a.owner.team!,
+      updated_at: a.updated_at,
+      updated_by: spec.people[0]!.id,
+    }));
 
   // Evaluations (contracts/http/evaluations/v1).
   const tenantId = DEV_TENANTS.find((t) => t.slug === slug)!.id;
@@ -1691,9 +1800,13 @@ export function seedTenant(slug: string): TenantData {
     runs,
     usage,
     sources,
+    imports,
+    quarantine,
     sessions,
+    projects,
     budgets,
-    rates: seedRates(),
+    priceVersions: seedPriceVersions(spec.people[0]!.id),
+    allocations,
     datasets,
     cases,
     policies,
