@@ -9,7 +9,8 @@ from agentos_messaging import inbox_prefix
 from conftest import MODULES
 from psycopg import sql
 
-from agentos_bootstrap.broker import provision_stream
+from agentos_bootstrap.broker import provision_stream, reload_config
+from agentos_bootstrap.catalog import Module
 from agentos_bootstrap.postgres import DatabaseGrant, provision_databases
 from agentos_bootstrap.secret_files import generate_secrets
 
@@ -74,7 +75,7 @@ async def test_stream_is_created_then_updated_and_modules_can_publish(
     tmp_path: Path, nats_server_factory: Callable[[Path], str]
 ) -> None:
     generate_secrets(tmp_path, MODULES, chown=False)
-    url = nats_server_factory(tmp_path / "nats/nats.json")
+    url = nats_server_factory(tmp_path / "nats")
     admin_password = (tmp_path / "nats/admin_password").read_text()
 
     assert await provision_stream(url, admin_password, max_age_days=7) == "created"
@@ -97,4 +98,24 @@ async def test_stream_is_created_then_updated_and_modules_can_publish(
         14 * 86_400,
         120,
     )
+    await connection.close()
+
+
+async def test_module_added_to_a_running_broker_can_connect_after_reload(
+    tmp_path: Path, nats_server_factory: Callable[[Path], str]
+) -> None:
+    generate_secrets(tmp_path, MODULES, chown=False)
+    url = nats_server_factory(tmp_path / "nats")
+    finops = Module("finops", database=True, publishes=(), consumes=("usage.recorded.v1",))
+    generate_secrets(tmp_path, [*MODULES, finops], chown=False)
+    password = (tmp_path / "finops/broker_password").read_text()
+
+    with pytest.raises(nats.errors.Error, match="Authorization Violation"):
+        await nats.connect(url, user="finops", password=password, allow_reconnect=False)
+    await reload_config(url, (tmp_path / "nats/system_password").read_text())
+
+    connection = await nats.connect(
+        url, user="finops", password=password, inbox_prefix=inbox_prefix("finops")
+    )
+    assert connection.is_connected
     await connection.close()

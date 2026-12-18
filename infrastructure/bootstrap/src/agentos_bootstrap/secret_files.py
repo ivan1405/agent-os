@@ -5,7 +5,7 @@ Layout of the shared `secrets` volume (each service mounts only its own director
     <module>/service_secret, broker_password, db_password (stateful modules)
     identity/signing_key.pem, identity/service_clients.json
     postgres/password
-    nats/admin_password, nats/nats.json
+    nats/admin_password, nats/system_password, nats/nats.json
 """
 
 import hashlib
@@ -117,5 +117,7 @@ def generate_secrets(root: Path, modules: Iterable[Module], *, chown: bool) -> l
     store.ensure("postgres/password", _token, Owner(POSTGRES_UID, SERVICE_UID, 0o440))
     store.directory("nats", Owner(0, SERVICE_UID, 0o550))
     admin_password = store.ensure("nats/admin_password", _token, Owner(0, SERVICE_UID, 0o440))
-    store.write("nats/nats.json", nats_config(broker_users, admin_password), Owner(0, 0, 0o400))
+    system_password = store.ensure("nats/system_password", _token, Owner(0, SERVICE_UID, 0o440))
+    config = nats_config(broker_users, admin_password, system_password=system_password)
+    store.write("nats/nats.json", config, Owner(0, 0, 0o400))
     return handled

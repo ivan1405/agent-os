@@ -1,0 +1,572 @@
+openapi: 3.1.0
+info:
+  title: Agent OS Governance API
+  version: 1.0.0
+  description: |
+    Governance owns approval policies, approval requests bound to one exact agent
+    version, reviewer decisions and a tenant-scoped audit trail. It publishes
+    `approval.decided.v1`.
+
+    ## Who decides that a tenant needs approval
+
+    Whether a tenant requires approval for a governed action is a Core setting
+    (identity), not a governance setting. Governance only answers "is this exact
+    version approved for this action". Callers that gate a protected action on the
+    request path (runtime, distribution, marketplace) follow this algorithm:
+
+    1. Read the tenant's approval requirements from Core
+       (proposed: `GET {identity}/internal/v1/tenants/{tenant_id}/approval-requirements`).
+       If the action is not in `required_actions`, continue the ordinary flow and do
+       not call governance.
+    2. Otherwise call `POST {governance}/internal/v1/decisions` with a service token
+       and a timeout of at most 2 seconds.
+    3. Continue only on `200` with `allowed: true`. Any other answer, an error, a
+       timeout or a missing governance deployment denies the action (fail closed):
+       answer `403 forbidden` for `allowed: false` and `503 dependency_unavailable`
+       when governance cannot be reached. Do not cache decisions.
+
+    Governance re-reads the same Core setting itself, so `required: false` in a
+    decision means the tenant has no rule for that action.
+
+    ## Exact version binding
+
+    An approval covers exactly one `(agent_id, agent_version)` and, once approved,
+    the version's content digest from `agent.version.published.v1`. A newly
+    published version needs its own approval. Presenting an approval for another
+    version is denied with `approval_not_for_version`.
+  x-owner: governance
+servers:
+  - url: http://governance:8000
+    description: In-network address. The gateway forwards `/api/v1/governance`; `/internal/v1` is never exposed.
+tags:
+  - name: policies
+  - name: approvals
+  - name: audit
+  - name: internal
+paths:
+  /api/v1/governance/requirements:
+    get:
+      tags: [policies]
+      operationId: getApprovalRequirements
+      summary: Governed actions that Core requires approval for in the active tenant
+      description: Read-only view of the Core setting. Action `governance.policy.read`.
+      responses:
+        "200":
+          description: Requirements for the caller's tenant.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Requirements"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+  /api/v1/governance/policies:
+    get:
+      tags: [policies]
+      operationId: listPolicies
+      summary: List approval policies
+      description: Action `governance.policy.read`.
+      parameters:
+        - {$ref: "#/components/parameters/Cursor"}
+        - {$ref: "#/components/parameters/Limit"}
+      responses:
+        "200":
+          description: One page of policies, oldest first.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/PolicyPage"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+    post:
+      tags: [policies]
+      operationId: createPolicy
+      summary: Create an approval policy for one governed action and scope
+      description: Action `governance.policy.write`. One policy per action and scope.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/PolicyInput"}
+      responses:
+        "201":
+          description: Created.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Policy"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+        "422": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+  /api/v1/governance/policies/{policy_id}:
+    parameters:
+      - {$ref: "#/components/parameters/PolicyId"}
+    get:
+      tags: [policies]
+      operationId: getPolicy
+      summary: Get one policy
+      description: Action `governance.policy.read`. Another tenant's id returns 404.
+      responses:
+        "200":
+          description: The policy.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Policy"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+    put:
+      tags: [policies]
+      operationId: updatePolicy
+      summary: Replace a policy's rules
+      description: |
+        Action `governance.policy.write`. Increments `revision`. Approvals keep the
+        revision they were decided under; decisions always apply the current revision.
+        `action` and `scope` cannot change.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/PolicyUpdate"}
+      responses:
+        "200":
+          description: Updated.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Policy"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "422": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+  /api/v1/governance/approvals:
+    get:
+      tags: [approvals]
+      operationId: listApprovals
+      summary: List approval requests
+      description: Action `governance.approval.read`. Newest first.
+      parameters:
+        - {name: agent_id, in: query, schema: {type: string, format: uuid}}
+        - {name: agent_version, in: query, schema: {type: integer, minimum: 1}}
+        - {name: status, in: query, schema: {$ref: "#/components/schemas/ApprovalStatus"}}
+        - {name: action, in: query, schema: {$ref: "#/components/schemas/GovernedAction"}}
+        - {$ref: "#/components/parameters/Cursor"}
+        - {$ref: "#/components/parameters/Limit"}
+      responses:
+        "200":
+          description: One page of approval requests.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ApprovalPage"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+    post:
+      tags: [approvals]
+      operationId: createApproval
+      summary: Request approval of one exact agent version for a governed action
+      description: |
+        Action `governance.approval.request`. At most one `pending` or `approved`
+        request exists per agent, version, action and scope (`409 conflict`).
+        Retrying with the same `Idempotency-Key` returns the original request.
+      parameters:
+        - {$ref: "#/components/parameters/IdempotencyKey"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ApprovalInput"}
+      responses:
+        "201":
+          description: Created, or replayed for a repeated Idempotency-Key.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Approval"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+        "422": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+  /api/v1/governance/approvals/{approval_id}:
+    parameters:
+      - {$ref: "#/components/parameters/ApprovalId"}
+    get:
+      tags: [approvals]
+      operationId: getApproval
+      summary: Get one approval request
+      description: Action `governance.approval.read`. Another tenant's id returns 404.
+      responses:
+        "200":
+          description: The approval request.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Approval"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+  /api/v1/governance/approvals/{approval_id}/decision:
+    parameters:
+      - {$ref: "#/components/parameters/ApprovalId"}
+    post:
+      tags: [approvals]
+      operationId: decideApproval
+      summary: Approve or reject a pending request
+      description: |
+        Action `governance.approval.decide`. The reviewer must differ from the
+        requester (`403 forbidden`). Approving requires the version to be published
+        (`412 precondition_failed`) and, when the matching policy requires it, a
+        passing latest evaluation of this exact version (`412 precondition_failed`,
+        details name the failed condition). Only `pending` requests can be decided
+        (`409 conflict`). Publishes `approval.decided.v1`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/DecisionInput"}
+      responses:
+        "200":
+          description: Decided.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Approval"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+        "412": {$ref: "#/components/responses/Error"}
+        "422": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+  /api/v1/governance/approvals/{approval_id}/revocation:
+    parameters:
+      - {$ref: "#/components/parameters/ApprovalId"}
+    post:
+      tags: [approvals]
+      operationId: revokeApproval
+      summary: Revoke an approved request
+      description: Action `governance.approval.decide`. Only `approved` requests can be revoked (`409 conflict`). Publishes `approval.decided.v1` with decision `revoked`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/RevocationInput"}
+      responses:
+        "200":
+          description: Revoked.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Approval"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+        "422": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+  /api/v1/governance/audit:
+    get:
+      tags: [audit]
+      operationId: listAuditEvents
+      summary: Tenant-scoped audit trail, newest first
+      description: Action `governance.audit.read`.
+      parameters:
+        - {name: resource_id, in: query, schema: {type: string, format: uuid}}
+        - {$ref: "#/components/parameters/Cursor"}
+        - {$ref: "#/components/parameters/Limit"}
+      responses:
+        "200":
+          description: One page of audit events.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/AuditPage"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+  /internal/v1/decisions:
+    post:
+      tags: [internal]
+      operationId: checkDecision
+      summary: Is this exact agent version approved for this action and scope?
+      description: |
+        Synchronous decision for request-path enforcement. Requires a service token
+        from one of: `runtime`, `distribution`, `marketplace`, `registry`. Has no
+        side effects. The tenant comes from the body; the caller must take it from
+        its own verified principal, never from client input.
+
+        Order of evaluation:
+        1. Core requirement for `(tenant_id, action)`; absent → `allowed: true`, `reason: not_required`.
+        2. Tenant's `governance` license; not active → `allowed: false`, `reason: governance_unlicensed`.
+        3. If `approval_id` is given it must be bound to exactly this agent, version, action and a matching scope, otherwise `approval_not_for_version`.
+        4. An `approved` request for this agent, version and action whose scope is the requested scope or `general`; otherwise the newest matching request's status (`approval_pending`, `approval_rejected`, `approval_revoked`) or `approval_missing`.
+        5. If `digest` is given it must equal the approved digest, otherwise `digest_mismatch`.
+        6. If the current policy requires a passing evaluation, the latest evaluation of this version must have passed (`evaluation_missing`, `evaluation_failed`).
+
+        Returns `503 dependency_unavailable` when Core or licensing cannot be read;
+        callers deny the action.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/DecisionQuery"}
+      responses:
+        "200":
+          description: The decision. Deny unless `allowed` is true.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/DecisionResult"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "422": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+components:
+  parameters:
+    Cursor:
+      name: cursor
+      in: query
+      description: Opaque cursor from `next_cursor`, signed and bound to the tenant.
+      schema: {type: string, maxLength: 512}
+    Limit:
+      name: limit
+      in: query
+      schema: {type: integer, minimum: 1, maximum: 100, default: 50}
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: Client-generated key, unique per tenant and operation. Replays return the original resource; reuse with a different body returns 409.
+      schema: {type: string, minLength: 8, maxLength: 100}
+    PolicyId:
+      name: policy_id
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
+    ApprovalId:
+      name: approval_id
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
+  responses:
+    Error:
+      description: Error envelope.
+      content:
+        application/json:
+          schema: {$ref: "../../common/v1/components.yaml#/components/schemas/Error"}
+  schemas:
+    GovernedAction:
+      type: string
+      description: |
+        Protected actions a Core requirement can gate.
+        `agent.execute`: runtime executes a version. `agent.distribute`: a channel
+        (scope = channel id such as `mcp`) exposes a version. `agent.list`:
+        marketplace lists a version.
+      enum: [agent.execute, agent.distribute, agent.list]
+    Scope:
+      type: string
+      description: "`general` or a channel id such as `mcp`, `chatgpt`, `claude`, `copilot`."
+      pattern: "^[a-z][a-z0-9-]{0,39}$"
+    PolicyScope:
+      type: string
+      description: "`*` matches every scope; otherwise one scope. The most specific enabled policy applies."
+      pattern: "^(\\*|[a-z][a-z0-9-]{0,39})$"
+    ApprovalStatus:
+      type: string
+      enum: [pending, approved, rejected, revoked]
+    Requirements:
+      type: object
+      additionalProperties: false
+      required: [tenant_id, required_actions, source]
+      properties:
+        tenant_id: {type: string, format: uuid}
+        required_actions:
+          type: array
+          items: {$ref: "#/components/schemas/GovernedAction"}
+        source:
+          type: string
+          description: Where governance read the setting (`identity`, or `static` for the local fake until identity ships it).
+          enum: [identity, static]
+    PolicyInput:
+      type: object
+      additionalProperties: false
+      required: [name, action]
+      properties:
+        name: {type: string, minLength: 1, maxLength: 120}
+        action: {$ref: "#/components/schemas/GovernedAction"}
+        scope: {allOf: [{$ref: "#/components/schemas/PolicyScope"}], default: "*"}
+        require_passing_evaluation: {type: boolean, default: false}
+        evaluation_suite_id:
+          type: [string, "null"]
+          format: uuid
+          description: Evaluation dataset that must pass. Null means the latest result of every suite run against the version must pass, and at least one must exist.
+        enabled: {type: boolean, default: true}
+    PolicyUpdate:
+      type: object
+      additionalProperties: false
+      required: [name, require_passing_evaluation, enabled]
+      properties:
+        name: {type: string, minLength: 1, maxLength: 120}
+        require_passing_evaluation: {type: boolean}
+        evaluation_suite_id: {type: [string, "null"], format: uuid}
+        enabled: {type: boolean}
+    Policy:
+      type: object
+      additionalProperties: false
+      required: [id, tenant_id, name, action, scope, require_passing_evaluation, evaluation_suite_id, enabled, revision, created_by, created_at, updated_at]
+      properties:
+        id: {type: string, format: uuid}
+        tenant_id: {type: string, format: uuid}
+        name: {type: string}
+        action: {$ref: "#/components/schemas/GovernedAction"}
+        scope: {$ref: "#/components/schemas/PolicyScope"}
+        require_passing_evaluation: {type: boolean}
+        evaluation_suite_id: {type: [string, "null"], format: uuid}
+        enabled: {type: boolean}
+        revision: {type: integer, minimum: 1}
+        created_by: {type: string, format: uuid}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+    PolicyPage:
+      type: object
+      additionalProperties: false
+      required: [items, next_cursor]
+      properties:
+        items: {type: array, items: {$ref: "#/components/schemas/Policy"}}
+        next_cursor: {type: [string, "null"]}
+    ApprovalInput:
+      type: object
+      additionalProperties: false
+      required: [agent_id, agent_version, action]
+      properties:
+        agent_id: {type: string, format: uuid}
+        agent_version: {type: integer, minimum: 1}
+        action: {$ref: "#/components/schemas/GovernedAction"}
+        scope: {allOf: [{$ref: "#/components/schemas/Scope"}], default: general}
+        digest:
+          type: [string, "null"]
+          pattern: "^sha256:[0-9a-f]{64}$"
+          description: Optional expected digest. Must match the published version when governance knows it.
+        justification: {type: [string, "null"], maxLength: 2000, description: Stored for reviewers; never emitted in events or logs.}
+    DecisionInput:
+      type: object
+      additionalProperties: false
+      required: [decision]
+      properties:
+        decision: {type: string, enum: [approved, rejected]}
+        note: {type: [string, "null"], maxLength: 2000}
+    RevocationInput:
+      type: object
+      additionalProperties: false
+      properties:
+        note: {type: [string, "null"], maxLength: 2000}
+    EvaluationEvidence:
+      type: object
+      additionalProperties: false
+      required: [evaluation_id, suite_id, outcome, passed, failed, occurred_at]
+      properties:
+        evaluation_id: {type: string, format: uuid}
+        suite_id: {type: string, format: uuid}
+        outcome: {type: string, enum: [passed, failed, error]}
+        passed: {type: integer, minimum: 0}
+        failed: {type: integer, minimum: 0}
+        occurred_at: {type: string, format: date-time}
+    Approval:
+      type: object
+      additionalProperties: false
+      required: [id, tenant_id, agent_id, agent_version, digest, action, scope, status, justification, requested_by, requested_at, decided_by, decided_at, decision_note, policy_id, policy_revision, evaluation]
+      properties:
+        id: {type: string, format: uuid}
+        tenant_id: {type: string, format: uuid}
+        agent_id: {type: string, format: uuid}
+        agent_version: {type: integer, minimum: 1}
+        digest: {type: [string, "null"], description: Bound content digest; set once the version is known and always set when approved.}
+        action: {$ref: "#/components/schemas/GovernedAction"}
+        scope: {$ref: "#/components/schemas/Scope"}
+        status: {$ref: "#/components/schemas/ApprovalStatus"}
+        justification: {type: [string, "null"]}
+        requested_by: {type: string, format: uuid}
+        requested_at: {type: string, format: date-time}
+        decided_by: {type: [string, "null"], format: uuid}
+        decided_at: {type: [string, "null"], format: date-time}
+        decision_note: {type: [string, "null"]}
+        policy_id: {type: [string, "null"], format: uuid, description: Policy applied when decided.}
+        policy_revision: {type: [integer, "null"]}
+        evaluation:
+          description: Evaluation evidence recorded when approved under a policy that requires one.
+          oneOf:
+            - {$ref: "#/components/schemas/EvaluationEvidence"}
+            - {type: "null"}
+    ApprovalPage:
+      type: object
+      additionalProperties: false
+      required: [items, next_cursor]
+      properties:
+        items: {type: array, items: {$ref: "#/components/schemas/Approval"}}
+        next_cursor: {type: [string, "null"]}
+    AuditEvent:
+      type: object
+      additionalProperties: false
+      required: [id, tenant_id, occurred_at, actor, action, resource_type, resource_id, details, correlation_id]
+      properties:
+        id: {type: string, format: uuid}
+        tenant_id: {type: string, format: uuid}
+        occurred_at: {type: string, format: date-time}
+        actor: {type: string, description: User id, or `service:<module>`.}
+        action:
+          type: string
+          enum: [policy.created, policy.updated, approval.requested, approval.approved, approval.rejected, approval.revoked, approval.blocked]
+        resource_type: {type: string, enum: [policy, approval]}
+        resource_id: {type: string, format: uuid}
+        details:
+          type: object
+          description: Identifiers, versions and reason codes only. Never notes, justifications, prompts or outputs.
+        correlation_id: {type: [string, "null"]}
+    AuditPage:
+      type: object
+      additionalProperties: false
+      required: [items, next_cursor]
+      properties:
+        items: {type: array, items: {$ref: "#/components/schemas/AuditEvent"}}
+        next_cursor: {type: [string, "null"]}
+    DecisionQuery:
+      type: object
+      additionalProperties: false
+      required: [tenant_id, agent_id, agent_version, action]
+      properties:
+        tenant_id: {type: string, format: uuid}
+        agent_id: {type: string, format: uuid}
+        agent_version: {type: integer, minimum: 1}
+        action: {$ref: "#/components/schemas/GovernedAction"}
+        scope: {allOf: [{$ref: "#/components/schemas/Scope"}], default: general}
+        digest: {type: [string, "null"], pattern: "^sha256:[0-9a-f]{64}$", description: Digest of the version the caller is about to use.}
+        approval_id: {type: [string, "null"], format: uuid, description: Approval the caller holds (for example from approval.decided.v1); must match this exact version.}
+    DecisionReason:
+      type: string
+      enum:
+        - not_required
+        - approved
+        - governance_unlicensed
+        - approval_missing
+        - approval_pending
+        - approval_rejected
+        - approval_revoked
+        - approval_not_for_version
+        - digest_mismatch
+        - evaluation_missing
+        - evaluation_failed
+    DecisionResult:
+      type: object
+      additionalProperties: false
+      required: [allowed, required, reason, approval_id, policy_id, policy_revision, checked_at]
+      properties:
+        allowed: {type: boolean}
+        required: {type: boolean, description: The tenant's Core setting requires approval for this action.}
+        reason: {$ref: "#/components/schemas/DecisionReason"}
+        approval_id: {type: [string, "null"], format: uuid}
+        policy_id: {type: [string, "null"], format: uuid}
+        policy_revision: {type: [integer, "null"]}
+        checked_at: {type: string, format: date-time}
+      examples:
+        - {allowed: false, required: true, reason: approval_not_for_version, approval_id: "a9000000-0000-4000-8000-000000000001", policy_id: "b9000000-0000-4000-8000-000000000001", policy_revision: 1, checked_at: "2026-12-18T19:30:00Z"}
+        - {allowed: true, required: false, reason: not_required, approval_id: null, policy_id: null, policy_revision: null, checked_at: "2026-12-18T19:30:00Z"}

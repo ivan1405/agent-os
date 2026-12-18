@@ -1,8 +1,10 @@
 import asyncio
+import json
 import time
 
 import nats
 from agentos_messaging import STREAM
+from nats.aio.client import Client
 from nats.js.api import DiscardPolicy, RetentionPolicy, StorageType, StreamConfig
 from nats.js.errors import NotFoundError
 
@@ -24,6 +26,34 @@ def stream_config(*, max_age_days: int, max_bytes: int) -> StreamConfig:
     )
 
 
+async def _connect(url: str, user: str, password: str, timeout_seconds: float) -> Client:
+    deadline = time.monotonic() + timeout_seconds
+    while True:
+        try:
+            return await nats.connect(
+                url, user=user, password=password, connect_timeout=5, allow_reconnect=False
+            )
+        except Exception:
+            if time.monotonic() > deadline:
+                raise
+            await asyncio.sleep(1)
+
+
+async def reload_config(url: str, system_password: str, *, timeout_seconds: float = 60.0) -> str:
+    """Make the running server re-read its configuration file. Returns the server id."""
+    connection = await _connect(url, "system", system_password, timeout_seconds)
+    try:
+        ping = await connection.request("$SYS.REQ.SERVER.PING", b"", timeout=5)
+        server_id = json.loads(ping.data)["server"]["id"]
+        reply = await connection.request(f"$SYS.REQ.SERVER.{server_id}.RELOAD", b"", timeout=10)
+        error = json.loads(reply.data).get("error")
+        if error:
+            raise RuntimeError(f"nats reload failed: {error.get('description', error)}")
+        return str(server_id)
+    finally:
+        await connection.close()
+
+
 async def provision_stream(
     url: str,
     admin_password: str,
@@ -33,17 +63,7 @@ async def provision_stream(
     timeout_seconds: float = 60.0,
 ) -> str:
     """Create or update the EVENTS stream. Returns 'created' or 'updated'."""
-    deadline = time.monotonic() + timeout_seconds
-    while True:
-        try:
-            connection = await nats.connect(
-                url, user="admin", password=admin_password, connect_timeout=5, allow_reconnect=False
-            )
-            break
-        except Exception:
-            if time.monotonic() > deadline:
-                raise
-            await asyncio.sleep(1)
+    connection = await _connect(url, "admin", admin_password, timeout_seconds)
     try:
         js = connection.jetstream()
         config = stream_config(max_age_days=max_age_days, max_bytes=max_bytes)

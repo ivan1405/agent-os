@@ -1,0 +1,515 @@
+openapi: 3.1.0
+info:
+  title: Agent OS Evaluations API
+  version: 1.0.0
+  description: |
+    Evaluations owns datasets of test cases per agent, versioned deterministic
+    checks, evaluation runs, pass rates, case-level results and version
+    comparisons. Every finished run publishes `evaluation.completed.v1` with
+    identifiers and metrics only (never inputs, outputs or expected values);
+    governance uses it for approval policies.
+
+    ## Checks
+
+    A check is identified by `kind` and `version` and never changes behaviour
+    once released. `exact_match@1` compares a text output with `spec.expected`
+    (`trim` and `case_sensitive` default to true). `structured_fields@1` reads a
+    JSON object (or text holding one) and compares each dotted path in
+    `spec.fields` with its expected JSON value; numbers compare as decimals.
+    Case issues name the field and the reason, never the output content.
+
+    ## Run modes
+
+    - `supplied`: the caller provides outputs per case. Runtime is not needed.
+      A case without an output is `errored`.
+    - `live`: evaluations executes the exact published version for each case
+      through runtime (proposed: `POST {runtime}/internal/v1/executions` with
+      `purpose: evaluation`). Requires the `evaluations.run.live` action (admin),
+      an active `runtime` entitlement for the tenant, a published version and
+      `authorize_live_execution: true`. A case runtime cannot answer is
+      `errored`; an unreachable runtime fails the whole run with `503` and
+      nothing is recorded.
+
+    A run's outcome is `failed` when any case failed, otherwise `error` when any
+    case errored, otherwise `passed`. `pass_rate` is passed / total with four
+    decimal places, as a string.
+  x-owner: evaluations
+servers:
+  - url: http://evaluations:8000
+    description: In-network address. The gateway forwards `/api/v1/evaluations`.
+tags:
+  - name: datasets
+  - name: runs
+paths:
+  /api/v1/evaluations/checks:
+    get:
+      tags: [datasets]
+      operationId: listChecks
+      summary: Supported check kinds and versions.
+      x-action: evaluations.dataset.read
+      responses:
+        "200":
+          description: Check catalog.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/CheckList"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+  /api/v1/evaluations/datasets:
+    get:
+      tags: [datasets]
+      operationId: listDatasets
+      x-action: evaluations.dataset.read
+      parameters:
+        - {name: agent_id, in: query, schema: {type: string, format: uuid}}
+        - {$ref: "#/components/parameters/Cursor"}
+        - {$ref: "#/components/parameters/Limit"}
+      responses:
+        "200":
+          description: One page of datasets, oldest first.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/DatasetPage"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+    post:
+      tags: [datasets]
+      operationId: createDataset
+      x-action: evaluations.dataset.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/DatasetInput"}
+      responses:
+        "201":
+          description: Created.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Dataset"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+        "422": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+  /api/v1/evaluations/datasets/{dataset_id}:
+    parameters:
+      - {$ref: "#/components/parameters/DatasetId"}
+    get:
+      tags: [datasets]
+      operationId: getDataset
+      x-action: evaluations.dataset.read
+      responses:
+        "200":
+          description: The dataset.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Dataset"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+    put:
+      tags: [datasets]
+      operationId: updateDataset
+      x-action: evaluations.dataset.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/DatasetUpdate"}
+      responses:
+        "200":
+          description: Updated.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Dataset"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+        "422": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+  /api/v1/evaluations/datasets/{dataset_id}/cases:
+    parameters:
+      - {$ref: "#/components/parameters/DatasetId"}
+    get:
+      tags: [datasets]
+      operationId: listCases
+      x-action: evaluations.dataset.read
+      parameters:
+        - {name: include_archived, in: query, schema: {type: boolean, default: false}}
+      responses:
+        "200":
+          description: Cases in creation order.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/CaseList"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+    post:
+      tags: [datasets]
+      operationId: addCase
+      summary: Add a test case. Increments the dataset revision.
+      x-action: evaluations.dataset.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/CaseInput"}
+      responses:
+        "201":
+          description: Created.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Case"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+        "422": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+  /api/v1/evaluations/datasets/{dataset_id}/cases/{case_id}:
+    parameters:
+      - {$ref: "#/components/parameters/DatasetId"}
+      - {name: case_id, in: path, required: true, schema: {type: string, format: uuid}}
+    delete:
+      tags: [datasets]
+      operationId: archiveCase
+      summary: Archive a case. Past results keep it; new runs skip it.
+      x-action: evaluations.dataset.write
+      responses:
+        "204": {description: Archived.}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+  /api/v1/evaluations/datasets/{dataset_id}/comparison:
+    parameters:
+      - {$ref: "#/components/parameters/DatasetId"}
+    get:
+      tags: [runs]
+      operationId: compareVersions
+      summary: Compare the latest runs of two agent versions on this dataset, case by case.
+      x-action: evaluations.run.read
+      parameters:
+        - {name: baseline_version, in: query, required: true, schema: {type: integer, minimum: 1}}
+        - {name: candidate_version, in: query, required: true, schema: {type: integer, minimum: 1}}
+      responses:
+        "200":
+          description: Comparison.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Comparison"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "412":
+          description: A version has no run on this dataset (`details[0].issue = not_evaluated`).
+          content:
+            application/json:
+              schema: {$ref: "../../common/v1/components.yaml#/components/schemas/Error"}
+        "422": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+  /api/v1/evaluations/runs:
+    get:
+      tags: [runs]
+      operationId: listRuns
+      x-action: evaluations.run.read
+      parameters:
+        - {name: dataset_id, in: query, schema: {type: string, format: uuid}}
+        - {name: agent_id, in: query, schema: {type: string, format: uuid}}
+        - {name: agent_version, in: query, schema: {type: integer, minimum: 1}}
+        - {$ref: "#/components/parameters/Cursor"}
+        - {$ref: "#/components/parameters/Limit"}
+      responses:
+        "200":
+          description: One page of runs, newest first, without case results.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/RunPage"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+    post:
+      tags: [runs]
+      operationId: createRun
+      summary: Score one agent version against the dataset's active cases.
+      x-action: evaluations.run.create
+      description: |
+        `mode: live` additionally needs `evaluations.run.live` (admin), the
+        `runtime` entitlement and `authorize_live_execution: true`.
+      parameters:
+        - {$ref: "#/components/parameters/IdempotencyKey"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/RunInput"}
+      responses:
+        "201":
+          description: The finished run with case results.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Run"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403":
+          description: Role too low, or `module_not_licensed` for evaluations or (live) runtime.
+          content:
+            application/json:
+              schema: {$ref: "../../common/v1/components.yaml#/components/schemas/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+        "412":
+          description: Live run of an unpublished version (`version_not_published`).
+          content:
+            application/json:
+              schema: {$ref: "../../common/v1/components.yaml#/components/schemas/Error"}
+        "422": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+  /api/v1/evaluations/runs/{run_id}:
+    get:
+      tags: [runs]
+      operationId: getRun
+      x-action: evaluations.run.read
+      parameters:
+        - {name: run_id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        "200":
+          description: The run with case results.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Run"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+components:
+  parameters:
+    Cursor:
+      name: cursor
+      in: query
+      description: Opaque cursor from `next_cursor`, signed and bound to the tenant.
+      schema: {type: string, maxLength: 512}
+    Limit:
+      name: limit
+      in: query
+      schema: {type: integer, minimum: 1, maximum: 100, default: 50}
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: Replays return the original run; reuse with a different body returns 409.
+      schema: {type: string, minLength: 8, maxLength: 100}
+    DatasetId:
+      name: dataset_id
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
+  responses:
+    Error:
+      description: Error envelope.
+      content:
+        application/json:
+          schema: {$ref: "../../common/v1/components.yaml#/components/schemas/Error"}
+  schemas:
+    RunMode:
+      type: string
+      enum: [supplied, live]
+    Outcome:
+      type: string
+      enum: [passed, failed, error]
+    CaseStatus:
+      type: string
+      enum: [passed, failed, errored]
+    Change:
+      type: string
+      enum: [regressed, fixed, still_passing, still_failing, added, removed]
+    PassRate:
+      type: string
+      pattern: "^(0|1)\\.[0-9]{4}$"
+      examples: ["0.6667"]
+    DatasetInput:
+      type: object
+      additionalProperties: false
+      required: [agent_id, name]
+      properties:
+        agent_id: {type: string, format: uuid}
+        name: {type: string, minLength: 1, maxLength: 120, description: Unique per agent.}
+        description: {type: [string, "null"], maxLength: 2000}
+    DatasetUpdate:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name: {type: string, minLength: 1, maxLength: 120}
+        description: {type: [string, "null"], maxLength: 2000}
+    Dataset:
+      type: object
+      required: [id, tenant_id, agent_id, name, description, revision, case_count, created_by, created_at, updated_at]
+      properties:
+        id: {type: string, format: uuid}
+        tenant_id: {type: string, format: uuid}
+        agent_id: {type: string, format: uuid}
+        name: {type: string}
+        description: {type: [string, "null"]}
+        revision: {type: integer, minimum: 1, description: Incremented when cases are added or archived.}
+        case_count: {type: integer, minimum: 0, description: Active (not archived) cases.}
+        created_by: {type: string, format: uuid}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+    DatasetPage:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items: {type: array, items: {$ref: "#/components/schemas/Dataset"}}
+        next_cursor: {type: [string, "null"]}
+    Check:
+      type: object
+      additionalProperties: false
+      required: [kind, version, spec]
+      properties:
+        kind: {type: string, examples: [exact_match, structured_fields]}
+        version: {type: integer, minimum: 1}
+        spec:
+          type: object
+          description: |
+            exact_match@1: `{"expected": "text", "trim": true, "case_sensitive": true}`.
+            structured_fields@1: `{"fields": {"refund.amount": 42.5}}` (1 to 50 dotted paths).
+    CaseInput:
+      type: object
+      additionalProperties: false
+      required: [name, input, check]
+      properties:
+        name: {type: string, minLength: 1, maxLength: 120, description: Unique in the dataset.}
+        input: {description: Any JSON value sent to the agent in live runs. Synthetic data only.}
+        check: {$ref: "#/components/schemas/Check"}
+    Case:
+      type: object
+      required: [id, dataset_id, name, input, check, archived, created_at]
+      properties:
+        id: {type: string, format: uuid}
+        dataset_id: {type: string, format: uuid}
+        name: {type: string}
+        input: {}
+        check: {$ref: "#/components/schemas/Check"}
+        archived: {type: boolean}
+        created_at: {type: string, format: date-time}
+    CaseList:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: "#/components/schemas/Case"}}
+    CheckInfo:
+      type: object
+      required: [kind, version, description]
+      properties:
+        kind: {type: string}
+        version: {type: integer}
+        description: {type: string}
+    CheckList:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: "#/components/schemas/CheckInfo"}}
+    SuppliedOutput:
+      type: object
+      additionalProperties: false
+      required: [case_id, output]
+      properties:
+        case_id: {type: string, format: uuid}
+        output: {description: The agent's output for the case, text or JSON. Stored only as a digest.}
+    RunInput:
+      type: object
+      additionalProperties: false
+      required: [dataset_id, agent_version]
+      properties:
+        dataset_id: {type: string, format: uuid}
+        agent_version: {type: integer, minimum: 1}
+        mode: {allOf: [{$ref: "#/components/schemas/RunMode"}], default: supplied}
+        outputs:
+          type: array
+          maxItems: 500
+          default: []
+          description: Supplied mode only; one per case id, unknown or archived cases are rejected.
+          items: {$ref: "#/components/schemas/SuppliedOutput"}
+        authorize_live_execution:
+          type: boolean
+          default: false
+          description: Must be true for live runs; explicit consent to execute the agent.
+    Issue:
+      type: object
+      required: [field, issue]
+      properties:
+        field: {type: string, description: "`output` or a dotted field path."}
+        issue: {type: string, examples: [mismatch, missing, not_text, not_json_object]}
+    CaseResult:
+      type: object
+      required: [case_id, case_name, status, check_kind, check_version, issues, output_digest]
+      properties:
+        case_id: {type: string, format: uuid}
+        case_name: {type: string}
+        status: {$ref: "#/components/schemas/CaseStatus"}
+        check_kind: {type: string}
+        check_version: {type: integer}
+        issues: {type: array, items: {$ref: "#/components/schemas/Issue"}}
+        output_digest: {type: [string, "null"], description: sha256 of the scored output; null when errored.}
+    RunSummary:
+      type: object
+      required: [id, tenant_id, dataset_id, dataset_revision, agent_id, agent_version, agent_digest, mode, outcome, total, passed, failed, errored, pass_rate, created_by, created_at, completed_at]
+      properties: &run-summary
+        id: {type: string, format: uuid, description: Also the evaluation_id in evaluation.completed.v1.}
+        tenant_id: {type: string, format: uuid}
+        dataset_id: {type: string, format: uuid, description: Also the suite_id in evaluation.completed.v1.}
+        dataset_revision: {type: integer}
+        agent_id: {type: string, format: uuid}
+        agent_version: {type: integer, minimum: 1}
+        agent_digest: {type: [string, "null"], description: From agent.version.published.v1 when known.}
+        mode: {$ref: "#/components/schemas/RunMode"}
+        outcome: {$ref: "#/components/schemas/Outcome"}
+        total: {type: integer}
+        passed: {type: integer}
+        failed: {type: integer}
+        errored: {type: integer}
+        pass_rate: {$ref: "#/components/schemas/PassRate"}
+        created_by: {type: string, format: uuid}
+        created_at: {type: string, format: date-time}
+        completed_at: {type: string, format: date-time}
+    Run:
+      type: object
+      required: [id, tenant_id, dataset_id, dataset_revision, agent_id, agent_version, agent_digest, mode, outcome, total, passed, failed, errored, pass_rate, created_by, created_at, completed_at, results]
+      properties:
+        <<: *run-summary
+        results: {type: array, items: {$ref: "#/components/schemas/CaseResult"}}
+    RunPage:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items: {type: array, items: {$ref: "#/components/schemas/RunSummary"}}
+        next_cursor: {type: [string, "null"]}
+    CaseChange:
+      type: object
+      required: [case_id, case_name, baseline, candidate, change]
+      properties:
+        case_id: {type: string, format: uuid}
+        case_name: {type: string}
+        baseline: {oneOf: [{$ref: "#/components/schemas/CaseStatus"}, {type: "null"}]}
+        candidate: {oneOf: [{$ref: "#/components/schemas/CaseStatus"}, {type: "null"}]}
+        change: {$ref: "#/components/schemas/Change"}
+    Comparison:
+      type: object
+      required: [dataset_id, baseline, candidate, pass_rate_delta, regressed, fixed, cases]
+      properties:
+        dataset_id: {type: string, format: uuid}
+        baseline: {$ref: "#/components/schemas/RunSummary"}
+        candidate: {$ref: "#/components/schemas/RunSummary"}
+        pass_rate_delta: {type: string, pattern: "^-?[01]\\.[0-9]{4}$", examples: ["-0.3333"]}
+        regressed: {type: integer}
+        fixed: {type: integer}
+        cases: {type: array, items: {$ref: "#/components/schemas/CaseChange"}}

@@ -1,0 +1,63 @@
+# Evaluations (optional, profile "evaluations"). Included from the root compose.yaml by the lead.
+x-evaluations: &evaluations
+  image: agentos/evaluations:${AGENTOS_TAG:-dev}
+  build:
+    context: ..
+    dockerfile: evaluations/Dockerfile
+  profiles: [evaluations]
+  environment:
+    AGENTOS_ENV: ${AGENTOS_ENV:-development}
+    AGENTOS_MODULE_ID: evaluations
+    AGENTOS_SECRETS_DIR: /run/agentos
+    AGENTOS_DATABASE_HOST: postgres
+    AGENTOS_DATABASE_PORT: "5432"
+    AGENTOS_DATABASE_NAME: evaluations
+    AGENTOS_DATABASE_USER: evaluations
+    AGENTOS_NATS_URL: nats://nats:4222
+    AGENTOS_IDENTITY_URL: http://identity:8000
+    AGENTOS_LICENSING_URL: http://licensing:8000
+    AGENTOS_LOG_LEVEL: ${AGENTOS_LOG_LEVEL:-INFO}
+    # Live runs call runtime; an empty value disables live runs (supplied runs keep working).
+    AGENTOS_RUNTIME_URL: ${AGENTOS_EVALUATIONS_RUNTIME_URL-http://runtime:8000}
+  volumes:
+    - type: volume
+      source: secrets
+      target: /run/agentos
+      read_only: true
+      volume: {subpath: evaluations}
+
+services:
+  evaluations-migrate:
+    <<: *evaluations
+    command: ["agentos-evaluations", "migrate"]
+    restart: "no"
+    depends_on:
+      postgres-provision: {condition: service_completed_successfully}
+
+  evaluations:
+    <<: *evaluations
+    command: ["agentos-evaluations", "api"]
+    restart: unless-stopped
+    depends_on:
+      evaluations-migrate: {condition: service_completed_successfully}
+      nats-provision: {condition: service_completed_successfully}
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=2)"
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  evaluations-worker:
+    <<: *evaluations
+    command: ["agentos-evaluations", "worker"]
+    restart: unless-stopped
+    depends_on:
+      evaluations-migrate: {condition: service_completed_successfully}
+      nats-provision: {condition: service_completed_successfully}
+
+volumes:
+  secrets: {}
