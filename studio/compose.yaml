@@ -1,0 +1,56 @@
+# Studio (optional, profile "studio"). Included from the root compose.yaml by the lead.
+# Publishing needs registry (Core); studio never needs runtime or model-gateway.
+x-studio: &studio
+  image: agentos/studio:${AGENTOS_TAG:-dev}
+  build:
+    context: ..
+    dockerfile: studio/Dockerfile
+  profiles: [studio]
+  environment:
+    AGENTOS_ENV: ${AGENTOS_ENV:-development}
+    AGENTOS_MODULE_ID: studio
+    AGENTOS_SECRETS_DIR: /run/agentos
+    AGENTOS_DATABASE_HOST: postgres
+    AGENTOS_DATABASE_PORT: "5432"
+    AGENTOS_DATABASE_NAME: studio
+    AGENTOS_DATABASE_USER: studio
+    AGENTOS_IDENTITY_URL: http://identity:8000
+    AGENTOS_LICENSING_URL: http://licensing:8000
+    AGENTOS_REGISTRY_URL: http://registry:8000
+    AGENTOS_LOG_LEVEL: ${AGENTOS_LOG_LEVEL:-INFO}
+  volumes:
+    - type: volume
+      source: secrets
+      target: /run/agentos
+      read_only: true
+      volume: {subpath: studio}
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+
+services:
+  studio-migrate:
+    <<: *studio
+    command: ["agentos-studio", "migrate"]
+    restart: "no"
+    depends_on:
+      postgres-provision: {condition: service_completed_successfully}
+
+  studio:
+    <<: *studio
+    command: ["agentos-studio", "api"]
+    restart: unless-stopped
+    depends_on:
+      studio-migrate: {condition: service_completed_successfully}
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=2)"
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  secrets: {}

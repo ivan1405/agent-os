@@ -1,0 +1,123 @@
+from agentos_messaging.outbox import outbox_table
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    Column,
+    DateTime,
+    ForeignKey,
+    Identity,
+    Index,
+    Integer,
+    MetaData,
+    Numeric,
+    String,
+    Table,
+    UniqueConstraint,
+    Uuid,
+    text,
+)
+from sqlalchemy.dialects.postgresql import JSONB
+
+metadata = MetaData()
+
+runs = Table(
+    "runs",
+    metadata,
+    Column("id", String(36), primary_key=True),
+    Column("tenant_id", Uuid, nullable=False),
+    Column("agent_id", Uuid, nullable=False),
+    Column("agent_version", Integer, nullable=False),
+    Column("digest", String(71), nullable=False),
+    Column("definition", JSONB, nullable=False),
+    Column("mode", String(16), nullable=False),
+    Column("status", String(16), nullable=False),
+    Column("created_by", String(80), nullable=False),
+    Column("actor_role", String(16), nullable=False),
+    Column("caller", String(80), nullable=False),
+    Column("idempotency_key", String(128)),
+    Column("request_hash", String(64), nullable=False),
+    Column("input", JSONB, nullable=False),
+    Column("output", JSONB),
+    Column("transcript", JSONB, nullable=False, server_default=text("'[]'::jsonb")),
+    Column("provider", String(32), nullable=False),
+    Column("model", String(100), nullable=False),
+    Column("simulated", Boolean, nullable=False),
+    Column("rate_version", String(64)),
+    Column("error_code", String(40)),
+    Column("error_retryable", Boolean),
+    Column("tool_call_count", Integer, nullable=False, server_default="0"),
+    Column("deadline_at", DateTime(timezone=True), nullable=False),
+    Column("cancel_requested_at", DateTime(timezone=True)),
+    Column("lease_owner", String(64)),
+    Column("lease_expires_at", DateTime(timezone=True)),
+    Column("correlation_id", String(64)),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("started_at", DateTime(timezone=True)),
+    Column("finished_at", DateTime(timezone=True)),
+    Column("updated_at", DateTime(timezone=True), nullable=False),
+    UniqueConstraint("tenant_id", "caller", "idempotency_key", name="uq_runs_idempotency"),
+    Index("ix_runs_tenant_created", "tenant_id", "created_at", "id"),
+    Index(
+        "ix_runs_claimable",
+        "created_at",
+        postgresql_where=text("status IN ('queued', 'running')"),
+    ),
+)
+
+run_steps = Table(
+    "run_steps",
+    metadata,
+    Column("run_id", String(36), ForeignKey("runs.id", ondelete="CASCADE"), primary_key=True),
+    Column("seq", Integer, primary_key=True),
+    Column("tenant_id", Uuid, nullable=False),
+    Column("kind", String(8), nullable=False),
+    Column("status", String(12), nullable=False),
+    Column("provider", String(32)),
+    Column("model", String(100)),
+    Column("tool_id", String(64)),
+    Column("usage_id", String(200)),
+    Column("error_code", String(40)),
+    Column("latency_ms", Integer),
+    Column("started_at", DateTime(timezone=True), nullable=False),
+    Column("finished_at", DateTime(timezone=True)),
+)
+
+usage_records = Table(
+    "usage_records",
+    metadata,
+    Column("seq", BigInteger, Identity(always=True), primary_key=True),
+    Column("tenant_id", Uuid, nullable=False),
+    Column("usage_id", String(200), nullable=False),
+    Column("event_id", Uuid, nullable=False, unique=True),
+    Column("run_id", String(36), nullable=False),
+    Column("agent_id", Uuid, nullable=False),
+    Column("agent_version", Integer, nullable=False),
+    Column("provider", String(32), nullable=False),
+    Column("model", String(100), nullable=False),
+    Column("simulated", Boolean, nullable=False),
+    Column("occurred_at", DateTime(timezone=True), nullable=False),
+    Column("recorded_at", DateTime(timezone=True), nullable=False),
+    Column("sequence", BigInteger, nullable=False),
+    Column("input_uncached", BigInteger),
+    Column("cache_read", BigInteger),
+    Column("cache_write", BigInteger),
+    Column("output", BigInteger),
+    Column("reasoning", BigInteger),
+    Column("pricing_status", String(16), nullable=False),
+    Column("currency", String(3), nullable=False),
+    Column("rate_version", String(64)),
+    Column("estimated_cost", Numeric(24, 12)),
+    UniqueConstraint("tenant_id", "usage_id", name="uq_usage_records_usage_id"),
+    UniqueConstraint("tenant_id", "sequence", name="uq_usage_records_sequence"),
+)
+
+# Per-tenant export sequence. Incrementing the row locks it until commit, so sequences of a
+# tenant commit in order and an export boundary never skips a record committed later.
+usage_sequences = Table(
+    "usage_sequences",
+    metadata,
+    Column("tenant_id", Uuid, primary_key=True),
+    Column("last", BigInteger, nullable=False),
+)
+
+outbox = outbox_table(metadata)
