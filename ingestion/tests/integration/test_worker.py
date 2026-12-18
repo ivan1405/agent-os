@@ -75,16 +75,16 @@ async def test_outbox_relay_publishes_each_event_once_to_jetstream(
         nats_url, service_id="ingestion", user="ingestion", password=BROKER_PASSWORD
     )
     relay = OutboxRelay(engine, event_outbox, broker)
-    assert await relay.publish_pending() == 9
+    assert await relay.publish_pending() == 10
     assert await stream_subjects(nats_url) == {
-        "events.usage.recorded.v1": 6,
+        "events.usage.recorded.v1": 7,
         "events.session.imported.v1": 3,
     }
     async with engine.begin() as conn:
         await conn.exec_driver_sql("UPDATE event_outbox SET published_at = NULL")
     await relay.publish_pending()
     assert await stream_subjects(nats_url) == {
-        "events.usage.recorded.v1": 6,
+        "events.usage.recorded.v1": 7,
         "events.session.imported.v1": 3,
     }
     await broker.close()

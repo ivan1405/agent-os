@@ -61,9 +61,9 @@ def _usage(value: Any) -> Usage | None:
         raise QuarantineError("invalid_usage") from exc
     if all(number is None for number in usage.values()):
         return None
-    if usage["cache_write_input_tokens"] is None and usage["input_tokens"] is not None:
-        # Rollouts written before Codex had this counter omit it; the producer defines the
-        # absent field as 0, so this is a reported zero rather than an unknown.
+    if usage["cache_write_input_tokens"] is None and usage["cached_input_tokens"] is not None:
+        # Rows that account for cached input but predate the cache-write counter mean 0.
+        # A row without any cache counters leaves both unknown.
         usage["cache_write_input_tokens"] = 0
     return usage
 

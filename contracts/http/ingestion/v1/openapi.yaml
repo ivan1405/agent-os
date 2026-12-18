@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Agent OS Ingestion API
-  version: 1.0.0
+  version: 1.1.0
   description: |
     Ingestion imports external coding-agent sessions (Claude Code JSONL, Codex
     JSONL and a normalized batch format), stores metadata-only normalized
@@ -40,9 +40,11 @@ info:
     5. Token categories are separate and non-overlapping: `input_uncached`,
        `cache_read`, `cache_write`, `output` and optional `reasoning` (a subset
        of `output`). A category the source did not report is `null` and listed
-       in `missing_categories`; `null` never means zero. Only records with
-       `confirmed: true` (all four required categories known) were published as
-       `usage.recorded.v1`; unconfirmed records stay out of confirmed totals.
+       in `missing_categories` (optional `reasoning` included); `null` never
+       means zero. Every record is published as `usage.recorded.v1` (1.1) with
+       the same `tokens` and `missing_categories`. `confirmed: true` means the
+       four required categories are known; unconfirmed records stay out of
+       confirmed totals.
     6. Ingestion does not price usage. `pricing.status` is `unpriced`; FinOps
        applies its rate cards.
     7. `coverage.complete` is false when any source of the tenant has never
@@ -754,8 +756,9 @@ components:
         tokens: {$ref: "#/components/schemas/Tokens"}
         missing_categories:
           type: array
-          items: {type: string, enum: [input_uncached, cache_read, cache_write, output]}
-        confirmed: {type: boolean, description: All required categories are known and a usage.recorded.v1 event was published.}
+          uniqueItems: true
+          items: {type: string, enum: [input_uncached, cache_read, cache_write, output, reasoning]}
+        confirmed: {type: boolean, description: "The four required categories (input_uncached, cache_read, cache_write, output) are known."}
         reconciliation:
           type: string
           description: |

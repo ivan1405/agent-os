@@ -325,3 +325,71 @@ async def test_claude_and_codex_acceptance(
     assert [label.split(" ")[0] for label in labels] == ["project", "project"]
     assert len(labels) == 2
     await engine.dispose()
+
+
+async def test_codex_usage_without_cache_counts_is_published_with_nulls(
+    tmp_path: Path,
+    database_url: str,
+    event_validator: Callable[[dict[str, Any]], None],
+) -> None:
+    session = "0199a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a6c"
+    day = tmp_path / "codex" / "2026" / "11" / "05"
+    day.mkdir(parents=True)
+    usage = {
+        "input_tokens": 1000,
+        "output_tokens": 250,
+        "reasoning_output_tokens": 40,
+        "total_tokens": 1250,
+    }
+    rows = [
+        {
+            "timestamp": "2026-11-05T09:00:00Z",
+            "type": "session_meta",
+            "payload": {"id": session, "cwd": "/workspace/synthetic", "model_provider": "openai"},
+        },
+        {
+            "timestamp": "2026-11-05T09:00:01Z",
+            "type": "turn_context",
+            "payload": {"model": "gpt-5-codex"},
+        },
+        {
+            "timestamp": "2026-11-05T09:00:05Z",
+            "type": "event_msg",
+            "payload": {
+                "type": "token_count",
+                "info": {"total_token_usage": usage, "last_token_usage": usage},
+            },
+        },
+    ]
+    (day / f"rollout-2026-11-05T09-00-00-{session}.jsonl").write_text(
+        "".join(json.dumps(row) + "\n" for row in rows)
+    )
+    engine = create_async_engine(database_url, poolclass=NullPool)
+    worker = make_worker(
+        engine, {"codex": RootConfig("codex", "codex", tmp_path / "codex")}, LIMITS
+    )
+    run = await run_import(worker, engine, NORTHWIND, await _source(engine, "codex", "codex"))
+    assert (_counts(run), run["usage_recorded"]) == ((1, 0, 2, 0), 1)
+
+    events = await scalar(engine, "SELECT json_agg(payload) FROM event_outbox")
+    published = [event for event in events if event["type"] == "usage.recorded"]
+    for event in published:
+        event_validator(event)
+    assert [
+        (e["data"]["provider"], e["data"]["tokens"], e["data"]["missing_categories"])
+        for e in published
+    ] == [
+        (
+            "openai",
+            {
+                "input_uncached": None,
+                "cache_read": None,
+                "cache_write": None,
+                "output": 250,
+                "reasoning": 40,
+            },
+            ["input_uncached", "cache_read", "cache_write"],
+        )
+    ]
+    assert await scalar(engine, "SELECT bool_or(confirmed) FROM usage_records") is False
+    await engine.dispose()

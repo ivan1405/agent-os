@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from typing import Any
 
 REQUIRED_CATEGORIES = ("input_uncached", "cache_read", "cache_write", "output")
+CATEGORIES = (*REQUIRED_CATEGORIES, "reasoning")
 
 
 class InvalidUsageError(ValueError):
@@ -48,6 +49,11 @@ class TokenCounts:
         return not self.missing
 
     @property
+    def missing_categories(self) -> list[str]:
+        """Every category the source did not report, including optional `reasoning`."""
+        return [name for name in CATEGORIES if getattr(self, name) is None]
+
+    @property
     def reported(self) -> bool:
         return any(
             value is not None
@@ -60,19 +66,9 @@ class TokenCounts:
             )
         )
 
-    def event_payload(self) -> dict[str, int]:
-        """The usage.recorded.v1 `tokens` object. Only valid for complete counts."""
-        if not self.complete:
-            raise ValueError("incomplete token counts cannot be published")
-        payload = {
-            "input_uncached": self.input_uncached or 0,
-            "cache_read": self.cache_read or 0,
-            "cache_write": self.cache_write or 0,
-            "output": self.output or 0,
-        }
-        if self.reasoning is not None:
-            payload["reasoning"] = self.reasoning
-        return payload
+    def event_payload(self) -> dict[str, int | None]:
+        """The usage.recorded.v1 (1.1) `tokens` object: unreported categories stay null."""
+        return {name: getattr(self, name) for name in CATEGORIES}
 
 
 def split_inclusive_input(

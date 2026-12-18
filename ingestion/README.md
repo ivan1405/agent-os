@@ -84,15 +84,17 @@ counts. They never return message text, tool arguments or tool output.
   than the previous one starts a new baseline (`cumulative_reset`). A repeated identical
   total (Codex re-emits it) is a duplicate: the usage id hashes the complete cumulative
   object. `input_tokens` includes cached input, so uncached input is
-  `input_tokens - cached_input_tokens`; Codex reports no cache writes, so cache write is
-  0, and `reasoning_output_tokens` is reasoning.
+  `input_tokens - cached_input_tokens`. A row that reports `cached_input_tokens` but no
+  cache-write counter has cache write 0; a row without cache counters leaves cache read,
+  cache write and uncached input `null`. `reasoning_output_tokens` is reasoning.
 
 ### Tokens and money
 
 - Categories: `input_uncached`, `cache_read`, `cache_write`, `output`, optional
-  `reasoning`. A counter the tool did not report stays `null` (missing is not zero);
-  such usage is exported with `confirmed: false` and `missing_categories`, and is not
-  published as `usage.recorded.v1`, whose schema requires the four categories.
+  `reasoning`. A counter the tool did not report stays `null` (missing is not zero) and
+  is listed in `missing_categories`. Every usage is published as `usage.recorded.v1`
+  (1.1) and exported with the same `tokens` and `missing_categories`; `confirmed` is
+  true when the four required categories are known.
 - Imported usage is unpriced: `pricing.status: unpriced`, `estimated_cost: null`.
   FinOps prices it. Money, when present, is a decimal string.
 
@@ -178,13 +180,11 @@ locally, then `make up PROFILES=ingestion`.
 
 ## Contract requests (lead-owned paths)
 
-1. Root `compose.yaml`: include `ingestion/compose.yaml`; regenerate
-   `contracts/modules/catalog.json` with `make catalog`.
-2. Real sources: add `compose.sources.yaml` to the root `.gitignore` and a documented way
-   to start with `-f ingestion/compose.sources.yaml` (for example `make up SOURCES=1`).
-3. `module.yaml` `dependencies.required`: list `identity` and `licensing` once their
-   manifests are on `integration` (the catalog check rejects unknown ids today).
-4. `packages/messaging` outbox: an optional `tenant_id` column so outbox rows are
-   tenant-indexed like every other table (tenancy is carried in the envelope today).
-5. `usage.recorded.v1`: a way to publish usage with missing categories (nullable
-   categories plus `missing_categories`); until then such usage is export-only.
+- Open: include `ingestion/compose.yaml` in the root `compose.yaml` and regenerate
+  `contracts/modules/catalog.json` (the lead does both at merge).
+- Open: list `identity` and `licensing` in `module.yaml` `dependencies.required` once their
+  manifests are on `integration`.
+- Declined for now: a `tenant_id` column on the shared outbox; tenancy stays in the
+  envelope.
+- Done: `compose.sources.yaml` is git-ignored and `make up PROFILES=ingestion SOURCES=1`
+  adds it; `usage.recorded.v1` 1.1 allows null categories and `missing_categories`.

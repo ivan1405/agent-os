@@ -104,6 +104,24 @@ def test_cumulative_only_counts_are_reconciled_into_deltas() -> None:
     assert reset.usage[0].reconciliation == "cumulative_reset"
 
 
+def test_counts_without_cache_counters_leave_cache_and_uncached_input_null() -> None:
+    state: dict[str, Any] = {}
+    _context(state)
+    no_cache = {
+        "input_tokens": 1000,
+        "output_tokens": 250,
+        "reasoning_output_tokens": 40,
+        "total_tokens": 1250,
+    }
+    step = connector.normalize(_count("2026-11-04T10:00:08Z", no_cache, no_cache), state, CTX)
+    assert step.usage[0].tokens == TokenCounts(None, None, None, 250, 40)
+    assert step.usage[0].tokens.missing_categories == [
+        "input_uncached",
+        "cache_read",
+        "cache_write",
+    ]
+
+
 def test_resumed_state_continues_the_cumulative_baseline() -> None:
     state: dict[str, Any] = {}
     _context(state)
