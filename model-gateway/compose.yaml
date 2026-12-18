@@ -1,0 +1,39 @@
+# Model Gateway ships with runtime (profile and entitlement `runtime`): only runtime calls it.
+services:
+  model-gateway:
+    profiles: [runtime]
+    image: agentos/model-gateway:${AGENTOS_TAG:-dev}
+    build:
+      context: ..
+      dockerfile: model-gateway/Dockerfile
+    environment:
+      AGENTOS_ENV: ${AGENTOS_ENV:-development}
+      AGENTOS_MODULE_ID: model-gateway
+      AGENTOS_SECRETS_DIR: /run/agentos
+      AGENTOS_IDENTITY_URL: http://identity:8000
+      AGENTOS_LICENSING_URL: http://licensing:8000
+      AGENTOS_LOG_LEVEL: ${AGENTOS_LOG_LEVEL:-INFO}
+      # Opt in to live providers (comma-separated: openai,anthropic). Each needs a key file
+      # (`openai_api_key`, `anthropic_api_key`) in AGENTOS_PROVIDER_KEYS_DIR.
+      AGENTOS_MODEL_GATEWAY_LIVE_PROVIDERS: ${AGENTOS_MODEL_GATEWAY_LIVE_PROVIDERS:-}
+    volumes:
+      - type: volume
+        source: secrets
+        target: /run/agentos
+        read_only: true
+        volume: {subpath: model-gateway}
+    depends_on:
+      nats-provision: {condition: service_completed_successfully}
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    healthcheck:
+      test: ["CMD", "agentos-model-gateway", "healthcheck"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+    restart: unless-stopped
+
+volumes:
+  secrets: {}
