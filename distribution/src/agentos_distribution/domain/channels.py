@@ -197,7 +197,8 @@ def is_public_host(host: str) -> bool:
     except ValueError:
         pass
     name = host.rstrip(".")
-    return "." in name and not name.endswith(_NON_PUBLIC_SUFFIXES)
+    labels = name.split(".")
+    return len(labels) > 1 and all(labels) and not name.endswith(_NON_PUBLIC_SUFFIXES)
 
 
 def _highest(current: SetupStatus, proven: SetupStatus) -> SetupStatus:

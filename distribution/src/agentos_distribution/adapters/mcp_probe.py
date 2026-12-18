@@ -5,7 +5,6 @@ import ipaddress
 import socket
 import time
 from typing import Any
-from urllib.parse import urlsplit
 from uuid import UUID
 
 import httpx2
@@ -105,13 +104,14 @@ class McpConnectionProbe:
 
 async def _public_address_problem(url: str) -> str | None:
     """External tests only reach the internet: every address the host resolves to must be global.
-    The HTTP client resolves again, so this narrows DNS rebinding rather than closing it."""
-    parts = urlsplit(url)
+    The host is encoded as the HTTP client encodes it (IDNA 2008). The client resolves again, so
+    this narrows DNS rebinding rather than closing it."""
     try:
+        target = httpx2.URL(url)
         infos = await asyncio.get_running_loop().getaddrinfo(
-            parts.hostname or "", parts.port or 443, type=socket.SOCK_STREAM
+            target.raw_host.decode("ascii"), target.port or 443, type=socket.SOCK_STREAM
         )
-    except OSError:
+    except (httpx2.InvalidURL, OSError, UnicodeError):
         return "unreachable"
     addresses = {str(info[4][0]) for info in infos}
     if not addresses or not all(ipaddress.ip_address(item).is_global for item in addresses):
