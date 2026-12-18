@@ -1,0 +1,42 @@
+schema_version: 1
+id: licensing
+name: Licensing
+kind: core
+profile: null
+version: 0.1.0
+description: Plans and per-tenant module grants with validity windows, limits, status and an append-only audit; answers the entitlement checks every service makes.
+service:
+  host: licensing
+  port: 8000
+  health: /health/ready
+  database: true
+  worker: false
+routes:
+  - prefix: /api/v1/licensing
+dependencies:
+  required: [identity]
+  optional: []
+entitlement: null
+actions:
+  - id: licensing.tenant.read
+    description: View the active tenant's module licenses, validity windows and limits.
+    min_role: admin
+  - id: licensing.grants.read
+    description: List licensable modules, plans and every tenant's grants.
+    min_role: operator
+  - id: licensing.grants.manage
+    description: Grant, change, suspend, revoke and reactivate tenant module licenses.
+    min_role: operator
+  - id: licensing.plans.manage
+    description: Create and change plans.
+    min_role: operator
+  - id: licensing.audit.read
+    description: Read the append-only license audit trail.
+    min_role: operator
+events:
+  publishes: [license.changed.v1]
+  consumes: []
+ui:
+  feature: licensing
+  label: Licenses
+  group: Administer
