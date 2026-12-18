@@ -436,9 +436,10 @@ export interface components {
             source: string;
             /**
              * Status
+             * @description not_licensed: the source answered 403 module_not_licensed for this tenant; it does not keep the backfill from completing
              * @enum {string}
              */
-            status: "pending" | "completed" | "incomplete" | "unavailable" | "cancelled";
+            status: "pending" | "completed" | "incomplete" | "unavailable" | "not_licensed" | "cancelled";
         };
         /** BreakdownOut */
         BreakdownOut: {
