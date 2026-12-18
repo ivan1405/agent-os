@@ -1,0 +1,2163 @@
+openapi: 3.1.0
+info:
+  title: Agent OS Observability
+  description: 'Session, run and usage projections: filters, trends, success rate
+    and p95 latency with denominators, data freshness, telemetry coverage and drill-down
+    to usage records.'
+  version: 1.0.0
+paths:
+  /api/v1/observability/overview:
+    get:
+      tags:
+      - observability
+      summary: Get Overview
+      operationId: get_overview
+      parameters:
+      - name: from
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: From
+      - name: until
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Until
+      - name: agent_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Agent Id
+      - name: source
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - enum:
+            - native
+            - claude_code
+            - codex
+            type: string
+          - type: 'null'
+          title: Source
+      - name: provider
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 100
+          - type: 'null'
+          title: Provider
+      - name: model
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 200
+          - type: 'null'
+          title: Model
+      - name: status
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - enum:
+            - succeeded
+            - failed
+            - cancelled
+            - timed_out
+            type: string
+          - type: 'null'
+          title: Status
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OverviewOut'
+        '401':
+          description: Not signed in or the session expired.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '403':
+          description: Forbidden (role) or module_not_licensed for this workspace.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '404':
+          description: Not found in this workspace.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '422':
+          description: Invalid request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '503':
+          description: A required dependency (for example licensing) is unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /api/v1/observability/trends:
+    get:
+      tags:
+      - observability
+      summary: Get Trends
+      operationId: get_trends
+      parameters:
+      - name: interval
+        in: query
+        required: false
+        schema:
+          enum:
+          - hour
+          - day
+          type: string
+          default: day
+          title: Interval
+      - name: from
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: From
+      - name: until
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Until
+      - name: agent_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Agent Id
+      - name: source
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - enum:
+            - native
+            - claude_code
+            - codex
+            type: string
+          - type: 'null'
+          title: Source
+      - name: provider
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 100
+          - type: 'null'
+          title: Provider
+      - name: model
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 200
+          - type: 'null'
+          title: Model
+      - name: status
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - enum:
+            - succeeded
+            - failed
+            - cancelled
+            - timed_out
+            type: string
+          - type: 'null'
+          title: Status
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TrendsOut'
+        '401':
+          description: Not signed in or the session expired.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '403':
+          description: Forbidden (role) or module_not_licensed for this workspace.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '404':
+          description: Not found in this workspace.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '422':
+          description: Invalid request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '503':
+          description: A required dependency (for example licensing) is unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /api/v1/observability/breakdown:
+    get:
+      tags:
+      - observability
+      summary: Get Breakdown
+      operationId: get_breakdown
+      parameters:
+      - name: dimension
+        in: query
+        required: true
+        schema:
+          enum:
+          - agent
+          - source
+          - provider
+          - model
+          - status
+          type: string
+          title: Dimension
+      - name: from
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: From
+      - name: until
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Until
+      - name: agent_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Agent Id
+      - name: source
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - enum:
+            - native
+            - claude_code
+            - codex
+            type: string
+          - type: 'null'
+          title: Source
+      - name: provider
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 100
+          - type: 'null'
+          title: Provider
+      - name: model
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 200
+          - type: 'null'
+          title: Model
+      - name: status
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - enum:
+            - succeeded
+            - failed
+            - cancelled
+            - timed_out
+            type: string
+          - type: 'null'
+          title: Status
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BreakdownOut'
+        '401':
+          description: Not signed in or the session expired.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '403':
+          description: Forbidden (role) or module_not_licensed for this workspace.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '404':
+          description: Not found in this workspace.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '422':
+          description: Invalid request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '503':
+          description: A required dependency (for example licensing) is unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /api/v1/observability/coverage:
+    get:
+      tags:
+      - observability
+      summary: Get Coverage
+      operationId: get_coverage
+      parameters:
+      - name: from
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: From
+      - name: until
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Until
+      - name: agent_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Agent Id
+      - name: source
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - enum:
+            - native
+            - claude_code
+            - codex
+            type: string
+          - type: 'null'
+          title: Source
+      - name: provider
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 100
+          - type: 'null'
+          title: Provider
+      - name: model
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 200
+          - type: 'null'
+          title: Model
+      - name: status
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - enum:
+            - succeeded
+            - failed
+            - cancelled
+            - timed_out
+            type: string
+          - type: 'null'
+          title: Status
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CoverageOut'
+        '401':
+          description: Not signed in or the session expired.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '403':
+          description: Forbidden (role) or module_not_licensed for this workspace.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '404':
+          description: Not found in this workspace.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '422':
+          description: Invalid request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '503':
+          description: A required dependency (for example licensing) is unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /api/v1/observability/runs:
+    get:
+      tags:
+      - observability
+      summary: List Runs
+      operationId: list_runs
+      parameters:
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 200
+          minimum: 1
+          default: 50
+          title: Limit
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            maxLength: 2000
+          - type: 'null'
+          title: Cursor
+      - name: from
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: From
+      - name: until
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Until
+      - name: agent_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Agent Id
+      - name: source
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - enum:
+            - native
+            - claude_code
+            - codex
+            type: string
+          - type: 'null'
+          title: Source
+      - name: provider
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 100
+          - type: 'null'
+          title: Provider
+      - name: model
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 200
+          - type: 'null'
+          title: Model
+      - name: status
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - enum:
+            - succeeded
+            - failed
+            - cancelled
+            - timed_out
+            type: string
+          - type: 'null'
+          title: Status
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunPage'
+        '401':
+          description: Not signed in or the session expired.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '403':
+          description: Forbidden (role) or module_not_licensed for this workspace.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '404':
+          description: Not found in this workspace.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '422':
+          description: Invalid request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '503':
+          description: A required dependency (for example licensing) is unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /api/v1/observability/runs/{run_id}:
+    get:
+      tags:
+      - observability
+      summary: Get Run
+      operationId: get_run
+      parameters:
+      - name: run_id
+        in: path
+        required: true
+        schema:
+          type: string
+          maxLength: 300
+          title: Run Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunDetail'
+        '401':
+          description: Not signed in or the session expired.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '403':
+          description: Forbidden (role) or module_not_licensed for this workspace.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '404':
+          description: Not found in this workspace.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '422':
+          description: Invalid request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '503':
+          description: A required dependency (for example licensing) is unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /api/v1/observability/sessions:
+    get:
+      tags:
+      - observability
+      summary: List Sessions
+      operationId: list_sessions
+      parameters:
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 200
+          minimum: 1
+          default: 50
+          title: Limit
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            maxLength: 2000
+          - type: 'null'
+          title: Cursor
+      - name: from
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: From
+      - name: until
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Until
+      - name: agent_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Agent Id
+      - name: source
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - enum:
+            - native
+            - claude_code
+            - codex
+            type: string
+          - type: 'null'
+          title: Source
+      - name: provider
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 100
+          - type: 'null'
+          title: Provider
+      - name: model
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 200
+          - type: 'null'
+          title: Model
+      - name: status
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - enum:
+            - succeeded
+            - failed
+            - cancelled
+            - timed_out
+            type: string
+          - type: 'null'
+          title: Status
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionPage'
+        '401':
+          description: Not signed in or the session expired.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '403':
+          description: Forbidden (role) or module_not_licensed for this workspace.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '404':
+          description: Not found in this workspace.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '422':
+          description: Invalid request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '503':
+          description: A required dependency (for example licensing) is unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /api/v1/observability/sessions/{session_id}:
+    get:
+      tags:
+      - observability
+      summary: Get Session
+      operationId: get_session
+      parameters:
+      - name: session_id
+        in: path
+        required: true
+        schema:
+          type: string
+          maxLength: 300
+          title: Session Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionDetail'
+        '401':
+          description: Not signed in or the session expired.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '403':
+          description: Forbidden (role) or module_not_licensed for this workspace.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '404':
+          description: Not found in this workspace.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '422':
+          description: Invalid request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '503':
+          description: A required dependency (for example licensing) is unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /api/v1/observability/usage-records:
+    get:
+      tags:
+      - observability
+      summary: List Usage Records
+      operationId: list_usage_records
+      parameters:
+      - name: run_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 300
+          - type: 'null'
+          title: Run Id
+      - name: session_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 300
+          - type: 'null'
+          title: Session Id
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 200
+          minimum: 1
+          default: 50
+          title: Limit
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            maxLength: 2000
+          - type: 'null'
+          title: Cursor
+      - name: from
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: From
+      - name: until
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Until
+      - name: agent_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Agent Id
+      - name: source
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - enum:
+            - native
+            - claude_code
+            - codex
+            type: string
+          - type: 'null'
+          title: Source
+      - name: provider
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 100
+          - type: 'null'
+          title: Provider
+      - name: model
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 200
+          - type: 'null'
+          title: Model
+      - name: status
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - enum:
+            - succeeded
+            - failed
+            - cancelled
+            - timed_out
+            type: string
+          - type: 'null'
+          title: Status
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UsagePage'
+        '401':
+          description: Not signed in or the session expired.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '403':
+          description: Forbidden (role) or module_not_licensed for this workspace.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '404':
+          description: Not found in this workspace.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '422':
+          description: Invalid request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '503':
+          description: A required dependency (for example licensing) is unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /api/v1/observability/backfills:
+    post:
+      tags:
+      - observability
+      summary: Request Backfill
+      operationId: request_backfill
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BackfillIn'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BackfillOut'
+        '401':
+          description: Not signed in or the session expired.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '403':
+          description: Forbidden (role) or module_not_licensed for this workspace.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '404':
+          description: Not found in this workspace.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '422':
+          description: Invalid request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '503':
+          description: A required dependency (for example licensing) is unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+    get:
+      tags:
+      - observability
+      summary: List Backfills
+      operationId: list_backfills
+      parameters:
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 200
+          minimum: 1
+          default: 50
+          title: Limit
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BackfillList'
+        '401':
+          description: Not signed in or the session expired.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '403':
+          description: Forbidden (role) or module_not_licensed for this workspace.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '404':
+          description: Not found in this workspace.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '422':
+          description: Invalid request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '503':
+          description: A required dependency (for example licensing) is unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /api/v1/observability/backfills/{backfill_id}:
+    get:
+      tags:
+      - observability
+      summary: Get Backfill
+      operationId: get_backfill
+      parameters:
+      - name: backfill_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Backfill Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BackfillOut'
+        '401':
+          description: Not signed in or the session expired.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '403':
+          description: Forbidden (role) or module_not_licensed for this workspace.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '404':
+          description: Not found in this workspace.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '422':
+          description: Invalid request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '503':
+          description: A required dependency (for example licensing) is unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+components:
+  schemas:
+    BackfillIn:
+      properties:
+        from:
+          type: string
+          format: date-time
+          title: From
+        until:
+          type: string
+          format: date-time
+          title: Until
+      type: object
+      required:
+      - from
+      - until
+      title: BackfillIn
+    BackfillList:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/BackfillOut'
+          type: array
+          title: Items
+      type: object
+      required:
+      - items
+      title: BackfillList
+    BackfillOut:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        status:
+          type: string
+          title: Status
+        window:
+          $ref: '#/components/schemas/Window'
+        requested_by:
+          type: string
+          format: uuid
+          title: Requested By
+        inserted:
+          type: integer
+          title: Inserted
+        duplicates:
+          type: integer
+          title: Duplicates
+        rejected:
+          type: integer
+          title: Rejected
+        error_code:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Error Code
+        sources:
+          items:
+            additionalProperties: true
+            type: object
+          type: array
+          title: Sources
+        created_at:
+          type: string
+          format: date-time
+          title: Created At
+        started_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Started At
+        finished_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Finished At
+      type: object
+      required:
+      - id
+      - status
+      - window
+      - requested_by
+      - inserted
+      - duplicates
+      - rejected
+      - error_code
+      - sources
+      - created_at
+      - started_at
+      - finished_at
+      title: BackfillOut
+    BreakdownItemOut:
+      properties:
+        key:
+          type: string
+          title: Key
+        usage:
+          anyOf:
+          - $ref: '#/components/schemas/UsageTotalsOut'
+          - type: 'null'
+        runs:
+          anyOf:
+          - $ref: '#/components/schemas/RunMetricsOut'
+          - type: 'null'
+        drilldown:
+          anyOf:
+          - additionalProperties:
+              type: string
+            type: object
+          - type: 'null'
+          title: Drilldown
+          description: Query for GET /usage-records behind this row; null if not filterable.
+      type: object
+      required:
+      - key
+      - usage
+      - runs
+      - drilldown
+      title: BreakdownItemOut
+    BreakdownOut:
+      properties:
+        window:
+          $ref: '#/components/schemas/Window'
+        dimension:
+          type: string
+          enum:
+          - agent
+          - source
+          - provider
+          - model
+          - status
+          title: Dimension
+        items:
+          items:
+            $ref: '#/components/schemas/BreakdownItemOut'
+          type: array
+          title: Items
+        freshness:
+          $ref: '#/components/schemas/FreshnessOut'
+      type: object
+      required:
+      - window
+      - dimension
+      - items
+      - freshness
+      title: BreakdownOut
+    CoverageOut:
+      properties:
+        window:
+          $ref: '#/components/schemas/Window'
+        sources:
+          items:
+            $ref: '#/components/schemas/SourceTelemetryOut'
+          type: array
+          title: Sources
+        skipped:
+          items:
+            $ref: '#/components/schemas/SkippedDayOut'
+          type: array
+          title: Skipped
+        backfills:
+          items:
+            $ref: '#/components/schemas/BackfillOut'
+          type: array
+          title: Backfills
+        freshness:
+          $ref: '#/components/schemas/FreshnessOut'
+      type: object
+      required:
+      - window
+      - sources
+      - skipped
+      - backfills
+      - freshness
+      title: CoverageOut
+    ErrorBody:
+      properties:
+        code:
+          type: string
+          title: Code
+        message:
+          type: string
+          title: Message
+        correlation_id:
+          type: string
+          title: Correlation Id
+        details:
+          anyOf:
+          - items:
+              $ref: '#/components/schemas/ErrorDetail'
+            type: array
+          - type: 'null'
+          title: Details
+      type: object
+      required:
+      - code
+      - message
+      - correlation_id
+      title: ErrorBody
+    ErrorDetail:
+      properties:
+        field:
+          type: string
+          title: Field
+        issue:
+          type: string
+          title: Issue
+      type: object
+      required:
+      - field
+      - issue
+      title: ErrorDetail
+    ErrorEnvelope:
+      properties:
+        error:
+          $ref: '#/components/schemas/ErrorBody'
+      type: object
+      required:
+      - error
+      title: ErrorEnvelope
+      description: contracts/http/common/v1/components.yaml#/components/schemas/Error
+    FreshnessOut:
+      properties:
+        as_of:
+          type: string
+          format: date-time
+          title: As Of
+        consumer_last_seen_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Consumer Last Seen At
+          description: Oldest heartbeat of this module's consumers; null if one never
+            ran.
+        last_received_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Last Received At
+          description: When the newest projected event for this workspace was received.
+        partial:
+          type: boolean
+          title: Partial
+          description: Events in the window were skipped and not recovered.
+        skipped_days_pending:
+          type: integer
+          title: Skipped Days Pending
+      type: object
+      required:
+      - as_of
+      - consumer_last_seen_at
+      - last_received_at
+      - partial
+      - skipped_days_pending
+      title: FreshnessOut
+    OverviewOut:
+      properties:
+        window:
+          $ref: '#/components/schemas/Window'
+        runs:
+          $ref: '#/components/schemas/RunMetricsOut'
+        usage:
+          $ref: '#/components/schemas/UsageTotalsOut'
+        sessions:
+          $ref: '#/components/schemas/SessionTotalsOut'
+        sources:
+          items:
+            $ref: '#/components/schemas/SourceTelemetryOut'
+          type: array
+          title: Sources
+        freshness:
+          $ref: '#/components/schemas/FreshnessOut'
+      type: object
+      required:
+      - window
+      - runs
+      - usage
+      - sessions
+      - sources
+      - freshness
+      title: OverviewOut
+    RecordTokens:
+      properties:
+        input_uncached:
+          type: integer
+          title: Input Uncached
+        cache_read:
+          type: integer
+          title: Cache Read
+        cache_write:
+          type: integer
+          title: Cache Write
+        output:
+          type: integer
+          title: Output
+        reasoning:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Reasoning
+      type: object
+      required:
+      - input_uncached
+      - cache_read
+      - cache_write
+      - output
+      - reasoning
+      title: RecordTokens
+    RunDetail:
+      properties:
+        run_id:
+          type: string
+          title: Run Id
+        agent_id:
+          type: string
+          format: uuid
+          title: Agent Id
+        agent_version:
+          type: integer
+          title: Agent Version
+        status:
+          type: string
+          enum:
+          - succeeded
+          - failed
+          - cancelled
+          - timed_out
+          title: Status
+        mode:
+          type: string
+          title: Mode
+        started_at:
+          type: string
+          format: date-time
+          title: Started At
+        finished_at:
+          type: string
+          format: date-time
+          title: Finished At
+        duration_ms:
+          type: integer
+          title: Duration Ms
+        tool_call_count:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Tool Call Count
+        error_code:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Error Code
+        usage_records_declared:
+          type: integer
+          title: Usage Records Declared
+        usage:
+          $ref: '#/components/schemas/UsageTotalsOut'
+        usage_ids:
+          items:
+            type: string
+          type: array
+          title: Usage Ids
+        missing_usage_ids:
+          items:
+            type: string
+          type: array
+          title: Missing Usage Ids
+          description: Usage ids the run reported that this module has not received.
+        telemetry:
+          type: string
+          enum:
+          - complete
+          - incomplete
+          title: Telemetry
+      type: object
+      required:
+      - run_id
+      - agent_id
+      - agent_version
+      - status
+      - mode
+      - started_at
+      - finished_at
+      - duration_ms
+      - tool_call_count
+      - error_code
+      - usage_records_declared
+      - usage
+      - usage_ids
+      - missing_usage_ids
+      - telemetry
+      title: RunDetail
+    RunMetricsOut:
+      properties:
+        runs:
+          type: integer
+          title: Runs
+        succeeded:
+          type: integer
+          title: Succeeded
+        failed:
+          type: integer
+          title: Failed
+        cancelled:
+          type: integer
+          title: Cancelled
+        timed_out:
+          type: integer
+          title: Timed Out
+        success_rate:
+          anyOf:
+          - type: string
+            pattern: ^[01](\.[0-9]{1,4})?$
+            examples:
+            - '0.6667'
+          - type: 'null'
+          title: Success Rate
+          description: succeeded / success_rate_denominator; null when the denominator
+            is 0.
+        success_rate_denominator:
+          type: integer
+          title: Success Rate Denominator
+          description: succeeded + failed + timed_out
+        p95_latency_ms:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: P95 Latency Ms
+          description: Nearest-rank p95 of run durations.
+        latency_samples:
+          type: integer
+          title: Latency Samples
+      type: object
+      required:
+      - runs
+      - succeeded
+      - failed
+      - cancelled
+      - timed_out
+      - success_rate
+      - success_rate_denominator
+      - p95_latency_ms
+      - latency_samples
+      title: RunMetricsOut
+    RunOut:
+      properties:
+        run_id:
+          type: string
+          title: Run Id
+        agent_id:
+          type: string
+          format: uuid
+          title: Agent Id
+        agent_version:
+          type: integer
+          title: Agent Version
+        status:
+          type: string
+          enum:
+          - succeeded
+          - failed
+          - cancelled
+          - timed_out
+          title: Status
+        mode:
+          type: string
+          title: Mode
+        started_at:
+          type: string
+          format: date-time
+          title: Started At
+        finished_at:
+          type: string
+          format: date-time
+          title: Finished At
+        duration_ms:
+          type: integer
+          title: Duration Ms
+        tool_call_count:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Tool Call Count
+        error_code:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Error Code
+        usage_records_declared:
+          type: integer
+          title: Usage Records Declared
+      type: object
+      required:
+      - run_id
+      - agent_id
+      - agent_version
+      - status
+      - mode
+      - started_at
+      - finished_at
+      - duration_ms
+      - tool_call_count
+      - error_code
+      - usage_records_declared
+      title: RunOut
+    RunPage:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/RunOut'
+          type: array
+          title: Items
+        next_cursor:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Next Cursor
+      type: object
+      required:
+      - items
+      - next_cursor
+      title: RunPage
+    SessionDetail:
+      properties:
+        session_id:
+          type: string
+          title: Session Id
+        source:
+          type: string
+          enum:
+          - native
+          - claude_code
+          - codex
+          title: Source
+        revision:
+          type: integer
+          title: Revision
+        project_label:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Project Label
+        started_at:
+          type: string
+          format: date-time
+          title: Started At
+        ended_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Ended At
+        duration_ms:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Duration Ms
+        message_count:
+          type: integer
+          title: Message Count
+        usage_record_count:
+          type: integer
+          title: Usage Record Count
+        models:
+          items:
+            type: string
+          type: array
+          title: Models
+        usage:
+          $ref: '#/components/schemas/UsageTotalsOut'
+        telemetry:
+          type: string
+          enum:
+          - complete
+          - incomplete
+          title: Telemetry
+          description: incomplete while fewer usage records arrived than the import
+            reported.
+      type: object
+      required:
+      - session_id
+      - source
+      - revision
+      - project_label
+      - started_at
+      - ended_at
+      - duration_ms
+      - message_count
+      - usage_record_count
+      - models
+      - usage
+      - telemetry
+      title: SessionDetail
+    SessionOut:
+      properties:
+        session_id:
+          type: string
+          title: Session Id
+        source:
+          type: string
+          enum:
+          - native
+          - claude_code
+          - codex
+          title: Source
+        revision:
+          type: integer
+          title: Revision
+        project_label:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Project Label
+        started_at:
+          type: string
+          format: date-time
+          title: Started At
+        ended_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Ended At
+        duration_ms:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Duration Ms
+        message_count:
+          type: integer
+          title: Message Count
+        usage_record_count:
+          type: integer
+          title: Usage Record Count
+        models:
+          items:
+            type: string
+          type: array
+          title: Models
+      type: object
+      required:
+      - session_id
+      - source
+      - revision
+      - project_label
+      - started_at
+      - ended_at
+      - duration_ms
+      - message_count
+      - usage_record_count
+      - models
+      title: SessionOut
+    SessionPage:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/SessionOut'
+          type: array
+          title: Items
+        next_cursor:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Next Cursor
+      type: object
+      required:
+      - items
+      - next_cursor
+      title: SessionPage
+    SessionTotalsOut:
+      properties:
+        sessions:
+          type: integer
+          title: Sessions
+        messages:
+          type: integer
+          title: Messages
+      type: object
+      required:
+      - sessions
+      - messages
+      title: SessionTotalsOut
+    SkippedDayOut:
+      properties:
+        stream:
+          type: string
+          enum:
+          - sessions
+          - runs
+          - usage
+          title: Stream
+        day:
+          type: string
+          format: date
+          title: Day
+        reason:
+          type: string
+          title: Reason
+        events:
+          type: integer
+          title: Events
+        recovered_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Recovered At
+        recovered_by:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Recovered By
+      type: object
+      required:
+      - stream
+      - day
+      - reason
+      - events
+      - recovered_at
+      - recovered_by
+      title: SkippedDayOut
+    SourceTelemetryOut:
+      properties:
+        source:
+          type: string
+          enum:
+          - native
+          - claude_code
+          - codex
+          title: Source
+        state:
+          type: string
+          enum:
+          - active
+          - idle
+          - no_telemetry
+          title: State
+          description: 'no_telemetry: nothing ever received; idle: telemetry exists,
+            zero activity.'
+        first_event_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: First Event At
+        last_event_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Last Event At
+        last_received_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Last Received At
+        records_in_window:
+          type: integer
+          title: Records In Window
+      type: object
+      required:
+      - source
+      - state
+      - first_event_at
+      - last_event_at
+      - last_received_at
+      - records_in_window
+      title: SourceTelemetryOut
+    TokenTotals:
+      properties:
+        input_uncached:
+          type: integer
+          title: Input Uncached
+        cache_read:
+          type: integer
+          title: Cache Read
+        cache_write:
+          type: integer
+          title: Cache Write
+        output:
+          type: integer
+          title: Output
+        reasoning:
+          type: integer
+          title: Reasoning
+      type: object
+      required:
+      - input_uncached
+      - cache_read
+      - cache_write
+      - output
+      - reasoning
+      title: TokenTotals
+    TrendBucketOut:
+      properties:
+        start:
+          type: string
+          format: date-time
+          title: Start
+        end:
+          type: string
+          format: date-time
+          title: End
+        state:
+          type: string
+          enum:
+          - observed
+          - partial
+          - no_telemetry
+          title: State
+        runs:
+          $ref: '#/components/schemas/RunMetricsOut'
+        usage:
+          $ref: '#/components/schemas/UsageTotalsOut'
+        sessions:
+          $ref: '#/components/schemas/SessionTotalsOut'
+        drilldown:
+          additionalProperties:
+            type: string
+          type: object
+          title: Drilldown
+          description: Query for GET /usage-records in this bucket.
+      type: object
+      required:
+      - start
+      - end
+      - state
+      - runs
+      - usage
+      - sessions
+      - drilldown
+      title: TrendBucketOut
+    TrendsOut:
+      properties:
+        window:
+          $ref: '#/components/schemas/Window'
+        interval:
+          type: string
+          enum:
+          - hour
+          - day
+          title: Interval
+        time_zone:
+          type: string
+          const: UTC
+          title: Time Zone
+          default: UTC
+        buckets:
+          items:
+            $ref: '#/components/schemas/TrendBucketOut'
+          type: array
+          title: Buckets
+        freshness:
+          $ref: '#/components/schemas/FreshnessOut'
+      type: object
+      required:
+      - window
+      - interval
+      - buckets
+      - freshness
+      title: TrendsOut
+    UsagePage:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/UsageRecordOut'
+          type: array
+          title: Items
+        next_cursor:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Next Cursor
+      type: object
+      required:
+      - items
+      - next_cursor
+      title: UsagePage
+    UsageRecordOut:
+      properties:
+        usage_id:
+          type: string
+          title: Usage Id
+        occurred_at:
+          type: string
+          format: date-time
+          title: Occurred At
+        source:
+          type: string
+          enum:
+          - native
+          - claude_code
+          - codex
+          title: Source
+        producer:
+          type: string
+          title: Producer
+        provider:
+          type: string
+          title: Provider
+        model:
+          type: string
+          title: Model
+        agent_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Agent Id
+        agent_version:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Agent Version
+        run_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Run Id
+        session_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Session Id
+        simulated:
+          type: boolean
+          title: Simulated
+        tokens:
+          $ref: '#/components/schemas/RecordTokens'
+        pricing_status:
+          type: string
+          title: Pricing Status
+        ingested_via:
+          type: string
+          enum:
+          - live
+          - backfill
+          title: Ingested Via
+      type: object
+      required:
+      - usage_id
+      - occurred_at
+      - source
+      - producer
+      - provider
+      - model
+      - agent_id
+      - agent_version
+      - run_id
+      - session_id
+      - simulated
+      - tokens
+      - pricing_status
+      - ingested_via
+      title: UsageRecordOut
+    UsageTotalsOut:
+      properties:
+        records:
+          type: integer
+          title: Records
+        simulated_records:
+          type: integer
+          title: Simulated Records
+        tokens:
+          $ref: '#/components/schemas/TokenTotals'
+      type: object
+      required:
+      - records
+      - simulated_records
+      - tokens
+      title: UsageTotalsOut
+    Window:
+      properties:
+        from:
+          type: string
+          format: date-time
+          title: From
+        until:
+          type: string
+          format: date-time
+          title: Until
+      type: object
+      required:
+      - from
+      - until
+      title: Window
