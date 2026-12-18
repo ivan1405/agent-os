@@ -1,0 +1,34 @@
+from typing import Annotated, Literal
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field
+
+Interval = Annotated[int, Field(ge=10, le=86400)]
+
+
+class SourceCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: Annotated[str, Field(min_length=1, max_length=80)]
+    kind: Literal["claude_code", "codex", "normalized_batch"]
+    root: str | None = None
+    poll_interval_seconds: Interval | None = None
+    enabled: bool = True
+
+
+class SourceUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: Annotated[str, Field(min_length=1, max_length=80)] | None = None
+    poll_interval_seconds: Interval | None = None
+    enabled: bool | None = None
+    agent_id: UUID | None = None
+
+
+class ImportRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    mode: Literal["incremental", "rescan", "retry"]
+
+
+class ProjectMapping(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    agent_id: UUID | None
+    alias: Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9 ._-]{0,59}$")] | None = None
