@@ -301,6 +301,18 @@ export interface components {
             /** Format: uuid */
             tenant_id: string;
         };
+        /** @description Every `Run` field, except that `output` is the final text. */
+        ExecutionResult: {
+            /** Format: uuid */
+            agent_id: string;
+            agent_version: number;
+            id: string;
+            /** @enum {string} */
+            mode: "evaluation";
+            output: string | null;
+            /** @enum {string} */
+            status: "succeeded";
+        };
         InternalRunCreate: {
             /** Format: uuid */
             agent_id: string;
@@ -805,7 +817,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Execution"];
+                    "application/json": components["schemas"]["ExecutionResult"];
                 };
             };
             401: components["responses"]["Error"];
