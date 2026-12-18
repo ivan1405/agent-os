@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router";
 import { PageFrame } from "@/app/shell/PageFrame";
 import { Button, ButtonLink } from "@/components/ui/Button";
@@ -57,13 +57,17 @@ export function RegisterAgentPage() {
 function RegisterForm() {
   const [form, setForm] = useState(EMPTY);
   const [attempted, setAttempted] = useState(false);
-  const [submitted, setSubmitted] = useState(false);
+  const [registered, setRegistered] = useState<string | null>(null);
   const teams = useAgentTeams();
   const register = useRegisterAgent();
   const navigate = useNavigate();
   const toast = useToast();
-  const dirty = !submitted && JSON.stringify(form) !== JSON.stringify(EMPTY);
+  const dirty = !registered && JSON.stringify(form) !== JSON.stringify(EMPTY);
   const blocker = useUnsavedChanges(dirty);
+  // Navigate once the cleared form has re-rendered, so the unsaved-changes guard lets it through.
+  useEffect(() => {
+    if (registered) navigate(`/registry/${registered}`);
+  }, [registered, navigate]);
   const update = (patch: Partial<typeof form>) => setForm((f) => ({ ...f, ...patch }));
 
   const local: Record<string, string> = {};
@@ -92,9 +96,8 @@ function RegisterForm() {
     };
     register.mutate(body, {
       onSuccess: (agent) => {
-        setSubmitted(true);
         toast.success(`${agent.name} registered.`);
-        navigate(`/registry/${agent.id}`);
+        setRegistered(agent.id);
       },
     });
   };

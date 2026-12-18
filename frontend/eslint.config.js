@@ -24,7 +24,7 @@ export default tseslint.config(
   },
   {
     // Fixtures index into arrays they just built; noUncheckedIndexedAccess makes `!` the clear form.
-    files: ["src/mocks/**", "src/test/**", "src/**/*.test.{ts,tsx}", "e2e/**"],
+    files: ["src/mocks/**", "src/test/**", "src/**/*.test.{ts,tsx}", "e2e/**", "e2e-stack/**"],
     rules: { "@typescript-eslint/no-non-null-assertion": "off" },
   },
   {

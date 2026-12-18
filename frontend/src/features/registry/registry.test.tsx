@@ -45,6 +45,17 @@ describe("Registry", () => {
     expect(screen.getByLabelText(/Name/)).toHaveValue("Partner Desk");
   });
 
+  it("registers an external agent and opens it without an unsaved-changes prompt", async () => {
+    signInAs("grace@northwind.example");
+    const { user } = renderApp("/registry/new");
+    await findPage("Register agent");
+    await user.type(screen.getByLabelText(/^Name/), "Partner Desk");
+    await user.type(screen.getByLabelText(/^Description/), "Answers partner support questions.");
+    await user.click(screen.getAllByRole("button", { name: "Register agent" }).at(-1)!);
+    await findPage("Partner Desk");
+    expect(screen.queryByRole("dialog", { name: "Discard unsaved changes?" })).toBeNull();
+  });
+
   it("imports an A2A Agent Card only after review and approval", async () => {
     signInAs("grace@northwind.example");
     const { user } = renderApp("/registry/import");
