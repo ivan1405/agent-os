@@ -1,8 +1,8 @@
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import httpx2
 
-from agentos_distribution.adapters.mcp_probe import _lists, _reason
+from agentos_distribution.adapters.mcp_probe import McpConnectionProbe, _lists, _reason
 
 AGENT = UUID("7c1e2d3f-0a1b-4c2d-8e3f-4a5b6c7d8e01")
 
@@ -35,3 +35,15 @@ def test_agent_must_be_listed_with_the_exact_version() -> None:
     assert _lists(listed, AGENT, 3) is False
     assert _lists({"agents": "nope"}, AGENT, 2) is False
     assert _lists(None, AGENT, 2) is False
+
+
+async def test_external_probe_refuses_hosts_that_resolve_to_private_addresses() -> None:
+    result = await McpConnectionProbe(timeout_seconds=1.0).probe(
+        "https://localhost:9/mcp/v1", "aosmcp_synthetic", uuid4(), 1, public=True
+    )
+    assert (result.passed, result.reason, result.tool_names, result.agent_listed) == (
+        False,
+        "non_public_address",
+        (),
+        False,
+    )

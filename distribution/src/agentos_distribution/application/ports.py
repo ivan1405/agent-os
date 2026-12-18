@@ -101,5 +101,5 @@ class Entitlements(Protocol):
 
 class ConnectionProbe(Protocol):
     async def probe(
-        self, url: str, token: str, agent_id: UUID, agent_version: int
+        self, url: str, token: str, agent_id: UUID, agent_version: int, *, public: bool = False
     ) -> ProbeResult: ...

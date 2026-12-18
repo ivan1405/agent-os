@@ -261,7 +261,11 @@ class ChannelService:
             await repo.add_credential(probe_credential, issued.token_hash)
         try:
             result = await self._probe.probe(
-                url, issued.token, channel.agent_id, channel.agent_version
+                url,
+                issued.token,
+                channel.agent_id,
+                channel.agent_version,
+                public=kind is EvidenceKind.EXTERNAL_CONNECTION_TEST,
             )
         finally:
             async with self._store.transaction() as repo:

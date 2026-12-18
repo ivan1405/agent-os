@@ -1,5 +1,6 @@
 """Channel setup rules. Verified setup states change only through recorded evidence."""
 
+import ipaddress
 from dataclasses import dataclass, replace
 from datetime import datetime
 from enum import StrEnum
@@ -178,11 +179,25 @@ def validate_public_url(url: str) -> str:
             "invalid_public_url",
             "The public MCP URL must not contain credentials, a query or a fragment.",
         )
-    if host in {"localhost", "127.0.0.1", "::1"} or host.endswith(".localhost"):
+    if not is_public_host(host):
         raise ChannelRuleError(
             "invalid_public_url", "The public MCP URL must be reachable from the internet."
         )
     return parts.geturl()
+
+
+_NON_PUBLIC_SUFFIXES = (".localhost", ".local", ".internal", ".lan", ".home.arpa")
+
+
+def is_public_host(host: str) -> bool:
+    """A global IP address or a dotted DNS name: never loopback, private or link-local ranges,
+    nor single-label service names such as `identity`."""
+    try:
+        return ipaddress.ip_address(host).is_global
+    except ValueError:
+        pass
+    name = host.rstrip(".")
+    return "." in name and not name.endswith(_NON_PUBLIC_SUFFIXES)
 
 
 def _highest(current: SetupStatus, proven: SetupStatus) -> SetupStatus:

@@ -180,6 +180,11 @@ def test_new_public_url_invalidates_external_evidence() -> None:
         "https://[::1/mcp",
         "https://agents.example.com:99999/mcp",
         "https://agents.example.com:port/mcp",
+        "https://10.0.0.5/mcp",
+        "https://169.254.169.254/latest",
+        "https://[fd00::1]/mcp",
+        "https://identity:8000/mcp",
+        "https://registry.internal/mcp",
     ],
 )
 def test_rejects_urls_that_are_not_public_https(url: str) -> None:

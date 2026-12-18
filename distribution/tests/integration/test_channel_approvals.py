@@ -1,6 +1,7 @@
 """Exposing a version on a platform (external verification, publication) is gated by governance
 for that platform's scope, against real PostgreSQL. Ports distribution does not own are faked."""
 
+from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from typing import Any
 from uuid import UUID, uuid4
@@ -35,9 +36,16 @@ class Registry:
 class Probe:
     def __init__(self) -> None:
         self.urls: list[str] = []
+        self.public: list[bool] = []
+        self.during: Callable[[str], Awaitable[None]] | None = None
 
-    async def probe(self, url: str, token: str, agent_id: UUID, version: int) -> ProbeResult:
+    async def probe(
+        self, url: str, token: str, agent_id: UUID, version: int, *, public: bool = False
+    ) -> ProbeResult:
         self.urls.append(url)
+        self.public.append(public)
+        if self.during is not None:
+            await self.during(token)
         return ProbeResult(True, None, ("get_run_status", "invoke_agent", "list_agents"), True, 4)
 
 
