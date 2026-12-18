@@ -16,7 +16,7 @@ from agentos_marketplace.adapters.tables import event_inbox, metadata
 from agentos_marketplace.application.sync import RegistryEventHandler
 from tests.conftest import ADA, ALAN, CONTOSO, FABRIKAM, GRACE, LINUS, MAYA, NORTHWIND, OMAR, PAT
 from tests.fakes import FakeRegistry
-from tests.integration.conftest import eventually
+from tests.integration.conftest import FakeGovernance, eventually
 
 pytestmark = pytest.mark.integration
 API = "/api/v1/marketplace"
@@ -406,6 +406,66 @@ async def test_publish_withdraw_and_version_rules(
     assert [item["listing"] for item in agents["items"] if item["name"] == "Policy Helper"] == [
         {"id": listing["id"], "status": "published", "category": "operations"}
     ]
+
+
+async def test_listing_needs_governance_approval_only_where_core_requires_it(
+    marketplace: httpx.AsyncClient,
+    fake_registry: FakeRegistry,
+    fake_governance: FakeGovernance,
+    start_worker: Start,
+    as_user: UserHeaders,
+) -> None:
+    northwind = fake_registry.register(NORTHWIND, GRACE, "Approved Agent")
+    fake_registry.publish(northwind["id"])
+    latest = fake_registry.publish(northwind["id"])
+    contoso = fake_registry.register(CONTOSO, OMAR, "Ordinary Agent")
+    fake_registry.publish(contoso["id"])
+    await start_worker()
+    grace = as_user(GRACE, NORTHWIND, "builder")
+    omar = as_user(OMAR, CONTOSO, "builder")
+    await eventually(lambda: listable(marketplace, grace), lambda b: len(b["items"]) == 1)
+    await eventually(lambda: listable(marketplace, omar), lambda b: len(b["items"]) == 1)
+    fake_governance.required = {str(NORTHWIND): ["agent.list"], str(CONTOSO): ["agent.execute"]}
+    body = {"agent_id": northwind["id"], "category": "finance"}
+
+    fake_governance.decision = {"allowed": False, "reason": "approval_pending"}
+    pending = await marketplace.post(f"{API}/listings", json=body, headers=grace)
+    assert pending.status_code == 403
+    assert pending.json()["error"]["details"] == [
+        {"field": "approval", "issue": "approval_pending"}
+    ]
+    assert fake_governance.queries == [
+        {
+            "tenant_id": str(NORTHWIND),
+            "agent_id": northwind["id"],
+            "agent_version": 2,
+            "action": "agent.list",
+            "scope": "general",
+            "digest": latest["digest"],
+            "approval_id": None,
+        }
+    ]
+
+    fake_governance.down = True
+    unreachable = await marketplace.post(f"{API}/listings", json=body, headers=grace)
+    assert unreachable.status_code == 503
+    assert unreachable.json()["error"]["details"] == [
+        {"field": "approval", "issue": "governance_unavailable"}
+    ]
+    ordinary = await list_agent(marketplace, omar, contoso["id"])
+    assert ordinary["pinned_version"] is None
+    assert len(fake_governance.queries) == 1
+
+    fake_governance.down = False
+    fake_governance.decision = {"allowed": True, "reason": "approved"}
+    approved = await marketplace.post(f"{API}/listings", json=body, headers=grace)
+    assert approved.status_code == 201
+    assert approved.json()["pinned_version"] == 2
+
+    fake_governance.core_down = True
+    core = await marketplace.post(f"{API}/listings", json={**body, "version": 1}, headers=grace)
+    assert core.status_code == 503
+    assert core.json()["error"]["details"] == [{"field": "approval", "issue": "core_unavailable"}]
 
 
 async def test_registry_outage_fails_closed_for_decisions_only(

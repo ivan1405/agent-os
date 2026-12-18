@@ -27,6 +27,9 @@ class Settings:
     identity_url: str = "http://identity:8000"
     licensing_url: str = "http://licensing:8000"
     registry_url: str = "http://registry:8000"
+    governance_url: str = "http://governance:8000"
+    approval_requirements: str = "identity"
+    approval_static: str = "{}"
     log_level: str = "INFO"
     manifest_path: Path = _PROJECT_ROOT / "module.yaml"
     migrations_dir: Path = _PROJECT_ROOT / "migrations"
@@ -47,6 +50,11 @@ class Settings:
             identity_url=environ.get("AGENTOS_IDENTITY_URL", defaults.identity_url),
             licensing_url=environ.get("AGENTOS_LICENSING_URL", defaults.licensing_url),
             registry_url=environ.get("AGENTOS_REGISTRY_URL", defaults.registry_url),
+            governance_url=environ.get("AGENTOS_GOVERNANCE_URL", defaults.governance_url),
+            approval_requirements=environ.get(
+                "AGENTOS_APPROVAL_REQUIREMENTS", defaults.approval_requirements
+            ),
+            approval_static=environ.get("AGENTOS_APPROVAL_STATIC", defaults.approval_static),
             log_level=environ.get("AGENTOS_LOG_LEVEL", defaults.log_level),
             manifest_path=Path(environ.get("AGENTOS_MODULE_MANIFEST", str(defaults.manifest_path))),
             migrations_dir=Path(

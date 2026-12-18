@@ -19,6 +19,8 @@ info:
       time, so a stale projection never exposes a withdrawn or restricted version. Registry
       unavailable answers `503` (fail closed).
     * Private instructions never reach the marketplace.
+    * Tenants whose Core setting requires approval for `agent.list` can only list a version that
+      governance approved (see `publishListing`).
     * Errors use `Error` from `contracts/http/common/v1/components.yaml`.
 servers:
   - url: http://marketplace:8000
@@ -30,7 +32,7 @@ paths:
       operationId: searchListings
       summary: Search listings the caller can see.
       parameters:
-        - {name: q, in: query, schema: {type: string, maxLength: 120}, description: Case-insensitive match on agent name, description and capabilities.}
+        - {name: q, in: query, schema: {type: string, maxLength: 120}, description: "Case-insensitive match on agent name, description and capabilities."}
         - {name: team, in: query, schema: {type: string, maxLength: 80}, description: Case-insensitive exact team.}
         - {name: category, in: query, schema: {$ref: "#/components/schemas/Category"}}
         - {name: provider, in: query, schema: {type: string, maxLength: 120}, description: Case-insensitive exact provider.}
@@ -53,6 +55,14 @@ paths:
       description: |
         One listing per agent. `version` pins a published version; null offers the latest
         published version. Re-publishing a withdrawn listing keeps its id and answers `200`.
+
+        Approval gate (`agent.list`, see `contracts/http/governance/v1/openapi.yaml`): the
+        marketplace reads the tenant's Core setting
+        (`GET {identity}/internal/v1/tenants/{tenant_id}/approval-requirements`). When it lists
+        `agent.list`, it asks governance `POST /internal/v1/decisions` for the exact version and
+        digest; `allowed: false` answers `403` and governance or Core unreachable answers `503`, both
+        with the reason in `details[0].issue` (field `approval`). An approved listing is pinned to
+        the approved version. Tenants without the rule never call governance.
       requestBody:
         required: true
         content:
@@ -199,7 +209,7 @@ components:
       type: object
       additionalProperties: false
       properties:
-        version: {type: [integer, "null"], minimum: 1, description: Defaults to the listing pin, else the latest published version.}
+        version: {type: [integer, "null"], minimum: 1, description: "Defaults to the listing pin, else the latest published version."}
     AgentSummary:
       type: object
       required: [id, kind, name, description, owner_id, team, tags, capabilities, provider, protocol, lifecycle, untrusted_fields]
@@ -250,7 +260,7 @@ components:
         - type: object
           required: [versions, can_manage]
           properties:
-            versions: {type: array, items: {$ref: "#/components/schemas/Version"}, description: Published versions this listing offers, newest first.}
+            versions: {type: array, items: {$ref: "#/components/schemas/Version"}, description: "Published versions this listing offers, newest first."}
             can_manage: {type: boolean}
     ListingPage:
       type: object

@@ -36,7 +36,7 @@ paths:
       operationId: listAgents
       summary: List agents the caller can view.
       parameters:
-        - {name: q, in: query, schema: {type: string, maxLength: 120}, description: Case-insensitive match on name, description and capabilities.}
+        - {name: q, in: query, schema: {type: string, maxLength: 120}, description: "Case-insensitive match on name, description and capabilities."}
         - {name: kind, in: query, schema: {$ref: "#/components/schemas/AgentKind"}}
         - {name: team, in: query, schema: {type: string, maxLength: 80}}
         - {name: tag, in: query, schema: {type: string, maxLength: 40}}
@@ -598,7 +598,7 @@ components:
         provenance: {$ref: "#/components/schemas/Provenance"}
         execution: {$ref: "#/components/schemas/Execution"}
         latest_version: {type: [integer, "null"], description: Highest published (not withdrawn) version.}
-        revision: {type: integer, minimum: 1, description: Increments on every metadata, grant or version change.}
+        revision: {type: integer, minimum: 1, description: "Increments on every metadata, grant or version change."}
         created_at: {type: string, format: date-time}
         updated_at: {type: string, format: date-time}
         access:
@@ -701,7 +701,7 @@ components:
         - type: object
           required: [instructions]
           properties:
-            instructions: {type: [string, "null"], maxLength: 20000, description: Private system instructions. Never logged, never in events or public responses.}
+            instructions: {type: [string, "null"], maxLength: 20000, description: "Private system instructions. Never logged, never in events or public responses."}
     VersionSummary:
       type: object
       required: [agent_id, version, status, digest, source, published_by, published_at, withdrawn_at]
@@ -777,7 +777,7 @@ components:
       properties:
         tenant_id: {type: string, format: uuid}
         published_by: {type: string, format: uuid}
-        published_by_role: {type: string, enum: [viewer, builder, admin], default: builder, description: Role of published_by in the tenant, from the verified user token Studio received.}
+        published_by_role: {type: string, enum: [viewer, builder, admin], default: builder, description: "Role of published_by in the tenant, from the verified user token Studio received."}
         snapshot:
           type: object
           additionalProperties: false
@@ -803,7 +803,7 @@ components:
           required: [grants, versions]
           properties:
             grants: {type: array, items: {$ref: "#/components/schemas/Grant"}}
-            versions: {type: array, items: {$ref: "#/components/schemas/VersionSummary"}, description: All versions, newest first (max 100).}
+            versions: {type: array, items: {$ref: "#/components/schemas/VersionSummary"}, description: "All versions, newest first (max 100)."}
     AccessCheckRequest:
       type: object
       additionalProperties: false
@@ -820,7 +820,7 @@ components:
             role: {type: string, enum: [viewer, builder, admin]}
         action: {$ref: "#/components/schemas/AccessAction"}
         agent_id: {type: string, format: uuid}
-        version: {type: [integer, "null"], minimum: 1, description: For launch, the exact version; null means the latest published version.}
+        version: {type: [integer, "null"], minimum: 1, description: "For launch, the exact version; null means the latest published version."}
     AccessDecision:
       type: object
       required: [decision, reason, agent_id, version, version_status, digest]

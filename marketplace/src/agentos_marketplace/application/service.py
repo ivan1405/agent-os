@@ -20,6 +20,7 @@ from agentos_marketplace.application.errors import (
     RegistryUnavailable,
 )
 from agentos_marketplace.application.ports import (
+    ApprovalGate,
     ListingFilters,
     RegistryGateway,
     Repository,
@@ -67,10 +68,12 @@ class MarketplaceService:
         uow: UnitOfWork,
         registry: RegistryGateway,
         cursors: Cursors,
+        approvals: ApprovalGate,
         clock: Callable[[], datetime] = _utcnow,
     ) -> None:
         self._uow = uow
         self._registry = registry
+        self._approvals = approvals
         self._cursors = cursors
         self._clock = clock
 
@@ -183,15 +186,28 @@ class MarketplaceService:
             raise NotFound(AGENT_NOT_FOUND)
         if agent.lifecycle not in LAUNCHABLE:
             raise Conflict(f"A {agent.lifecycle} agent cannot be listed.")
-        if version is not None:
-            pinned = agent.version(version)
-            if pinned is None or pinned["status"] != "published":
-                raise Conflict(
-                    "Only published versions can be listed.",
-                    [{"field": "version", "issue": "not a published version"}],
+        offered = version if version is not None else agent.latest_version
+        candidate = agent.version(offered) if offered is not None else None
+        if candidate is None or candidate["status"] != "published":
+            if version is None:
+                raise Conflict("The agent has no published version to list.")
+            raise Conflict(
+                "Only published versions can be listed.",
+                [{"field": "version", "issue": "not a published version"}],
+            )
+        gate = await self._approvals.check_listing(
+            actor.tenant_id, agent_id, candidate["version"], candidate["digest"]
+        )
+        if not gate.allowed:
+            details = [{"field": "approval", "issue": gate.reason}]
+            if gate.status == 503:
+                raise DependencyUnavailable(
+                    "Listing approval could not be verified; the listing is denied.", details
                 )
-        elif agent.latest_version is None:
-            raise Conflict("The agent has no published version to list.")
+            raise Forbidden("This version has no approval to be listed.", details)
+        if gate.required:
+            # Approvals bind to one exact version, so an approved listing never floats to a newer one.
+            version = candidate["version"]
         now = self._clock()
         async with self._uow() as repo:
             listing = await repo.get_listing_for_agent(actor.tenant_id, agent_id, lock=True)

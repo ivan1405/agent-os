@@ -62,3 +62,22 @@ def test_manifest_lists_owned_events() -> None:
     manifest = yaml.safe_load((REGISTRY / "module.yaml").read_text())
     assert manifest["events"]["publishes"] == [f"{name}.v1" for name in OWNED_EVENTS]
     assert manifest["kind"] == "core" and manifest["profile"] is None
+
+
+def _stray_keys(node: object, path: str = "") -> list[str]:
+    if isinstance(node, dict):
+        found = [
+            f"{path}/{key}" for key, value in node.items() if value is None and " " in str(key)
+        ]
+        return found + [
+            s for key, value in node.items() for s in _stray_keys(value, f"{path}/{key}")
+        ]
+    if isinstance(node, list):
+        return [
+            s for index, value in enumerate(node) for s in _stray_keys(value, f"{path}/{index}")
+        ]
+    return []
+
+
+def test_contract_has_no_keys_split_from_unquoted_yaml_text() -> None:
+    assert _stray_keys(yaml.safe_load(CONTRACT.read_text())) == []

@@ -17,6 +17,7 @@ x-marketplace: &marketplace
     AGENTOS_IDENTITY_URL: http://identity:8000
     AGENTOS_LICENSING_URL: http://licensing:8000
     AGENTOS_REGISTRY_URL: http://registry:8000
+    AGENTOS_GOVERNANCE_URL: http://governance:8000
     AGENTOS_LOG_LEVEL: ${AGENTOS_LOG_LEVEL:-INFO}
   volumes:
     - type: volume

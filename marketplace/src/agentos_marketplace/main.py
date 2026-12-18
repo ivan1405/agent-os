@@ -19,6 +19,12 @@ from fastapi import FastAPI
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
+from agentos_marketplace.adapters.approvals import (
+    ApprovalRequirements,
+    GovernanceApprovalGate,
+    IdentityApprovalRequirements,
+    StaticApprovalRequirements,
+)
 from agentos_marketplace.adapters.registry_client import RegistryClient
 from agentos_marketplace.adapters.repository import SqlUnitOfWork
 from agentos_marketplace.api.routes import marketplace_router
@@ -30,6 +36,17 @@ from agentos_marketplace.config import MODULE_ID, Settings
 def build_registry_client(settings: Settings, http: httpx.AsyncClient) -> RegistryClient:
     tokens = ServiceTokenProvider(settings.identity_url, MODULE_ID, settings.service_secret(), http)
     return RegistryClient(settings.registry_url, tokens, http)
+
+
+def build_approval_gate(
+    settings: Settings, tokens: ServiceTokenProvider, http: httpx.AsyncClient
+) -> GovernanceApprovalGate:
+    requirements: ApprovalRequirements
+    if settings.approval_requirements == "static":
+        requirements = StaticApprovalRequirements.from_json(settings.approval_static)
+    else:
+        requirements = IdentityApprovalRequirements(settings.identity_url, tokens, http)
+    return GovernanceApprovalGate(requirements, settings.governance_url, tokens, http)
 
 
 def create_app(
@@ -51,7 +68,12 @@ def create_app(
         ModuleManifest.load(settings.manifest_path),
         EntitlementClient(settings.licensing_url, tokens, http_client),
     )
-    service = MarketplaceService(SqlUnitOfWork(database), registry, Cursors(settings.cursor_key()))
+    service = MarketplaceService(
+        SqlUnitOfWork(database),
+        registry,
+        Cursors(settings.cursor_key()),
+        build_approval_gate(settings, tokens, http_client),
+    )
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:

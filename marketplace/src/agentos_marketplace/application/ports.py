@@ -9,6 +9,20 @@ from agentos_marketplace.domain.model import Actor, AgentProjection, Category, L
 
 
 @dataclass(frozen=True, slots=True)
+class GateResult:
+    allowed: bool
+    required: bool
+    status: int
+    reason: str
+
+
+class ApprovalGate(Protocol):
+    async def check_listing(
+        self, tenant_id: UUID, agent_id: UUID, agent_version: int, digest: str
+    ) -> GateResult: ...
+
+
+@dataclass(frozen=True, slots=True)
 class ListingFilters:
     q: str | None = None
     team: str | None = None

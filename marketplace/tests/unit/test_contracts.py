@@ -141,3 +141,22 @@ def test_projection_keeps_only_public_registry_fields(fake: FakeRegistry) -> Non
         "capabilities",
     }
     assert isinstance(projection.agent_id, UUID)
+
+
+def _stray_keys(node: object, path: str = "") -> list[str]:
+    if isinstance(node, dict):
+        found = [
+            f"{path}/{key}" for key, value in node.items() if value is None and " " in str(key)
+        ]
+        return found + [
+            s for key, value in node.items() for s in _stray_keys(value, f"{path}/{key}")
+        ]
+    if isinstance(node, list):
+        return [
+            s for index, value in enumerate(node) for s in _stray_keys(value, f"{path}/{index}")
+        ]
+    return []
+
+
+def test_contract_has_no_keys_split_from_unquoted_yaml_text() -> None:
+    assert _stray_keys(yaml.safe_load(CONTRACT.read_text())) == []

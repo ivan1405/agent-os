@@ -1,5 +1,6 @@
 import asyncio
 import contextlib
+import json
 import os
 import shutil
 import socket
@@ -121,14 +122,61 @@ def fake_registry() -> FakeRegistry:
     return FakeRegistry()
 
 
+class FakeGovernance:
+    """Core approval setting (identity) and governance decisions, per the governance contract."""
+
+    def __init__(self) -> None:
+        self.required: dict[str, list[str]] = {}
+        self.core_down = False
+        self.down = False
+        self.decision: dict[str, Any] = {"allowed": True, "reason": "approved"}
+        self.queries: list[dict[str, Any]] = []
+
+    def requirements(self, tenant: str) -> httpx.Response:
+        if self.core_down:
+            return httpx.Response(503, json={"error": {"code": "unavailable", "message": "x"}})
+        actions = self.required.get(tenant, [])
+        return httpx.Response(200, json={"tenant_id": tenant, "required_actions": actions})
+
+    def decide(self, request: httpx.Request) -> httpx.Response:
+        assert request.headers["authorization"] == f"Bearer {SERVICE_TOKEN}"
+        if self.down:
+            return httpx.Response(503, json={"error": {"code": "unavailable", "message": "x"}})
+        query = json.loads(request.content)
+        self.queries.append(query)
+        return httpx.Response(
+            200,
+            json={
+                "required": True,
+                "approval_id": None,
+                "policy_id": None,
+                "policy_revision": None,
+                "checked_at": "2026-12-18T19:30:00Z",
+                **self.decision,
+            },
+        )
+
+
 @pytest.fixture
-def platform(fake_registry: FakeRegistry, jwks: dict[str, Any]) -> httpx.MockTransport:
-    """Identity, licensing and registry as seen from marketplace over HTTP."""
+def fake_governance() -> FakeGovernance:
+    return FakeGovernance()
+
+
+@pytest.fixture
+def platform(
+    fake_registry: FakeRegistry, fake_governance: FakeGovernance, jwks: dict[str, Any]
+) -> httpx.MockTransport:
+    """Identity, licensing, registry and governance as seen from marketplace over HTTP."""
 
     def route(request: httpx.Request) -> httpx.Response:
         host, path = request.url.host, request.url.path
         if host == "identity" and path == "/internal/v1/jwks":
             return httpx.Response(200, json=jwks)
+        if host == "identity" and path.endswith("/approval-requirements"):
+            assert request.headers["authorization"] == f"Bearer {SERVICE_TOKEN}"
+            return fake_governance.requirements(path.split("/")[-2])
+        if host == "governance" and path == "/internal/v1/decisions":
+            return fake_governance.decide(request)
         if host == "identity" and path == "/internal/v1/service-tokens":
             body = request.read()
             assert b'"service_id":"marketplace"' in body.replace(b" ", b"")
@@ -156,6 +204,7 @@ def settings(clean_database: str, tmp_path: Path) -> Settings:
         identity_url="http://identity",
         licensing_url="http://licensing",
         registry_url="http://registry",
+        governance_url="http://governance",
     )
 
 
