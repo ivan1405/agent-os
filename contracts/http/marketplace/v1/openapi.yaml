@@ -20,7 +20,10 @@ info:
       unavailable answers `503` (fail closed).
     * Private instructions never reach the marketplace.
     * Tenants whose Core setting requires approval for `agent.list` can only list a version that
-      governance approved (see `publishListing`).
+      governance approved (see `publishListing`), and every launch checks that approval again
+      (see `launchListing`). Marketplace consumes `approval.decided.v1`: a `revoked` decision with
+      `action: agent.list` withdraws the listing that offers that version (and digest), with
+      `withdrawal_reason: approval_revoked`.
     * Errors use `Error` from `contracts/http/common/v1/components.yaml`.
 servers:
   - url: http://marketplace:8000
@@ -142,6 +145,12 @@ paths:
         denial answers `409` with the registry reason in `details[0].issue` (for example
         `version_withdrawn`, `no_published_version`, `agent_retired`). The hand-off authorizes,
         it does not run anything.
+
+        For tenants whose Core setting requires approval for `agent.list`, an allowed launch then
+        asks governance again for the exact version and digest the registry returned (same query as
+        `publishListing`): `allowed: false` (for example a revoked approval) answers `403`, governance
+        or Core unreachable answers `503`, both with the reason in `details[0].issue` (field
+        `approval`). Other tenants never call governance.
       parameters: [{$ref: "#/components/parameters/ListingId"}]
       requestBody:
         required: false
@@ -240,7 +249,7 @@ components:
         capabilities: {type: array, items: {type: string}}
     Listing:
       type: object
-      required: [id, tenant_id, agent_id, status, category, pinned_version, version, available, offered_version, agent, published_by, published_at, withdrawn_at]
+      required: [id, tenant_id, agent_id, status, category, pinned_version, version, available, offered_version, agent, published_by, published_at, withdrawn_at, withdrawal_reason]
       properties:
         id: {type: string, format: uuid}
         tenant_id: {type: string, format: uuid}
@@ -255,6 +264,7 @@ components:
         published_by: {type: string, format: uuid}
         published_at: {type: string, format: date-time}
         withdrawn_at: {type: [string, "null"], format: date-time}
+        withdrawal_reason: {enum: [manual, approval_revoked, null], description: "Why a withdrawn listing left discovery: its manager withdrew it, or governance revoked the `agent.list` approval of the version it offered."}
     ListingDetail:
       allOf:
         - $ref: "#/components/schemas/Listing"

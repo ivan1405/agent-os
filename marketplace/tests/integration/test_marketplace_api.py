@@ -15,7 +15,7 @@ from agentos_marketplace.adapters.repository import SqlUnitOfWork
 from agentos_marketplace.adapters.tables import event_inbox, metadata
 from agentos_marketplace.application.sync import RegistryEventHandler
 from tests.conftest import ADA, ALAN, CONTOSO, FABRIKAM, GRACE, LINUS, MAYA, NORTHWIND, OMAR, PAT
-from tests.fakes import FakeRegistry
+from tests.fakes import FakeRegistry, approval_event
 from tests.integration.conftest import FakeGovernance, eventually
 
 pytestmark = pytest.mark.integration
@@ -388,6 +388,7 @@ async def test_publish_withdraw_and_version_rules(
     withdrawn = await marketplace.post(f"{API}/listings/{listing['id']}/withdraw", headers=grace)
     assert withdrawn.status_code == 200 and withdrawn.json()["status"] == "withdrawn"
     assert withdrawn.json()["withdrawn_at"] is not None
+    assert withdrawn.json()["withdrawal_reason"] == "manual"
     again = await marketplace.post(f"{API}/listings/{listing['id']}/withdraw", headers=grace)
     assert again.status_code == 200 and again.json()["status"] == "withdrawn"
     assert names(await search(marketplace, alan)) == []
@@ -402,6 +403,7 @@ async def test_publish_withdraw_and_version_rules(
     assert republished.status_code == 200
     assert republished.json()["id"] == listing["id"]
     assert republished.json()["pinned_version"] is None
+    assert republished.json()["withdrawal_reason"] is None
     assert names(await search(marketplace, alan)) == ["Policy Helper"]
     agents = await listable(marketplace, alan)
     assert [item["listing"] for item in agents["items"] if item["name"] == "Policy Helper"] == [
@@ -467,6 +469,122 @@ async def test_listing_needs_governance_approval_only_where_core_requires_it(
     core = await marketplace.post(f"{API}/listings", json={**body, "version": 1}, headers=grace)
     assert core.status_code == 503
     assert core.json()["error"]["details"] == [{"field": "approval", "issue": "core_unavailable"}]
+
+
+async def test_launch_rechecks_the_listing_approval_where_core_requires_it(
+    marketplace: httpx.AsyncClient,
+    fake_registry: FakeRegistry,
+    fake_governance: FakeGovernance,
+    start_worker: Start,
+    as_user: UserHeaders,
+) -> None:
+    gated = fake_registry.register(NORTHWIND, GRACE, "Gated Agent")
+    published = fake_registry.publish(gated["id"])
+    open_agent = fake_registry.register(CONTOSO, OMAR, "Open Agent")
+    fake_registry.publish(open_agent["id"])
+    await start_worker()
+    grace = as_user(GRACE, NORTHWIND, "builder")
+    alan = as_user(ALAN, NORTHWIND, "viewer")
+    omar = as_user(OMAR, CONTOSO, "builder")
+    await eventually(lambda: listable(marketplace, grace), lambda b: len(b["items"]) == 1)
+    await eventually(lambda: listable(marketplace, omar), lambda b: len(b["items"]) == 1)
+    fake_governance.required = {str(NORTHWIND): ["agent.list"]}
+    listing = await list_agent(marketplace, grace, gated["id"])
+    open_listing = await list_agent(marketplace, omar, open_agent["id"])
+    launch = f"{API}/listings/{listing['id']}/launch"
+    query = {
+        "tenant_id": str(NORTHWIND),
+        "agent_id": gated["id"],
+        "agent_version": 1,
+        "action": "agent.list",
+        "scope": "general",
+        "digest": published["digest"],
+        "approval_id": None,
+    }
+
+    allowed = await marketplace.post(launch, headers=alan)
+    assert allowed.status_code == 200, allowed.text
+    assert (allowed.json()["version"], allowed.json()["digest"]) == (1, published["digest"])
+    assert fake_governance.queries == [query, query]
+
+    fake_governance.decision = {"allowed": False, "reason": "approval_revoked"}
+    revoked = await marketplace.post(launch, headers=alan)
+    assert revoked.status_code == 403
+    assert revoked.json()["error"]["details"] == [
+        {"field": "approval", "issue": "approval_revoked"}
+    ]
+
+    fake_governance.down = True
+    unreachable = await marketplace.post(launch, headers=alan)
+    assert unreachable.status_code == 503
+    assert unreachable.json()["error"]["details"] == [
+        {"field": "approval", "issue": "governance_unavailable"}
+    ]
+    ordinary = await marketplace.post(f"{API}/listings/{open_listing['id']}/launch", headers=omar)
+    assert ordinary.status_code == 200
+    assert len(fake_governance.queries) == 3
+
+
+async def test_revoked_listing_approval_withdraws_only_the_listing_it_covered(
+    marketplace: httpx.AsyncClient,
+    engine: AsyncEngine,
+    fake_registry: FakeRegistry,
+    fake_governance: FakeGovernance,
+    start_worker: Start,
+    publish_approval: Publish,
+    as_user: UserHeaders,
+) -> None:
+    agent = fake_registry.register(NORTHWIND, GRACE, "Revocable Agent")
+    first = fake_registry.publish(agent["id"])
+    second = fake_registry.publish(agent["id"])
+    other = fake_registry.register(NORTHWIND, GRACE, "Untouched Agent")
+    fake_registry.publish(other["id"])
+    await start_worker()
+    grace = as_user(GRACE, NORTHWIND, "builder")
+    alan = as_user(ALAN, NORTHWIND, "viewer")
+    await eventually(lambda: listable(marketplace, grace), lambda b: len(b["items"]) == 2)
+    fake_governance.required = {str(NORTHWIND): ["agent.list"]}
+    listing = await list_agent(marketplace, grace, agent["id"])
+    await list_agent(marketplace, grace, other["id"])
+    assert listing["pinned_version"] == 2
+
+    def revocation(**overrides: Any) -> EventEnvelope:
+        fields: dict[str, Any] = {"digest": second["digest"], **overrides}
+        return approval_event(NORTHWIND, agent["id"], 2, **fields)
+
+    for unrelated in (
+        revocation(action="agent.execute"),
+        revocation(action=None),
+        revocation(decision="approved"),
+        revocation(digest=first["digest"]),
+        approval_event(NORTHWIND, agent["id"], 1, digest=first["digest"]),
+        approval_event(CONTOSO, agent["id"], 2, digest=second["digest"]),
+    ):
+        await publish_approval(unrelated)
+    await publish_approval(revocation())
+
+    async def detail() -> dict[str, Any]:
+        response = await marketplace.get(f"{API}/listings/{listing['id']}", headers=grace)
+        assert response.status_code == 200, response.text
+        body: dict[str, Any] = response.json()
+        return body
+
+    withdrawn = await eventually(detail, lambda b: b["status"] == "withdrawn")
+    assert (withdrawn["withdrawal_reason"], withdrawn["available"]) == ("approval_revoked", False)
+    assert names(await search(marketplace, alan)) == ["Untouched Agent"]
+    async with engine.connect() as conn:
+        claimed = (await conn.execute(select(func.count()).select_from(event_inbox))).scalar_one()
+    assert claimed == 7
+    launch = await marketplace.post(f"{API}/listings/{listing['id']}/launch", headers=alan)
+    assert launch.status_code == 404
+
+    fake_governance.decision = {"allowed": False, "reason": "approval_revoked"}
+    relist = await marketplace.post(
+        f"{API}/listings", json={"agent_id": agent["id"], "category": "finance"}, headers=grace
+    )
+    assert relist.status_code == 403
+    manual = await marketplace.post(f"{API}/listings/{listing['id']}/withdraw", headers=grace)
+    assert manual.json()["withdrawal_reason"] == "approval_revoked"
 
 
 async def test_registry_outage_fails_closed_for_decisions_only(

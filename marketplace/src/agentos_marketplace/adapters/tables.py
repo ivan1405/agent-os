@@ -58,6 +58,7 @@ listings = Table(
     Column("updated_at", DateTime(timezone=True), nullable=False),
     Column("withdrawn_by", Uuid),
     Column("withdrawn_at", DateTime(timezone=True)),
+    Column("withdrawal_reason", String(32)),
     UniqueConstraint("tenant_id", "agent_id", name="uq_listings_tenant_agent"),
     Index("ix_listings_tenant_status", "tenant_id", "status"),
 )

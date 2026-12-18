@@ -51,6 +51,7 @@ def listing_out(listing: Listing, agent: AgentProjection, actor: Actor) -> dict[
         "published_by": listing.published_by,
         "published_at": listing.published_at,
         "withdrawn_at": listing.withdrawn_at,
+        "withdrawal_reason": listing.withdrawal_reason.value if listing.withdrawal_reason else None,
     }
 
 

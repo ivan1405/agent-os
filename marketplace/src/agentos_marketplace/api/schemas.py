@@ -63,6 +63,7 @@ class ListingOut(BaseModel):
     published_by: UUID
     published_at: datetime
     withdrawn_at: datetime | None
+    withdrawal_reason: Literal["manual", "approval_revoked"] | None
 
 
 class ListingDetailOut(ListingOut):
