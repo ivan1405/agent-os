@@ -1,0 +1,177 @@
+# Ingestion
+
+Optional module (`kind: optional`, Compose profile and entitlement `ingestion`). It imports
+local agent session logs from Claude Code and Codex, plus versioned normalized batches,
+into metadata-only records, and publishes `session.imported.v1` and `usage.recorded.v1`
+through a transactional outbox. FinOps and Observability read usage through the
+tenant-scoped export.
+
+- HTTP contract: [`contracts/http/ingestion/v1/openapi.yaml`](../contracts/http/ingestion/v1/openapi.yaml)
+- Events: [`session.imported`](../contracts/events/session.imported/v1/schema.json),
+  [`usage.recorded`](../contracts/events/usage.recorded/v1/schema.json)
+- Manifest: [`module.yaml`](module.yaml)
+
+## Processes
+
+| Command | Compose service | Role |
+| --- | --- | --- |
+| `agentos-ingestion migrate` | `ingestion-migrate` | Alembic upgrade, one shot |
+| `agentos-ingestion api` | `ingestion` | FastAPI on `0.0.0.0:8000`, `/health/live`, `/health/ready` (database) |
+| `agentos-ingestion worker` | `ingestion-worker` | Queues due polls, runs queued imports in order, relays the outbox to JetStream |
+
+## Sources and safety
+
+- **Default:** two built-in roots, `fixtures-claude-code` and `fixtures-codex`, hold the
+  original synthetic files under [`fixtures/`](fixtures). Every tenant may bind them;
+  their usage is flagged `simulated: true`. `AGENTOS_INGESTION_FIXTURES=off` hides them.
+- **Real data is opt-in:** an operator lists approved roots in `AGENTOS_INGESTION_ROOTS`
+  (JSON: `name`, `kind`, absolute container `path`, optional `tenants` allow-list) and
+  mounts them read-only. [`compose.sources.example.yaml`](compose.sources.example.yaml)
+  shows the overlay. Users can only bind a source to a root the operator approved for
+  their tenant; raw paths never appear in the API.
+- A root may not be `/`, a system directory, the home directory or an ancestor of it.
+  Symlinks are followed only when the target stays inside the root; files are opened with
+  `O_NOFOLLOW` and their inode is checked again after opening.
+- Limits (environment): `AGENTOS_INGESTION_MAX_FILE_BYTES` (256 MiB, larger files are
+  skipped with `file_too_large`), `AGENTOS_INGESTION_MAX_RECORD_BYTES` (8 MiB, larger
+  lines are quarantined as `record_too_large`), `AGENTOS_INGESTION_MAX_FILES` (10 000 per
+  source), `AGENTOS_INGESTION_MAX_DEPTH` (6). Normalized batches are limited to 8 MiB.
+
+## Behavior specification
+
+This is an independent specification. AgentsView was used only as a behavioral reference
+(its public documentation, in particular
+[`docs/internal/session-format-sources.md`](https://github.com/kenn-io/agentsview/blob/main/docs/internal/session-format-sources.md),
+and the README at <https://github.com/kenn-io/agentsview>). No AgentsView source, tests,
+schemas or sample data were copied, translated or ported; the fixtures here are original.
+
+### Connector interface
+
+Each tool adapter implements `discover(root)`, `read(handle, offset, line_no, stop)`,
+`normalize(row, state, context)` and `checkpoint(state)`
+([`application/ports.py`](src/agentos_ingestion/application/ports.py)). Adapters return
+metadata only: session ids, record ids, roles, timestamps, model, tool names and token
+counts. They never return message text, tool arguments or tool output.
+
+### Claude Code (`kind: claude_code`)
+
+- Files: `*.jsonl` below the root (Claude Code keeps one file per session under
+  `projects/<encoded project directory>/`). The first directory below the root is the
+  project; it is stored only as a keyed hash with a redacted label.
+- Rows with `type` `user` or `assistant` become records; `message.content` blocks of type
+  `tool_use` / `tool_result` set the role `tool_call` / `tool_result` and keep only the
+  tool name. Other types (`summary`, `system`, `file-history-snapshot`, unknown ones) are
+  skipped.
+- Usage comes from `message.usage` on assistant rows: `input_tokens` is uncached input,
+  `cache_read_input_tokens` cache read, `cache_creation_input_tokens` cache write,
+  `output_tokens` output. The usage id is the API message id (`message.id`), so the
+  several rows Claude Code writes while one response streams collapse into one usage
+  record that keeps the largest output count (`reconciliation: max_snapshot`). Rows with
+  model `<synthetic>` (local error replies) are records but not usage.
+
+### Codex (`kind: codex`)
+
+- Files: `rollout-*.jsonl` below the root (Codex keeps `sessions/YYYY/MM/DD/` and
+  `archived_sessions/`). The session id comes from `session_meta.payload.id`, else from
+  the file name.
+- `session_meta` sets session, provider and project (from `cwd`, hashed); `turn_context`
+  sets the current model. `response_item` `message`, `function_call`,
+  `custom_tool_call`, `local_shell_call` and their outputs become records. `reasoning`,
+  `compacted` and other event messages are skipped.
+- `event_msg` `token_count` carries `info.total_token_usage` (cumulative) and usually
+  `info.last_token_usage` (this call). The call's usage is `last_token_usage`; without it
+  the delta between consecutive totals is used (`cumulative_delta`), and a total smaller
+  than the previous one starts a new baseline (`cumulative_reset`). A repeated identical
+  total (Codex re-emits it) is a duplicate: the usage id hashes the complete cumulative
+  object. `input_tokens` includes cached input, so uncached input is
+  `input_tokens - cached_input_tokens`; Codex reports no cache writes, so cache write is
+  0, and `reasoning_output_tokens` is reasoning.
+
+### Tokens and money
+
+- Categories: `input_uncached`, `cache_read`, `cache_write`, `output`, optional
+  `reasoning`. A counter the tool did not report stays `null` (missing is not zero);
+  such usage is exported with `confirmed: false` and `missing_categories`, and is not
+  published as `usage.recorded.v1`, whose schema requires the four categories.
+- Imported usage is unpriced: `pricing.status: unpriced`, `estimated_cost: null`.
+  FinOps prices it. Money, when present, is a decimal string.
+
+### Identity, checkpoints and duplicates
+
+- Record ids hash `(tool kind, session, tool record id)`; usage ids hash
+  `(tenant, tool kind, scope, invocation)`. Both are tenant-scoped and stable across
+  reimports, overlapping files, rotated copies and restarts, so the same call is never
+  counted twice.
+- Each file has a checkpoint: source, root-relative path, generation, byte offset, line
+  number, size, mtime, inode, device, a digest of the first 4 KiB and the parser state
+  (Codex cumulative baseline). A run reads only complete lines after the offset.
+- A partial final line is left unread and reported as `pending_bytes`; the next run reads
+  it once it ends with a newline.
+- A new inode or a changed head digest is a rotation; a file shorter than its checkpoint
+  is a truncation. Both start a new generation at offset 0; stable ids turn rows already
+  imported into duplicates.
+- Records, usage, quarantine rows, the checkpoint and the outbox events of each chunk
+  (1 000 lines) are written in one transaction, so a crash resumes at the last committed
+  line with nothing lost or doubled.
+- Usage stays open while a streaming response can still grow: the last usage of a file is
+  settled once the file has not changed for `AGENTOS_INGESTION_SETTLE_SECONDS` (30 s).
+  Settling assigns the per-tenant export `sequence` and publishes `usage.recorded.v1`.
+
+### Malformed rows
+
+Invalid JSON, non-object rows, invalid encodings, oversized rows, unparsable timestamps
+and invalid counters are quarantined with a code, a fixed explanation, the line number,
+byte offset, size and a 16-hex SHA-256 prefix of the row; the row itself is never stored.
+The import continues with the next row. Unknown record types and unknown fields are
+skipped (schema drift does not fail an import).
+
+### Sources, runs and mapping
+
+- Import modes: `incremental`, `rescan` (re-reads from offset 0; everything known counts as
+  duplicate), `retry`, and `poll` (queued by the worker when `poll_interval_seconds`
+  elapsed). One queued or running run per source.
+- Source status: state, last sync, totals of accepted / duplicate / skipped / failed rows,
+  tracked files, pending bytes, quarantined rows and an actionable error with a suggested
+  action. Run counts are per row; `usage_recorded` counts new unique usage records.
+- Owners map a project or a whole source to a registry agent id. Imported sessions stay
+  distinct from native registry agents; unmapped sessions and usage remain visible to
+  every role allowed to read them (`mapped=false` filter).
+
+### Usage export
+
+`GET /api/v1/ingestion/usage` (users) and `GET /internal/v1/tenants/{tenant_id}/usage`
+(service tokens of `finops` and `observability`; the tenant's licence is re-checked) page
+through usage by `sequence`. The first page fixes a snapshot `boundary`; cursors are
+HMAC-signed, bound to tenant, listing and filters, and keep the boundary, so pages are
+stable while imports continue. `since_boundary` returns only usage settled after an
+earlier boundary, for incremental backfill. `occurred_from` / `occurred_to` filter
+history.
+
+## Privacy
+
+Stored and emitted data is metadata only. Prompts, model outputs, tool arguments, tool
+output, secrets and raw file paths never reach the database (apart from root-relative
+file names in checkpoints), events, API responses or logs. Integration tests plant
+sentinel strings in every content field and fail if any appears.
+
+## Development
+
+```bash
+uv sync
+uv run ruff format --check . && uv run ruff check . && uv run mypy src && uv run pytest
+```
+
+Integration tests use real PostgreSQL 17 and NATS 2.11: set `AGENTOS_TEST_DATABASE_URL`
+(a role that may create databases) or let them start throwaway `postgres:17-alpine` and
+`nats:2.11-alpine` containers on random loopback ports.
+
+In the stack: `make catalog`, add `- ingestion/compose.yaml` to the root `include`
+locally, then `make up PROFILES=ingestion`.
+
+## Known gaps
+
+- Claude Code subagent files and Codex `archived_sessions` are discovered like any other
+  matching file; there is no separate subagent relationship yet.
+- `usage.recorded.v1` is published only for usage with all four categories; partial usage
+  is exported but not evented.
+- Imported usage is not priced here.

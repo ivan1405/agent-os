@@ -534,8 +534,10 @@ components:
       description: |
         Row outcomes. `accepted`: produced at least one new normalized record.
         `duplicate`: every record it produced already existed (reimport,
-        overlapping file, rotation). `skipped`: well formed but carries nothing
-        to import (unknown record type, empty line). `failed`: quarantined.
+        overlapping file, rotation). `skipped`: well formed but carries no
+        record or usage of its own (session metadata lines and batch session
+        entries, which only update session metadata; unknown record types;
+        empty lines). `failed`: quarantined.
       required: [accepted, duplicate, skipped, failed]
       properties:
         accepted: {type: integer, minimum: 0}
@@ -549,7 +551,7 @@ components:
       properties:
         code:
           type: string
-          enum: [root_unavailable, root_not_authorized, file_too_large, file_unreadable, link_outside_root, too_many_files, not_licensed, internal_error]
+          enum: [root_unavailable, root_not_authorized, file_too_large, file_unreadable, link_outside_root, too_many_files, not_licensed, licensing_unavailable, internal_error]
         message: {type: string, description: Fixed English text without paths or content.}
         action:
           type: string
@@ -666,7 +668,7 @@ components:
         size_bytes: {type: integer, minimum: 0}
         code:
           type: string
-          enum: [invalid_json, not_an_object, record_too_large, invalid_encoding, invalid_timestamp, invalid_usage, missing_identity, invalid_item]
+          enum: [invalid_json, not_an_object, record_too_large, invalid_encoding, invalid_timestamp, invalid_usage, missing_identity, invalid_item, unsupported_shape]
         detail: {type: string, description: Fixed English explanation for the code.}
         digest: {type: string, pattern: "^[0-9a-f]{16}$", description: SHA-256 prefix of the raw row, for matching with local tools.}
         first_seen_at: {type: string, format: date-time}

@@ -1,0 +1,59 @@
+schema_version: 1
+id: ingestion
+name: Ingestion
+kind: optional
+profile: ingestion
+version: 0.1.0
+description: Imports Claude Code and Codex sessions and normalized batches as metadata-only records, owns imported usage and exports it to FinOps.
+service:
+  host: ingestion
+  port: 8000
+  health: /health/ready
+  database: true
+  worker: true
+routes:
+  - prefix: /api/v1/ingestion
+dependencies:
+  # identity (JWKS, service tokens) and licensing (entitlements) are required at runtime;
+  # they are listed here once their manifests exist on integration (see README, contract requests).
+  required: []
+  optional: []
+entitlement: ingestion
+actions:
+  - id: ingestion.sources.read
+    description: View approved roots, sources, import runs, status and quarantined row diagnostics.
+    min_role: viewer
+    licensed: true
+  - id: ingestion.sources.manage
+    description: Bind an approved root or batch source to the tenant, rename, enable or disable it.
+    min_role: admin
+    licensed: true
+  - id: ingestion.imports.run
+    description: Queue a manual import, rescan or retry.
+    min_role: builder
+    licensed: true
+  - id: ingestion.sessions.read
+    description: View imported sessions and projects, mapped and unmapped.
+    min_role: viewer
+    licensed: true
+  - id: ingestion.mappings.manage
+    description: Map a source or project to a registry agent and set project aliases.
+    min_role: admin
+    licensed: true
+  - id: ingestion.batches.submit
+    description: Submit a normalized batch to a batch source.
+    min_role: builder
+    licensed: true
+  - id: ingestion.usage.export
+    description: Export imported usage records for the active tenant.
+    min_role: viewer
+    licensed: true
+events:
+  publishes:
+    - session.imported.v1
+    - usage.recorded.v1
+  consumes: []
+ui:
+  feature: ingestion
+  label: Ingestion
+  group: Operate
