@@ -38,7 +38,7 @@ def build_app(
         summary="Plans, tenant module grants, entitlement decisions and the license audit.",
         docs_url=None,
         redoc_url=None,
-        openapi_url=None,
+        openapi_url="/openapi.json",
         lifespan=lifespan,
     )
     app.add_middleware(CorrelationIdMiddleware)

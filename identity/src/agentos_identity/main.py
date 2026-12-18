@@ -40,7 +40,7 @@ def build_app(
         summary="Users, tenants, memberships, sessions, service tokens and signing keys.",
         docs_url=None,
         redoc_url=None,
-        openapi_url=None,
+        openapi_url="/openapi.json",
         lifespan=lifespan,
     )
     app.add_middleware(CorrelationIdMiddleware)

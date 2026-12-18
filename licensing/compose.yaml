@@ -34,7 +34,11 @@ services:
       licensing-migrate: {condition: service_completed_successfully}
       nats-provision: {condition: service_completed_successfully}
     healthcheck:
-      test: ["CMD", "agentos-licensing", "healthcheck"]
+      test:
+        - CMD
+        - python
+        - -c
+        - "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=3).status == 200 else 1)"
       interval: 5s
       timeout: 3s
       retries: 30
