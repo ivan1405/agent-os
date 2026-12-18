@@ -9,13 +9,13 @@ from jsonschema import Draft202012Validator, FormatChecker
 from referencing import Registry
 from referencing.jsonschema import DRAFT202012
 
-from agentos_marketplace.application.sync import CONSUMED_EVENTS
+from agentos_marketplace.application.events import CONSUMED_EVENTS, REGISTRY_EVENTS
 from agentos_marketplace.config import Settings
 from agentos_marketplace.domain.projection import from_registry
 from agentos_marketplace.main import create_app
 from tests.conftest import ALAN, CONTOSO, GRACE, NORTHWIND
 from tests.events import validate_event
-from tests.fakes import FakeRegistry
+from tests.fakes import FakeRegistry, approval_event
 
 ROOT = Path(__file__).resolve().parents[3]
 CONTRACT = ROOT / "contracts/http/marketplace/v1/openapi.yaml"
@@ -116,7 +116,18 @@ def test_fake_registry_events_match_the_event_schemas(fake: FakeRegistry) -> Non
     ]
     for event in events:
         validate_event(json.loads(event.encode()))
-    assert {event.ref for event in events} == set(CONSUMED_EVENTS)
+    assert {event.ref for event in events} == set(REGISTRY_EVENTS)
+
+
+def test_approval_events_used_in_tests_match_the_governance_schema() -> None:
+    agent_id = "0b1d5a4e-7c2f-4e8a-9d36-5f4e3c2b1a09"
+    events = [
+        approval_event(NORTHWIND, agent_id, 2, digest="sha256:" + "a" * 64),
+        approval_event(NORTHWIND, agent_id, 1, digest=None, decision="approved", action=None),
+    ]
+    for event in events:
+        validate_event(json.loads(event.encode()))
+    assert "action" not in events[1].data
 
 
 def test_projection_keeps_only_public_registry_fields(fake: FakeRegistry) -> None:

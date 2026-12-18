@@ -21,7 +21,11 @@ from sqlalchemy import create_engine, make_url, text
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from agentos_marketplace.adapters.registry_client import RegistryClient
-from agentos_marketplace.application.sync import CONSUMED_EVENTS
+from agentos_marketplace.application.events import (
+    APPROVAL_DECIDED,
+    CONSUMED_EVENTS,
+    REGISTRY_EVENTS,
+)
 from agentos_marketplace.cli import migrate
 from agentos_marketplace.config import Settings
 from agentos_marketplace.main import create_app
@@ -75,7 +79,8 @@ def nats_url(tmp_path_factory: pytest.TempPathFactory) -> Iterator[str]:
     if shutil.which("docker") is None:
         pytest.skip("docker is required for broker integration tests")
     users = [
-        BrokerUser("registry", "registry-test", publishes=list(CONSUMED_EVENTS)),
+        BrokerUser("registry", "registry-test", publishes=list(REGISTRY_EVENTS)),
+        BrokerUser("governance", "governance-test", publishes=[APPROVAL_DECIDED]),
         BrokerUser("marketplace", "marketplace-test", consumes=list(CONSUMED_EVENTS)),
     ]
     config = tmp_path_factory.mktemp("nats") / "nats.json"
@@ -272,6 +277,21 @@ async def publish_event(
 ) -> AsyncIterator[Callable[[EventEnvelope], Awaitable[None]]]:
     broker = await JetStreamBroker.connect(
         fresh_stream, service_id="registry", user="registry", password="registry-test"
+    )
+
+    async def publish(envelope: EventEnvelope) -> None:
+        assert await broker.publish(envelope) is True
+
+    yield publish
+    await broker.close()
+
+
+@pytest.fixture
+async def publish_approval(
+    fresh_stream: str,
+) -> AsyncIterator[Callable[[EventEnvelope], Awaitable[None]]]:
+    broker = await JetStreamBroker.connect(
+        fresh_stream, service_id="governance", user="governance", password="governance-test"
     )
 
     async def publish(envelope: EventEnvelope) -> None:
