@@ -10,6 +10,10 @@ ADA = "a1000000-0000-4000-8000-000000000001"
 OMAR = "b2000000-0000-4000-8000-000000000002"
 
 
+def code(response: httpx.Response) -> tuple[int, str]:
+    return response.status_code, response.json()["error"]["code"]
+
+
 async def headers_for(client: httpx.AsyncClient, email: str) -> dict[str, str]:
     session = await login(client, email)
     client.cookies.clear()
@@ -83,6 +87,42 @@ async def test_role_changes_stay_inside_the_tenant(client: httpx.AsyncClient) ->
         f"/api/v1/identity/members/{GRACE}", json={"role": "builder"}, headers=ada
     )
     assert restored.json()["role"] == "builder"
+
+
+async def test_a_demoted_admin_loses_admin_writes_before_the_token_expires(
+    client: httpx.AsyncClient,
+) -> None:
+    ada = await headers_for(client, "ada@northwind.example")
+    promoted = await client.put(
+        f"/api/v1/identity/members/{GRACE}", json={"role": "admin"}, headers=ada
+    )
+    grace = await headers_for(client, "grace@northwind.example")
+    demoted = await client.put(
+        f"/api/v1/identity/members/{ADA}", json={"role": "builder"}, headers=grace
+    )
+
+    restore_self = await client.put(
+        f"/api/v1/identity/members/{ADA}", json={"role": "admin"}, headers=ada
+    )
+    approvals = await client.put(
+        "/api/v1/tenants/current/approval-requirements",
+        json={"required_actions": ["agent.list"]},
+        headers=ada,
+    )
+    restored = await client.put(
+        f"/api/v1/identity/members/{ADA}", json={"role": "admin"}, headers=grace
+    )
+    stepped_down = await client.put(
+        f"/api/v1/identity/members/{GRACE}", json={"role": "builder"}, headers=grace
+    )
+
+    assert [response.status_code for response in (promoted, demoted, restored, stepped_down)] == [
+        200,
+        200,
+        200,
+        200,
+    ]
+    assert [code(restore_self), code(approvals)] == [(403, "forbidden"), (403, "forbidden")]
 
 
 async def test_last_admin_cannot_be_demoted(client: httpx.AsyncClient) -> None:
