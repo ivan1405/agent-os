@@ -356,7 +356,12 @@ class BackfillIn(BaseModel):
 
 class BackfillSourceOut(_Out):
     source: str
-    status: Literal["pending", "completed", "incomplete", "unavailable", "cancelled"]
+    status: Literal[
+        "pending", "completed", "incomplete", "unavailable", "not_licensed", "cancelled"
+    ] = Field(
+        description="not_licensed: the source answered 403 module_not_licensed for this tenant; "
+        "it does not keep the backfill from completing"
+    )
     pages: int
     records: int
     inserted: int

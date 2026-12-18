@@ -1,0 +1,6 @@
+# Test overlay: the system test suites add it automatically (tests/src/agentos_tests/compose.py).
+# Each isolated project gets its own loopback port so stacks can run side by side.
+services:
+  api-gateway:
+    ports: !override
+      - "127.0.0.1:${AGENTOS_HTTP_PORT:?set by the test runner}:8000"

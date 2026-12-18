@@ -385,7 +385,7 @@ paths:
           description: The run succeeded; `output` is its final text.
           content:
             application/json:
-              schema: {$ref: '#/components/schemas/Execution'}
+              schema: {$ref: '#/components/schemas/ExecutionResult'}
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
@@ -495,7 +495,7 @@ components:
         agent_version: {type: integer, minimum: 1, description: Exact version. There is no "latest".}
         input: {type: object}
         purpose: {type: string, enum: [evaluation]}
-    Execution:
+    ExecutionResult:
       type: object
       description: Every `Run` field, except that `output` is the final text.
       required: [id, agent_id, agent_version, status, mode, execution, usage, output]

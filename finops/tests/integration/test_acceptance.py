@@ -390,3 +390,56 @@ async def test_incremental_backfill_reads_only_usage_recorded_after_the_last_bou
     assert (full["mode"], sources(full)[0]) == ("full", ("ingestion", None, "2", 2, 0))
     summary = await december_summary(api, headers())
     assert [cost["total"] for cost in summary["totals"]["costs"]] == ["0.008"]
+
+
+async def test_a_source_the_tenant_is_not_licensed_for_does_not_make_the_backfill_partial(
+    api: httpx.AsyncClient,
+    engine: AsyncEngine,
+    gate: EntitlementGate,
+    headers: Callable[..., dict[str, str]],
+    licensing: FakeLicensing,
+    clock: list[datetime],
+) -> None:
+    consumer = UsageConsumer(engine, gate, lambda: clock[0])
+    assert await consumer.handle(usage_event(producer="ingestion")) == "skipped"
+    licensing.statuses[TENANT_A] = "active"
+    await create_price(api, headers())
+    ingestion = FakeExport("ingestion", {TENANT_A: [usage_data()]})
+    runtime = FakeExport("runtime", not_licensed=True)
+    runner = BackfillRunner(engine, gate, [ingestion, runtime], lambda: clock[0])
+
+    async def backfill() -> dict[str, Any]:
+        body = {**BACKFILL_WINDOW, "mode": "full"}
+        response = await api.post("/api/v1/finops/backfills", headers=headers(), json=body)
+        assert response.status_code == 202, response.text
+        assert await runner.run_pending() == 1
+        return await get_json(api, f"/backfills/{response.json()['id']}", headers())
+
+    def sources(job: dict[str, Any]) -> list[tuple[Any, ...]]:
+        return [
+            (s["source"], s["status"], s["error"], s["coverage_reasons"]) for s in job["sources"]
+        ]
+
+    job = await backfill()
+    assert (job["status"], job["error_code"], job["inserted"]) == ("completed", None, 1)
+    assert sources(job) == [
+        ("ingestion", "completed", None, []),
+        ("runtime", "not_licensed", "module_not_licensed", ["source_not_licensed:runtime"]),
+    ]
+    summary = await december_summary(api, headers())
+    assert summary["freshness"]["skipped_days_pending"] == 0
+    assert [cost["total"] for cost in summary["totals"]["costs"]] == ["0.004"]
+
+    runtime.not_licensed, runtime.fail = False, "http_503"
+    outage = await backfill()
+    assert (outage["status"], outage["error_code"], outage["duplicates"]) == (
+        "partial",
+        "incomplete_coverage",
+        1,
+    )
+    assert sources(outage)[1] == ("runtime", "unavailable", "http_503", [])
+
+    ingestion.not_licensed, runtime.not_licensed = True, True
+    nothing = await backfill()
+    assert (nothing["status"], nothing["error_code"], nothing["inserted"]) == ("completed", None, 0)
+    assert [s["status"] for s in nothing["sources"]] == ["not_licensed", "not_licensed"]
