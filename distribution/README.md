@@ -78,7 +78,7 @@ then `make up PROFILES=distribution`.
 | `AGENTOS_DISTRIBUTION_LOCAL_CREDENTIALS` | `true` outside production | Local test credentials |
 | `AGENTOS_DISTRIBUTION_PUBLIC_MCP_URL` | `http://localhost:8080/mcp/v1` | URL shown to administrators |
 | `AGENTOS_DISTRIBUTION_LOCAL_MCP_URL` | `http://127.0.0.1:8000/mcp/v1` | Target of local connection tests |
-| `AGENTOS_DISTRIBUTION_ALLOWED_HOSTS` | `127.0.0.1:*,localhost:*,[::1]:*,distribution:*,api-gateway:*` | MCP DNS-rebinding allow-list; add public or tunnel hosts |
+| `AGENTOS_DISTRIBUTION_ALLOWED_HOSTS` | `127.0.0.1:*,localhost:*,[::1]:*,distribution:*,api-gateway:*` | MCP DNS-rebinding allow-list; add public or tunnel hosts (`host:*` also admits the bare host) |
 | `AGENTOS_DISTRIBUTION_EVENTS` | `true` | Consume `approval.decided.v1` |
 
 The common variables (`AGENTOS_ENV`, database, NATS, identity, licensing, secrets) follow
