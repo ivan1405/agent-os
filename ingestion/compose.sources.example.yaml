@@ -1,0 +1,33 @@
+# Opt-in real session sources. Synthetic fixtures stay the default; nothing on the host is
+# read unless you copy this file to compose.sources.yaml, point the variables at the exact
+# tool directories, and start with it:
+#
+#   AGENTOS_CLAUDE_PROJECTS=/path/to/.claude/projects \
+#   AGENTOS_CODEX_SESSIONS=/path/to/.codex/sessions \
+#   AGENTOS_SOURCE_TENANT=<tenant uuid> \
+#   docker compose -f compose.yaml -f ingestion/compose.sources.yaml --profile ingestion up -d
+#
+# Rules the service enforces: mounts are read-only; a root may not be the home directory,
+# an ancestor of it or a system directory; links that leave the root are skipped; files and
+# records above the configured limits are skipped or quarantined. Mount only the tool
+# directories, never a whole home directory.
+x-sources: &sources
+  environment:
+    AGENTOS_INGESTION_ROOTS: >-
+      [{"name":"claude-code","kind":"claude_code","path":"/sources/claude-code","tenants":["${AGENTOS_SOURCE_TENANT:?set AGENTOS_SOURCE_TENANT}"]},
+       {"name":"codex","kind":"codex","path":"/sources/codex","tenants":["${AGENTOS_SOURCE_TENANT:?set AGENTOS_SOURCE_TENANT}"]}]
+  volumes:
+    - type: bind
+      source: ${AGENTOS_CLAUDE_PROJECTS:?set AGENTOS_CLAUDE_PROJECTS}
+      target: /sources/claude-code
+      read_only: true
+      bind: {create_host_path: false}
+    - type: bind
+      source: ${AGENTOS_CODEX_SESSIONS:?set AGENTOS_CODEX_SESSIONS}
+      target: /sources/codex
+      read_only: true
+      bind: {create_host_path: false}
+
+services:
+  ingestion: *sources
+  ingestion-worker: *sources
