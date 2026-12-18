@@ -6,7 +6,7 @@ Operations on modules whose contracts are not on integration yet use the operati
 
 import uuid
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from decimal import Decimal
 from typing import Any
 
@@ -152,6 +152,68 @@ def licensed(operator: Client, tenant: str, module: str) -> Iterator[dict[str, A
     finally:
         if activated:
             revoke(operator, body["id"])
+
+
+POLICY_FIELDS = ("name", "require_passing_evaluation", "evaluation_suite_id", "enabled")
+
+
+@contextmanager
+def policy_in_force(admin: Client, body: dict[str, Any]) -> Iterator[dict[str, Any]]:
+    """Governance keeps one policy per action and scope: create it, or update the one a previous
+    run left, and afterwards restore what was there before (or disable the one created)."""
+    created = admin.call("governance", "createPolicy", json=body)
+    previous: dict[str, Any] | None = None
+    if created.status_code == 409:
+        scope = body.get("scope", "*")
+        existing = next(
+            item
+            for item in _policies(admin)
+            if (item["action"], item["scope"]) == (body["action"], scope)
+        )
+        previous = {key: existing[key] for key in POLICY_FIELDS}
+        current = expect(
+            admin.call(
+                "governance",
+                "updatePolicy",
+                path={"policy_id": existing["id"]},
+                json={key: body.get(key, existing[key]) for key in POLICY_FIELDS},
+            ),
+            200,
+        )
+    else:
+        current = expect(created, 201)
+    try:
+        yield current
+    finally:
+        restore = previous or {**{key: current[key] for key in POLICY_FIELDS}, "enabled": False}
+        expect(
+            admin.call(
+                "governance", "updatePolicy", path={"policy_id": current["id"]}, json=restore
+            ),
+            200,
+        )
+
+
+def _policies(admin: Client) -> Iterator[dict[str, Any]]:
+    cursor = None
+    while True:
+        page = expect(
+            admin.call("governance", "listPolicies", params={"cursor": cursor} if cursor else None),
+            200,
+        )
+        yield from page["items"]
+        cursor = page["next_cursor"]
+        if not cursor:
+            return
+
+
+@contextmanager
+def licensed_modules(operator: Client, tenant: str, *modules: str) -> Iterator[None]:
+    """Every module in `modules` is licensed for the tenant inside the block (see `licensed`)."""
+    with ExitStack() as stack:
+        for module in modules:
+            stack.enter_context(licensed(operator, tenant, module))
+        yield
 
 
 @contextmanager
