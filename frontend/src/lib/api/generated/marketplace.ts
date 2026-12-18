@@ -82,6 +82,12 @@ export interface paths {
          *     denial answers `409` with the registry reason in `details[0].issue` (for example
          *     `version_withdrawn`, `no_published_version`, `agent_retired`). The hand-off authorizes,
          *     it does not run anything.
+         *
+         *     For tenants whose Core setting requires approval for `agent.list`, an allowed launch then
+         *     asks governance again for the exact version and digest the registry returned (same query as
+         *     `publishListing`): `allowed: false` (for example a revoked approval) answers `403`, governance
+         *     or Core unreachable answers `503`, both with the reason in `details[0].issue` (field
+         *     `approval`). Other tenants never call governance.
          */
         post: operations["launchListing"];
         delete?: never;
@@ -226,6 +232,11 @@ export interface components {
             tenant_id: string;
             /** @description Number of the version offered to this caller right now (the pinned or latest published one); null when none is launchable. */
             version: number | null;
+            /**
+             * @description Why a withdrawn listing left discovery: its manager withdrew it, or governance revoked the `agent.list` approval of the version it offered.
+             * @enum {unknown}
+             */
+            withdrawal_reason: "manual" | "approval_revoked" | null;
             /** Format: date-time */
             withdrawn_at: string | null;
         };
