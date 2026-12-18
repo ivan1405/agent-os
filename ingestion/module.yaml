@@ -15,7 +15,7 @@ routes:
   - prefix: /api/v1/ingestion
 dependencies:
   # identity (JWKS, service tokens) and licensing (entitlements) are required at runtime;
-  # they are listed here once their manifests exist on integration (see README, contract requests).
+  # they are listed here once their manifests exist on integration (README "Contract requests").
   required: []
   optional: []
 entitlement: ingestion

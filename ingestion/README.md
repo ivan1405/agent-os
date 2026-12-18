@@ -175,3 +175,16 @@ locally, then `make up PROFILES=ingestion`.
 - `usage.recorded.v1` is published only for usage with all four categories; partial usage
   is exported but not evented.
 - Imported usage is not priced here.
+
+## Contract requests (lead-owned paths)
+
+1. Root `compose.yaml`: include `ingestion/compose.yaml`; regenerate
+   `contracts/modules/catalog.json` with `make catalog`.
+2. Real sources: add `compose.sources.yaml` to the root `.gitignore` and a documented way
+   to start with `-f ingestion/compose.sources.yaml` (for example `make up SOURCES=1`).
+3. `module.yaml` `dependencies.required`: list `identity` and `licensing` once their
+   manifests are on `integration` (the catalog check rejects unknown ids today).
+4. `packages/messaging` outbox: an optional `tenant_id` column so outbox rows are
+   tenant-indexed like every other table (tenancy is carried in the envelope today).
+5. `usage.recorded.v1`: a way to publish usage with missing categories (nullable
+   categories plus `missing_categories`); until then such usage is export-only.
