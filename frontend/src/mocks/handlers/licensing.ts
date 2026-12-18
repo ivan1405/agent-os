@@ -126,16 +126,11 @@ export const licensingHandlers = [
     if (body.valid_until && body.valid_from && body.valid_until <= body.valid_from)
       problems.push({ field: "valid_until", issue: "Must be after the start date." });
     if (problems.length) return invalid(problems);
-    if (
-      db.grants.some(
-        (g) =>
-          g.tenant_id === body.tenant_id && g.entitlement === body.module && g.status === "active",
-      )
-    )
+    if (db.grants.some((g) => g.tenant_id === body.tenant_id && g.entitlement === body.module))
       return errorResponse(
         409,
         "conflict",
-        "This tenant already has an active grant for that module.",
+        "This tenant already has a grant for this module; change or reactivate it.",
       );
     const at = now();
     const grant: MockGrant = {
