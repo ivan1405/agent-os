@@ -44,25 +44,56 @@ const NEEDED_MODULES = [
   "distribution",
 ];
 
-/** Reactivates Northwind licences that earlier runs or other suites left suspended, revoked or expired. */
+/**
+ * Licenses every needed module for Northwind, whatever earlier runs or other suites left behind:
+ * grants modules that have no licence yet, then reactivates suspended, revoked or expired ones.
+ */
 test.beforeAll(async ({ browser }) => {
   const operator = await signIn(browser, OPERATOR);
   await operator.goto("/admin/modules");
   await selectContaining(operator.getByRole("combobox", { name: /^Tenant/ }), "Northwind");
   const grants = operator.getByRole("region", { name: "Licences" }).last();
-  await expect(grants.getByRole("row").nth(1)).toBeVisible();
-  const inactive = await grants.getByRole("button", { name: /^Reactivate / }).allTextContents();
-  for (const module of new Set(inactive.map((t) => t.replace(/^Reactivate/, "").trim()))) {
-    const rows = grants.getByRole("row").filter({ hasText: module });
-    if ((await rows.filter({ hasText: /\bActive\b/ }).count()) > 0) continue;
-    await grants
-      .getByRole("button", { name: `Reactivate ${module}` })
-      .first()
-      .click();
-    const dialog = operator.getByRole("dialog", { name: `Reactivate ${module}?` });
+  await expect(
+    grants
+      .getByRole("row")
+      .nth(1)
+      .or(grants.getByText("No licences", { exact: true })),
+  ).toBeVisible();
+  const rowFor = (name: string) =>
+    grants.getByRole("row").filter({ has: operator.getByRole("cell", { name, exact: true }) });
+
+  await operator.getByRole("button", { name: "Grant licence" }).click();
+  let dialog = operator.getByRole("dialog", { name: "Grant licence" });
+  const optionList = dialog.getByLabel(/^Module/).locator("option");
+  const options: { id: string; name: string }[] = [];
+  for (let i = 0; i < (await optionList.count()); i++) {
+    const option = optionList.nth(i);
+    options.push({
+      id: (await option.getAttribute("value")) ?? "",
+      name: ((await option.textContent()) ?? "").trim(),
+    });
+  }
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  const licensable = options.filter((o) => NEEDED_MODULES.includes(o.id));
+  for (const { id, name } of licensable) {
+    if ((await rowFor(name).count()) > 0) continue;
+    await operator.getByRole("button", { name: "Grant licence" }).click();
+    dialog = operator.getByRole("dialog", { name: "Grant licence" });
+    await dialog.getByLabel(/^Module/).selectOption(id);
     await dialog.getByLabel(/^Reason/).fill("Workflow suite precondition.");
-    await dialog.getByRole("button", { name: "Reactivate licence" }).click();
-    await expect(operator.getByText(`${module} reactivated.`)).toBeVisible();
+    await dialog.getByRole("button", { name: "Grant", exact: true }).click();
+    await expect(operator.getByText(`${name} granted.`)).toBeVisible();
+    await expect(rowFor(name)).toHaveCount(1);
+  }
+
+  for (const { name } of licensable) {
+    const reactivate = rowFor(name).getByRole("button", { name: `Reactivate ${name}` });
+    if ((await reactivate.count()) === 0) continue;
+    await reactivate.first().click();
+    const confirm = operator.getByRole("dialog", { name: `Reactivate ${name}?` });
+    await confirm.getByLabel(/^Reason/).fill("Workflow suite precondition.");
+    await confirm.getByRole("button", { name: "Reactivate licence" }).click();
+    await expect(operator.getByText(`${name} reactivated.`)).toBeVisible();
   }
   await operator.context().close();
 
