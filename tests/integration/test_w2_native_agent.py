@@ -1,6 +1,6 @@
 """Workflow 2: create and publish a native agent, list it, find it in the marketplace, run an exact version."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 
 import pytest
 
@@ -8,6 +8,7 @@ from agentos_tests.gateway import (
     ALAN,
     CORE,
     GRACE,
+    OPERATOR,
     Client,
     error,
     eventually,
@@ -15,7 +16,12 @@ from agentos_tests.gateway import (
     issues,
     unique,
 )
-from agentos_tests.journeys import publish_native, publish_revision, run_to_completion
+from agentos_tests.journeys import (
+    licensed_modules,
+    publish_native,
+    publish_revision,
+    run_to_completion,
+)
 
 pytestmark = [
     pytest.mark.requires_stack,
@@ -23,6 +29,14 @@ pytestmark = [
     pytest.mark.requires_contracts("identity", "registry", "studio", "runtime", "marketplace"),
 ]
 INSTRUCTIONS = "Answer with the expense category of the receipt."
+
+
+@pytest.fixture(autouse=True)
+def northwind_licenses(sign_in: Callable[[str], Client]) -> Iterator[None]:
+    with licensed_modules(
+        sign_in(OPERATOR), "northwind", "studio", "runtime", "model-gateway", "marketplace"
+    ):
+        yield
 
 
 def test_published_versions_are_immutable_listed_and_run_exactly(
