@@ -15,6 +15,8 @@ const RUN = Date.now().toString(36).slice(-6);
 const AGENT = `Expense Classifier ${RUN}`;
 const DATASET = `Travel words ${RUN}`;
 const SHOTS = process.env.AGENTOS_STACK_SHOTS ?? "test-results/stack-shots";
+/** Folders the ingestion service mounts with synthetic Claude Code and Codex sessions. */
+const FIXTURE_ROOTS = ["fixtures-claude-code", "fixtures-codex"];
 
 test.describe.configure({ mode: "serial" });
 
@@ -27,6 +29,56 @@ async function signIn(browser: Browser, email: string): Promise<Page> {
   await expect(page.getByRole("button", { name: "Sign in" })).toHaveCount(0);
   return page;
 }
+
+/** Modules the five workflows use; each must be licensed for Northwind. */
+const NEEDED_MODULES = [
+  "registry",
+  "marketplace",
+  "studio",
+  "runtime",
+  "ingestion",
+  "finops",
+  "observability",
+  "evaluations",
+  "governance",
+  "distribution",
+];
+
+/** Reactivates Northwind licences that earlier runs or other suites left suspended, revoked or expired. */
+test.beforeAll(async ({ browser }) => {
+  const operator = await signIn(browser, OPERATOR);
+  await operator.goto("/admin/modules");
+  await selectContaining(operator.getByRole("combobox", { name: /^Tenant/ }), "Northwind");
+  const grants = operator.getByRole("region", { name: "Licences" }).last();
+  await expect(grants.getByRole("row").nth(1)).toBeVisible();
+  const inactive = await grants.getByRole("button", { name: /^Reactivate / }).allTextContents();
+  for (const module of new Set(inactive.map((t) => t.replace(/^Reactivate/, "").trim()))) {
+    const rows = grants.getByRole("row").filter({ hasText: module });
+    if ((await rows.filter({ hasText: /\bActive\b/ }).count()) > 0) continue;
+    await grants
+      .getByRole("button", { name: `Reactivate ${module}` })
+      .first()
+      .click();
+    const dialog = operator.getByRole("dialog", { name: `Reactivate ${module}?` });
+    await dialog.getByLabel(/^Reason/).fill("Workflow suite precondition.");
+    await dialog.getByRole("button", { name: "Reactivate licence" }).click();
+    await expect(operator.getByText(`${module} reactivated.`)).toBeVisible();
+  }
+  await operator.context().close();
+
+  const ada = await signIn(browser, ADA);
+  await expect
+    .poll(
+      async () => {
+        const response = await ada.request.get("/api/v1/me/capabilities");
+        const body = (await response.json()) as { modules: { id: string; licensed: boolean }[] };
+        return NEEDED_MODULES.filter((id) => !body.modules.find((m) => m.id === id)?.licensed);
+      },
+      { message: "Northwind modules still unlicensed", timeout: 90_000 },
+    )
+    .toEqual([]);
+  await ada.context().close();
+});
 
 const heading = (page: Page, name: string) =>
   expect(page.getByRole("heading", { level: 1, name })).toBeVisible();
@@ -142,8 +194,28 @@ test("3. Ada views imported coding sessions and their cost", async ({ browser })
   const page = await signIn(browser, ADA);
   await page.goto("/ingestion");
   await heading(page, "Ingestion");
+  const importButton = page.getByRole("button", { name: /^(Import now|Importing…)$/ });
+  await expect(page.getByText("No sources yet").or(importButton)).toBeVisible();
+  for (const root of FIXTURE_ROOTS) {
+    if ((await page.getByText(root, { exact: true }).count()) > 0) continue;
+    await page.getByRole("button", { name: "Add source" }).click();
+    const add = page.getByRole("dialog", { name: "Add source" });
+    await selectContaining(add.getByLabel(/^Folder/), root);
+    await add.getByRole("button", { name: "Add source" }).click();
+    await expect(add).toHaveCount(0);
+    await expect(page.getByText(root, { exact: true }).first()).toBeVisible();
+  }
+  const importNow = page.getByRole("button", { name: "Import now" });
+  await expect(importButton).toBeVisible();
+  if ((await importNow.count()) > 0 && (await importNow.isEnabled())) {
+    await importNow.click();
+    await expect(page.getByText("Import started for all enabled sources.")).toBeVisible();
+  }
   const sessions = page.getByRole("region", { name: "Imported sessions" }).last();
-  await expect(sessions.getByRole("row").nth(1)).toBeVisible();
+  await expect(async () => {
+    await page.reload();
+    await expect(sessions.getByRole("row").nth(1)).toBeVisible({ timeout: 5_000 });
+  }).toPass({ timeout: 90_000 });
   await shot(page, "3-ingestion");
 
   await page.goto("/budgets?tab=rates");
@@ -173,7 +245,10 @@ test("3. Ada views imported coding sessions and their cost", async ({ browser })
   await page.getByRole("combobox", { name: /^Date/ }).selectOption("90d");
   await expect(page.getByText("No usage in this period")).toHaveCount(0);
   const sonnet = page.getByRole("row").filter({ hasText: "claude-sonnet-4-5" }).first();
-  await expect(sonnet).toContainText(/\$\d/);
+  await expect(async () => {
+    await page.reload();
+    await expect(sonnet).toContainText(/\$\d/, { timeout: 5_000 });
+  }).toPass({ timeout: 90_000 });
   await shot(page, "3-usage");
 });
 

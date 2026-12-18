@@ -301,7 +301,7 @@ function GrantsTable({
                       ? ["suspend", "revoke"]
                       : g.status === "suspended"
                         ? ["reactivate", "revoke"]
-                        : g.status === "expired"
+                        : g.status === "expired" || g.status === "revoked"
                           ? ["reactivate"]
                           : [];
                   return (

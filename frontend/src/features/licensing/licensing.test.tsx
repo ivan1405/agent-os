@@ -28,4 +28,21 @@ describe("Licensing", () => {
     );
     expect(await screen.findByText(/ reactivated\.$/)).toBeInTheDocument();
   });
+
+  it("lets the platform operator reactivate a revoked licence", async () => {
+    signInAs("operator@agentos.example");
+    const { user } = renderApp("/admin/modules");
+    await findPage("Modules & licenses");
+    const licences = await screen.findByRole("region", { name: "Licences" });
+    await user.click((await within(licences).findAllByRole("button", { name: /^Revoke/ }))[0]!);
+    const dialog = await screen.findByRole("dialog");
+    await user.type(within(dialog).getByLabelText("Reason"), "Contract ended");
+    await user.click(within(dialog).getByRole("button", { name: "Revoke licence" }));
+    expect(await screen.findByText(/ revoked\.$/)).toBeInTheDocument();
+    await user.click(await within(licences).findByRole("button", { name: /^Reactivate/ }));
+    await user.click(
+      within(await screen.findByRole("dialog")).getByRole("button", { name: "Reactivate licence" }),
+    );
+    expect(await screen.findByText(/ reactivated\.$/)).toBeInTheDocument();
+  });
 });
