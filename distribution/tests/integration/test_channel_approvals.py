@@ -16,7 +16,7 @@ from agentos_distribution.application.cursors import CursorCodec
 from agentos_distribution.application.errors import DistributionError
 from agentos_distribution.application.ports import AgentVersion, GovernanceDecision, ProbeResult
 from agentos_distribution.domain.channels import ChannelState, ChannelType, SetupStatus
-from tests.integration.helpers import Running
+from tests.integration.helpers import Running, bearer, mcp_client, text_of
 
 pytestmark = pytest.mark.integration
 
@@ -200,3 +200,33 @@ async def test_configuring_and_re_enabling_a_channel_need_mcp_approval(
         assert [scope for _, scope, _ in governance.calls] == ["mcp"] * 4
     finally:
         await store.close()
+
+
+async def test_connection_test_credentials_cannot_start_or_read_runs(
+    database_url: str, distribution: Running
+) -> None:
+    service, store, _, probe, agent = await _service(database_url, distribution, frozenset())
+    admin = _admin()
+    seen: list[str] = []
+
+    async def use_token(token: str) -> None:
+        async with mcp_client(distribution.mcp_url, bearer(token)) as client:
+            arguments = {"agent_id": str(agent), "version": 1, "input": {}}
+            invoked = await client.call_tool("invoke_agent", arguments)
+            status = await client.call_tool("get_run_status", {"run_id": "run_synthetic"})
+        seen.extend([text_of(invoked), text_of(status)])
+
+    probe.during = use_token
+    try:
+        channel = await service.create(
+            admin,
+            channel_type=ChannelType.MCP,
+            agent_id=agent,
+            agent_version=1,
+            display_name="Custom",
+            public_mcp_url=None,
+        )
+        await service.test(admin, channel.id, "local")
+    finally:
+        await store.close()
+    assert seen == ["credential_scope: Connection-test credentials can only list agents."] * 2

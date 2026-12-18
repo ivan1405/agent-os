@@ -35,7 +35,12 @@ from agentos_distribution.application.ports import (
     Runtime,
 )
 from agentos_distribution.domain.channels import ChannelState
-from agentos_distribution.domain.credentials import hash_token, is_local_token, is_well_formed
+from agentos_distribution.domain.credentials import (
+    CredentialKind,
+    hash_token,
+    is_local_token,
+    is_well_formed,
+)
 from agentos_distribution.domain.payloads import (
     BoundedOutput,
     InvalidInputSchemaError,
@@ -77,6 +82,13 @@ class Caller:
     credential_id: UUID | None = None
     channel_id: UUID | None = None
     pinned: tuple[UUID, int] | None = None
+    discovery_only: bool = False
+
+
+def _require_run_scope(caller: Caller) -> None:
+    """Connection-test credentials go to the endpoint under test, so they may only discover."""
+    if caller.discovery_only:
+        raise forbidden("credential_scope", "Connection-test credentials can only list agents.")
 
 
 @dataclass(frozen=True, slots=True)
@@ -175,6 +187,7 @@ class McpService:
                 actor_id=credential.id,
                 credential_id=credential.id,
                 channel_id=credential.channel_id,
+                discovery_only=credential.kind is CredentialKind.PROBE,
             )
             denial = credential.denial(now)
             if denial is None and credential.channel_id is not None:
@@ -279,6 +292,7 @@ class McpService:
         safe_run_id = run_id if _RUN_ID.fullmatch(run_id) else None
         agent: tuple[UUID, int] | None = None
         try:
+            _require_run_scope(caller)
             if safe_run_id is None:
                 raise not_found("Run not found.", "run_not_found")
             async with self._store.transaction() as repo:
@@ -387,6 +401,7 @@ class McpService:
     async def _invoke(
         self, caller: Caller, agent_id: UUID, version: int, arguments: dict[str, Any]
     ) -> RunView:
+        _require_run_scope(caller)
         if caller.pinned is not None and caller.pinned != (agent_id, version):
             raise forbidden(
                 "credential_scope", "This credential is limited to another agent version."
