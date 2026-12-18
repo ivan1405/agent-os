@@ -1,0 +1,16 @@
+# PostgreSQL for local integration runs (CI provides its own service):
+#   docker compose -p agentos-registry-tests -f tests/compose.yaml up -d --wait
+#   export AGENTOS_TEST_DATABASE_URL=postgresql+psycopg://postgres:test@127.0.0.1:55432/postgres
+# NATS is started per test session by tests/integration/conftest.py.
+name: agentos-registry-tests
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_PASSWORD: test
+    ports: ["127.0.0.1:55432:5432"]
+    tmpfs: [/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres"]
+      interval: 2s
+      retries: 30
