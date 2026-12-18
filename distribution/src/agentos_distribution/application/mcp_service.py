@@ -12,7 +12,7 @@ import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, cast, get_args
 from uuid import UUID, uuid4
 
 from agentos_auth import InvalidTokenError, ModuleManifest, TokenVerifier
@@ -30,8 +30,11 @@ from agentos_distribution.application.ports import (
     AgentVersion,
     DependencyUnavailableError,
     Entitlements,
+    OnBehalfOf,
     Registry,
     RunRequest,
+    RunRole,
+    RunState,
     Runtime,
 )
 from agentos_distribution.domain.channels import ChannelState
@@ -52,8 +55,13 @@ from agentos_distribution.domain.records import ActorType, AuditRecord, Invocati
 from agentos_distribution.settings import Settings
 
 _log = logging.getLogger("agentos.distribution.mcp")
-_RUN_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$")
+_RUN_ID = re.compile(r"^run_[0-9a-f]{32}$")
 MCP_ACTION = "distribution.mcp.use"
+CREDENTIALS_ACTION = "distribution.credentials.manage"
+RUN_POLL_SECONDS = 0.5
+_PENDING = frozenset({"queued", "running"})
+_LAUNCH_NOT_FOUND = frozenset({"not_found", "not_visible", "version_not_found"})
+_LAUNCH_NOT_PUBLISHED = frozenset({"version_withdrawn", "no_published_version"})
 Clock = Callable[[], datetime]
 
 _DENIALS: dict[str, tuple[int, str, str]] = {
@@ -83,12 +91,22 @@ class Caller:
     channel_id: UUID | None = None
     pinned: tuple[UUID, int] | None = None
     discovery_only: bool = False
+    on_behalf_of: OnBehalfOf | None = None
 
 
 def _require_run_scope(caller: Caller) -> None:
     """Connection-test credentials go to the endpoint under test, so they may only discover."""
     if caller.discovery_only:
         raise forbidden("credential_scope", "Connection-test credentials can only list agents.")
+
+
+def _launch_denied(reason: str) -> DistributionError:
+    """Registry's launch denials. `not_found` and `not_visible` must look like a missing agent."""
+    if reason in _LAUNCH_NOT_FOUND:
+        return not_found("Agent version not found.", "agent_version_not_found")
+    if reason in _LAUNCH_NOT_PUBLISHED:
+        return conflict("version_not_published", "This agent version is not published.")
+    return forbidden(reason, "You cannot launch this agent version.")
 
 
 @dataclass(frozen=True, slots=True)
@@ -143,8 +161,17 @@ class McpService:
         self._entitlements = entitlements
         self._verifier = verifier
         self._min_role = manifest.action(MCP_ACTION).min_role
+        issuer_role = manifest.action(CREDENTIALS_ACTION).min_role
+        if issuer_role not in get_args(RunRole):
+            raise ValueError(f"{CREDENTIALS_ACTION} must require a tenant role")
+        self._issuer_role = cast(RunRole, issuer_role)
         self._settings = settings
         self._clock = clock
+
+    def _issuer(self, user_id: UUID | None) -> OnBehalfOf | None:
+        """Only users holding the credential-management role issue credentials, and a
+        credential's runs act for its issuer."""
+        return None if user_id is None else OnBehalfOf(user_id, self._issuer_role)
 
     async def authenticate(self, headers: Mapping[str, str], correlation_id: str | None) -> Caller:
         token = bearer_credential(headers)
@@ -188,6 +215,7 @@ class McpService:
                 credential_id=credential.id,
                 channel_id=credential.channel_id,
                 discovery_only=credential.kind is CredentialKind.PROBE,
+                on_behalf_of=self._issuer(credential.created_by),
             )
             denial = credential.denial(now)
             if denial is None and credential.channel_id is not None:
@@ -218,10 +246,14 @@ class McpService:
             ) from exc
         if principal.kind != "user" or principal.tenant_id is None:
             raise forbidden("user_session_required", "Use a user session or an MCP credential.")
-        caller = Caller(principal.tenant_id, ActorType.USER, principal.user_id)
-        if not principal.satisfies(self._min_role):
+        if not principal.satisfies(self._min_role) or principal.role is None:
             raise forbidden("role_required", "Your role cannot use the MCP endpoint.")
-        return caller
+        return Caller(
+            principal.tenant_id,
+            ActorType.USER,
+            principal.user_id,
+            on_behalf_of=OnBehalfOf(principal.user_id, principal.role),
+        )
 
     async def list_agents(
         self, caller: Caller, correlation_id: str | None
@@ -402,6 +434,9 @@ class McpService:
         self, caller: Caller, agent_id: UUID, version: int, arguments: dict[str, Any]
     ) -> RunView:
         _require_run_scope(caller)
+        on_behalf_of = caller.on_behalf_of
+        if on_behalf_of is None:
+            raise forbidden("credential_scope", "This credential cannot start runs.")
         if caller.pinned is not None and caller.pinned != (agent_id, version):
             raise forbidden(
                 "credential_scope", "This credential is limited to another agent version."
@@ -417,6 +452,13 @@ class McpService:
                 raise not_found("Agent version not found.", "agent_version_not_found")
             if found.status != "published":
                 raise conflict("version_not_published", "This agent version is not published.")
+            launch = await self._registry.check_launch(
+                caller.tenant_id, on_behalf_of, agent_id, version
+            )
+            if not launch.allowed:
+                raise _launch_denied(launch.reason)
+            if (launch.version, launch.digest) != (version, found.digest):
+                raise DependencyUnavailableError("registry")
             gate = await self._gate.check(
                 caller.tenant_id, agent_id, version, scope=MCP_SCOPE, digest=found.digest
             )
@@ -445,13 +487,13 @@ class McpService:
                     tenant_id=caller.tenant_id,
                     agent_id=agent_id,
                     agent_version=version,
-                    digest=found.digest,
                     input=arguments,
-                    requested_by=f"{caller.actor_type.value}:{caller.actor_id}",
+                    on_behalf_of=on_behalf_of,
                     idempotency_key=uuid4(),
-                    wait_seconds=self._settings.run_wait_seconds,
                 )
             )
+            if run is None:
+                raise not_found("Agent version not found.", "agent_version_not_found")
         except DependencyUnavailableError as exc:
             raise unavailable(exc.dependency) from exc
         async with self._store.transaction() as repo:
@@ -468,6 +510,7 @@ class McpService:
                     created_at=self._clock(),
                 )
             )
+        run = await self._settle(caller.tenant_id, run)
         return RunView(
             run_id=run.run_id,
             agent_id=agent_id,
@@ -476,6 +519,24 @@ class McpService:
             output=bound_output(run.output, self._settings.max_output_bytes),
             error_code=run.error_code,
         )
+
+    async def _settle(self, tenant_id: UUID, run: RunState) -> RunState:
+        """Runtime queues runs: wait up to `run_wait_seconds` for a final state. A slow or
+        unreachable runtime is not an error here; the client can poll `get_run_status`."""
+        deadline = time.monotonic() + self._settings.run_wait_seconds
+        while run.status in _PENDING:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            await asyncio.sleep(min(RUN_POLL_SECONDS, remaining))
+            try:
+                latest = await self._runtime.run(tenant_id, run.run_id)
+            except DependencyUnavailableError:
+                break
+            if latest is None:
+                break
+            run = latest
+        return run
 
     async def _audit(
         self,

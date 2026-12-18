@@ -1,6 +1,6 @@
 """Workflow 5 (MCP part): the official SDK client over Streamable HTTP against the running service."""
 
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 
@@ -43,10 +43,10 @@ RUN_FIELDS = (
 async def test_sdk_client_lists_tools_and_invokes_an_approved_version(
     distribution: Running, siblings: Siblings, approvals: Approvals, tokens: TokenMinter
 ) -> None:
-    tenant = uuid4()
+    tenant, admin_id = uuid4(), uuid4()
     agent = siblings.publish_version(tenant, SCHEMA, name="Invoice triage")
     await approvals.decide(tenant, agent, 1)
-    async with api(distribution, tokens.user(tenant)) as admin:
+    async with api(distribution, tokens.user(tenant, user_id=admin_id)) as admin:
         credential = await issue(admin)
         await expose(admin, agent)
 
@@ -78,9 +78,9 @@ async def test_sdk_client_lists_tools_and_invokes_an_approved_version(
             "agent_id": str(agent),
             "version": 1,
             "status": "succeeded",
-            "output": {"answer": "handled 1 fields"},
+            "output": {"text": "handled 1 fields"},
             "output_truncated": False,
-            "output_bytes": 29,
+            "output_bytes": 27,
             "output_preview": None,
             "error_code": None,
         }
@@ -88,15 +88,26 @@ async def test_sdk_client_lists_tools_and_invokes_an_approved_version(
         assert status.structured_content == run
 
     [request] = siblings.requests_for(tenant)
-    assert request["caller"] == "service:distribution"
-    assert {key: request[key] for key in ("agent_id", "agent_version", "digest", "mode")} == {
+    UUID(request.pop("idempotency_key"))
+    on_behalf_of = {"user_id": str(admin_id), "role": "admin"}
+    assert request == {
+        "caller": "service:distribution",
+        "tenant_id": str(tenant),
+        "on_behalf_of": on_behalf_of,
         "agent_id": str(agent),
         "agent_version": 1,
-        "digest": siblings.versions[(tenant, agent, 1)]["digest"],
-        "mode": "mcp",
+        "input": {"question": "Which are overdue?"},
     }
-    assert request["input"] == {"question": "Which are overdue?"}
-    assert request["requested_by"] == f"credential:{credential['id']}"
+    assert siblings.checks_for(tenant) == [
+        {
+            "caller": "service:distribution",
+            "tenant_id": str(tenant),
+            "principal": on_behalf_of,
+            "action": "launch",
+            "agent_id": str(agent),
+            "version": 1,
+        }
+    ]
 
 
 async def test_x_api_key_header_and_user_sessions_are_accepted(
@@ -182,7 +193,9 @@ async def test_unapproved_and_unpublished_versions_are_hidden_and_denied(
             await expose(admin, agent)
     # The tenant turned the approval rule on and the draft was withdrawn after exposure.
     siblings.no_rule.discard(tenant)
-    siblings.versions[(tenant, draft, 1)]["status"] = "draft"
+    siblings.versions[(tenant, draft, 1)].update(
+        status="withdrawn", withdrawn_at="2026-12-18T20:00:00Z"
+    )
 
     async with mcp_client(distribution.mcp_url, bearer(credential["token"])) as client:
         listed = await client.call_tool("list_agents", {})
@@ -329,7 +342,7 @@ async def test_large_outputs_are_bounded(
 ) -> None:
     tenant = uuid4()
     agent = siblings.publish_version(tenant, SCHEMA)
-    siblings.outputs[(tenant, agent, 1)] = {"report": "x" * 5000}
+    siblings.outputs[(tenant, agent, 1)] = {"text": "x" * 5000}
     await approvals.decide(tenant, agent, 1)
     async with api(distribution, tokens.user(tenant)) as admin:
         credential = await issue(admin)
@@ -339,8 +352,8 @@ async def test_large_outputs_are_bounded(
             "invoke_agent", {"agent_id": str(agent), "version": 1, "input": {"question": "q"}}
         )
     run = result.structured_content
-    assert (run["output"], run["output_truncated"], run["output_bytes"]) == (None, True, 5013)
-    assert run["output_preview"] == '{"report":"' + "x" * 2037
+    assert (run["output"], run["output_truncated"], run["output_bytes"]) == (None, True, 5011)
+    assert run["output_preview"] == '{"text":"' + "x" * 2039
 
 
 async def test_audit_trail_holds_safe_metadata_only(
@@ -492,3 +505,59 @@ async def test_core_or_governance_outages_deny_tenants_with_the_rule(
         assert (listed.is_error, text_of(listed)) == (True, expected)
         assert (invoked.is_error, text_of(invoked)) == (True, expected)
         assert siblings.requests_for(tenant) == []
+
+
+async def test_user_sessions_run_as_the_user_and_registry_decides_launch(
+    distribution: Running, siblings: Siblings, approvals: Approvals, tokens: TokenMinter
+) -> None:
+    tenant, builder = uuid4(), uuid4()
+    agent = siblings.publish_version(tenant, SCHEMA)
+    await approvals.decide(tenant, agent, 1)
+    async with api(distribution, tokens.user(tenant)) as admin:
+        await expose(admin, agent)
+    arguments = {"agent_id": str(agent), "version": 1, "input": {"question": "q"}}
+    session = bearer(tokens.user(tenant, "builder", user_id=builder))
+    async with mcp_client(distribution.mcp_url, session) as client:
+        allowed = await client.call_tool("invoke_agent", arguments)
+        siblings.launch_denials[(tenant, agent)] = "role_insufficient"
+        denied = await client.call_tool("invoke_agent", arguments)
+        siblings.launch_denials[(tenant, agent)] = "not_visible"
+        hidden = await client.call_tool("invoke_agent", arguments)
+    assert allowed.is_error is False, text_of(allowed)
+    assert (denied.is_error, text_of(denied)) == (
+        True,
+        "role_insufficient: You cannot launch this agent version.",
+    )
+    assert (hidden.is_error, text_of(hidden)) == (
+        True,
+        "agent_version_not_found: Agent version not found.",
+    )
+    principal = {"user_id": str(builder), "role": "builder"}
+    assert [check["principal"] for check in siblings.checks_for(tenant)] == [principal] * 3
+    assert [request["on_behalf_of"] for request in siblings.requests_for(tenant)] == [principal]
+
+
+async def test_invoke_waits_for_queued_runs_and_status_reports_later_progress(
+    distribution: Running, siblings: Siblings, approvals: Approvals, tokens: TokenMinter
+) -> None:
+    tenant = uuid4()
+    agent = siblings.publish_version(tenant, SCHEMA)
+    await approvals.decide(tenant, agent, 1)
+    siblings.pending.add((tenant, agent))
+    async with api(distribution, tokens.user(tenant)) as admin:
+        credential = await issue(admin)
+        await expose(admin, agent)
+    async with mcp_client(distribution.mcp_url, bearer(credential["token"])) as client:
+        started = await client.call_tool(
+            "invoke_agent", {"agent_id": str(agent), "version": 1, "input": {"question": "q"}}
+        )
+        run = started.structured_content
+        assert (run["status"], run["output"]) == ("running", None)
+        siblings.pending.discard((tenant, agent))
+        status = await client.call_tool("get_run_status", {"run_id": run["run_id"]})
+    finished = status.structured_content
+    assert (finished["run_id"], finished["status"], finished["output"]) == (
+        run["run_id"],
+        "succeeded",
+        {"text": "handled 1 fields"},
+    )
