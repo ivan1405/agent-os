@@ -566,3 +566,37 @@ def test_migrations_match_table_definitions(database_url: str) -> None:
         context = MigrationContext.configure(conn, opts={"compare_type": True})
         assert compare_metadata(context, metadata) == []
     engine.dispose()
+
+
+async def test_idempotent_replays_recheck_access(
+    registry: httpx.AsyncClient, as_user: UserHeaders
+) -> None:
+    grace = as_user(GRACE, NORTHWIND, "builder")
+    ada = as_user(ADA, NORTHWIND, "admin")
+    body = {**EXTERNAL, "name": "Replay Probe", "visibility": "private"}
+    created = await registry.post(
+        f"{API}/agents", json=body, headers={**grace, "Idempotency-Key": "reg-probe"}
+    )
+    assert created.status_code == 201
+    agent_id = created.json()["id"]
+    version_body = {"external_version": "1.0.0", "tools": []}
+    path = f"{API}/agents/{agent_id}/versions"
+    published = await registry.post(
+        path, json=version_body, headers={**grace, "Idempotency-Key": "ver-probe"}
+    )
+    assert published.status_code == 201
+    etag = (await registry.get(f"{API}/agents/{agent_id}", headers=ada)).headers["etag"]
+    moved = await registry.patch(
+        f"{API}/agents/{agent_id}", json={"owner_id": str(ADA)}, headers={**ada, "If-Match": etag}
+    )
+    assert moved.status_code == 200 and moved.json()["owner_id"] == str(ADA)
+
+    replayed = await registry.post(
+        f"{API}/agents", json=body, headers={**grace, "Idempotency-Key": "reg-probe"}
+    )
+    assert replayed.status_code == 404
+    replayed_version = await registry.post(
+        path, json=version_body, headers={**grace, "Idempotency-Key": "ver-probe"}
+    )
+    assert replayed_version.status_code == 404
+
