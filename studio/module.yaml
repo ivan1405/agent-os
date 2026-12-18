@@ -17,11 +17,10 @@ service:
   worker: false
 routes:
   - prefix: /api/v1/studio
-# registry (Core) is added to `required` once its manifest is on integration; until then
-# catalog.py rejects unknown module ids. Only publish and revert call the registry (503 while it
-# is unreachable); drafts keep working. Studio never calls runtime.
+# Only publish and revert call the registry (503 while it is unreachable); drafts keep working.
+# Studio never calls runtime.
 dependencies:
-  required: []
+  required: [identity, licensing, registry]
   optional: []
 actions:
   - id: studio.draft.read

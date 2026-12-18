@@ -3,8 +3,6 @@
 # its own. It is only reachable through runtime: it has no public routes and its only internal
 # route accepts runtime's service token. Runtime lists it under `dependencies.optional` because
 # local models run in-process in runtime; only live providers (OpenAI, Anthropic) need it.
-# Core dependencies (identity for JWKS, licensing for entitlement checks) are declared once
-# their manifests are on `integration`; the catalog check rejects unknown module ids.
 schema_version: 1
 id: model-gateway
 name: Model Gateway
@@ -24,7 +22,7 @@ service:
   worker: false
 routes: []
 dependencies:
-  required: []
+  required: [identity, licensing]
   optional: []
 actions: []
 events:
