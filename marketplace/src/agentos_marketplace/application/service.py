@@ -60,6 +60,7 @@ class LaunchHandoff:
     digest: str
     kind: str
     authorized_at: datetime
+    endpoint: dict[str, Any] | None = None
 
 
 class MarketplaceService:
@@ -297,4 +298,5 @@ class MarketplaceService:
             digest=str(decision["digest"]),
             kind=str(decision["kind"]),
             authorized_at=self._clock(),
+            endpoint=decision.get("endpoint"),
         )

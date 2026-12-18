@@ -180,6 +180,7 @@ class FakeRegistry:
             "version_status": None,
             "digest": None,
             "kind": None,
+            "endpoint": None,
         }
 
         def deny(reason: str) -> dict[str, Any]:
@@ -223,6 +224,7 @@ class FakeRegistry:
             if version["status"] != "published":
                 return deny("version_withdrawn")
             result["digest"] = version["digest"]
+            result["endpoint"] = version.get("endpoint")
         return {**result, "decision": "allow", "reason": "allowed"}
 
     # ---- HTTP ------------------------------------------------------------------------------

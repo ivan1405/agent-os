@@ -165,6 +165,12 @@ async def test_manual_external_registration_workflow(
         "version_status": "published",
         "digest": version["digest"],
         "kind": "external",
+        "endpoint": {
+            "url": "https://agents.example.com/a2a",
+            "protocol": "a2a",
+            "protocol_binding": None,
+            "protocol_version": None,
+        },
     }
     events = await probe.wait_for(lambda received: len(received) >= 2)
     assert sorted(event.type for event in events) == ["agent.registered", "agent.version.published"]
@@ -600,3 +606,24 @@ async def test_idempotent_replays_recheck_access(
     )
     assert replayed_version.status_code == 404
 
+
+async def test_launch_check_returns_the_version_endpoint(
+    registry: httpx.AsyncClient, as_user: UserHeaders, as_service: ServiceHeaders
+) -> None:
+    grace = as_user(GRACE, NORTHWIND, "builder")
+    agent = await register(registry, grace, name="Endpoint Probe")
+    override = {"url": "https://agents.example.com/a2a/v2", "protocol": "mcp"}
+    response = await registry.post(
+        f"{API}/agents/{agent['id']}/versions",
+        json={"external_version": "2.0.0", "tools": [], "endpoint": override},
+        headers=grace,
+    )
+    assert response.status_code == 201, response.text
+    decision = await launch_check(registry, as_service, agent["id"], ALAN, NORTHWIND, "viewer")
+    assert decision["decision"] == "allow"
+    assert decision["endpoint"] == {
+        "url": "https://agents.example.com/a2a/v2",
+        "protocol": "mcp",
+        "protocol_binding": None,
+        "protocol_version": None,
+    }
