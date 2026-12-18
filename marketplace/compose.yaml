@@ -1,0 +1,59 @@
+# Marketplace (optional, profile and entitlement "marketplace"). Included by the root compose.yaml.
+x-marketplace: &marketplace
+  image: agentos/marketplace:${AGENTOS_TAG:-dev}
+  build:
+    context: ..
+    dockerfile: marketplace/Dockerfile
+  profiles: [marketplace]
+  environment:
+    AGENTOS_ENV: ${AGENTOS_ENV:-development}
+    AGENTOS_MODULE_ID: marketplace
+    AGENTOS_SECRETS_DIR: /run/agentos
+    AGENTOS_DATABASE_HOST: postgres
+    AGENTOS_DATABASE_PORT: "5432"
+    AGENTOS_DATABASE_NAME: marketplace
+    AGENTOS_DATABASE_USER: marketplace
+    AGENTOS_NATS_URL: nats://nats:4222
+    AGENTOS_IDENTITY_URL: http://identity:8000
+    AGENTOS_LICENSING_URL: http://licensing:8000
+    AGENTOS_REGISTRY_URL: http://registry:8000
+    AGENTOS_LOG_LEVEL: ${AGENTOS_LOG_LEVEL:-INFO}
+  volumes:
+    - type: volume
+      source: secrets
+      target: /run/agentos
+      read_only: true
+      volume: {subpath: marketplace}
+
+services:
+  marketplace-migrate:
+    <<: *marketplace
+    command: ["agentos-marketplace", "migrate"]
+    restart: "no"
+    depends_on:
+      postgres-provision: {condition: service_completed_successfully}
+
+  marketplace:
+    <<: *marketplace
+    command: ["agentos-marketplace", "api"]
+    depends_on:
+      marketplace-migrate: {condition: service_completed_successfully}
+      nats-provision: {condition: service_completed_successfully}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 5s
+    restart: unless-stopped
+
+  marketplace-worker:
+    <<: *marketplace
+    command: ["agentos-marketplace", "worker"]
+    depends_on:
+      marketplace-migrate: {condition: service_completed_successfully}
+      nats-provision: {condition: service_completed_successfully}
+    restart: unless-stopped
+
+volumes:
+  secrets: {}

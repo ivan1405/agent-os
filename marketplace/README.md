@@ -1,0 +1,56 @@
+# Marketplace (optional: profile and entitlement `marketplace`)
+
+Private marketplace of approved agent versions: builders list agents they manage in the
+registry, members search and filter listings, inspect a version and get an authorized launch
+hand-off. Works with Core alone (no Studio or Runtime needed).
+
+Contract: [`contracts/http/marketplace/v1/openapi.yaml`](../contracts/http/marketplace/v1/openapi.yaml).
+Consumes `agent.registered.v1`, `agent.updated.v1`, `agent.version.published.v1` and
+`agent.version.withdrawn.v1`; publishes nothing.
+
+## How it stays correct
+
+- **Projection.** `agent_projections` mirrors registry agents (metadata, grants, version summaries;
+  never instructions). The worker runs an initial sync over `GET /internal/v1/catalog/agents`,
+  then consumes registry events (an event is a notification: the worker re-reads
+  `GET /internal/v1/agents/{id}` and applies it if the revision is newer), plus a periodic resync
+  (`AGENTOS_MARKETPLACE_RESYNC_SECONDS`, default 300). A deployment started after the registry
+  already has agents sees them. Event handling is idempotent through `event_inbox`.
+- **Visibility.** A listing is shown only if the agent is visible to the caller (same rules as the
+  registry), its lifecycle is `active` or `deprecated` and the offered version (pin or latest) is
+  `published`. Other tenants' ids answer `404`.
+- **Registry decides.** Publish and withdraw need `manage` and launch needs `launch` from
+  `POST /internal/v1/access-checks` at request time, so a stale listing never exposes a withdrawn or
+  restricted version. A launch denial also refreshes that agent's projection. If the registry is
+  down, decisions answer `503` while discovery keeps working.
+- **Hand-off.** `POST /listings/{id}/launch` returns the authorized version and digest and where to
+  run it (`runtime` for native agents, the declared endpoint for external and partner agents). It
+  does not execute anything.
+
+## Run
+
+```bash
+uv sync
+uv run agentos-marketplace migrate
+uv run agentos-marketplace api      # 0.0.0.0:8000
+uv run agentos-marketplace worker   # sync + event consumers
+```
+
+In the stack: `make catalog`, add `- marketplace/compose.yaml` to the root include locally, then
+`make up PROFILES=marketplace`. Services: `marketplace-migrate`, `marketplace`, `marketplace-worker`.
+
+## Checks
+
+```bash
+uv run ruff format --check . && uv run ruff check . && uv run mypy src && uv run pytest
+```
+
+Integration tests use real PostgreSQL and NATS (started by the tests) and a registry fake built
+from the registry contract (its responses and events are validated against the contract in the
+unit tests):
+
+```bash
+docker compose -p agentos-marketplace-tests -f tests/compose.yaml up -d --wait
+AGENTOS_TEST_DATABASE_URL=postgresql+psycopg://postgres:test@127.0.0.1:55433/postgres uv run pytest
+docker compose -p agentos-marketplace-tests -f tests/compose.yaml down
+```

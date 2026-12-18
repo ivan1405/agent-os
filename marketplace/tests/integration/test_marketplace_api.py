@@ -1,0 +1,456 @@
+from collections.abc import Awaitable, Callable
+from typing import Any
+from uuid import UUID, uuid4
+
+import httpx
+import pytest
+from agentos_messaging import EventEnvelope
+from alembic.autogenerate import compare_metadata
+from alembic.migration import MigrationContext
+from sqlalchemy import create_engine, func, select
+from sqlalchemy.ext.asyncio import AsyncEngine
+
+from agentos_marketplace.adapters.registry_client import RegistryClient
+from agentos_marketplace.adapters.repository import SqlUnitOfWork
+from agentos_marketplace.adapters.tables import event_inbox, metadata
+from agentos_marketplace.application.sync import RegistryEventHandler
+from tests.conftest import ADA, ALAN, CONTOSO, FABRIKAM, GRACE, LINUS, MAYA, NORTHWIND, OMAR, PAT
+from tests.fakes import FakeRegistry
+from tests.integration.conftest import eventually
+
+pytestmark = pytest.mark.integration
+API = "/api/v1/marketplace"
+UserHeaders = Callable[[UUID, UUID, str], dict[str, str]]
+Start = Callable[[], Awaitable[None]]
+Publish = Callable[[EventEnvelope], Awaitable[None]]
+
+
+def names(body: dict[str, Any]) -> list[str]:
+    return [item["name"] if "name" in item else item["agent"]["name"] for item in body["items"]]
+
+
+async def listable(client: httpx.AsyncClient, headers: dict[str, str]) -> dict[str, Any]:
+    response = await client.get(f"{API}/agents", headers=headers)
+    assert response.status_code == 200, response.text
+    body: dict[str, Any] = response.json()
+    return body
+
+
+async def search(
+    client: httpx.AsyncClient, headers: dict[str, str], **params: Any
+) -> dict[str, Any]:
+    response = await client.get(f"{API}/listings", params=params, headers=headers)
+    assert response.status_code == 200, response.text
+    body: dict[str, Any] = response.json()
+    return body
+
+
+async def list_agent(
+    client: httpx.AsyncClient,
+    headers: dict[str, str],
+    agent_id: str,
+    category: str = "finance",
+    version: int | None = None,
+) -> dict[str, Any]:
+    response = await client.post(
+        f"{API}/listings",
+        json={"agent_id": agent_id, "category": category, "version": version},
+        headers=headers,
+    )
+    assert response.status_code == 201, response.text
+    body: dict[str, Any] = response.json()
+    return body
+
+
+async def test_marketplace_started_after_registry_shows_existing_agents(
+    marketplace: httpx.AsyncClient,
+    fake_registry: FakeRegistry,
+    start_worker: Start,
+    as_user: UserHeaders,
+) -> None:
+    supplier = fake_registry.register(
+        NORTHWIND, GRACE, "Supplier Lookup", team="Finance", capabilities=["Supplier lookup"]
+    )
+    fake_registry.publish(supplier["id"])
+    private = fake_registry.register(NORTHWIND, GRACE, "Payroll Helper", visibility="private")
+    fake_registry.publish(private["id"])
+    contoso = fake_registry.register(CONTOSO, OMAR, "Contoso Helper")
+    fake_registry.publish(contoso["id"])
+    alan = as_user(ALAN, NORTHWIND, "viewer")
+    assert await listable(marketplace, alan) == {"items": [], "next_cursor": None}
+
+    await start_worker()
+    body = await eventually(lambda: listable(marketplace, alan), lambda b: len(b["items"]) == 1)
+    assert names(body) == ["Supplier Lookup"]
+    assert body["items"][0]["latest_version"] == 1
+    assert body["items"][0]["listing"] is None
+    grace = as_user(GRACE, NORTHWIND, "builder")
+    assert names(await listable(marketplace, grace)) == ["Payroll Helper", "Supplier Lookup"]
+    assert names(await listable(marketplace, as_user(MAYA, CONTOSO, "admin"))) == ["Contoso Helper"]
+
+    listed = await list_agent(marketplace, grace, supplier["id"])
+    assert listed["status"] == "published" and listed["available"] is True
+    assert listed["offered_version"]["version"] == 1
+    found = await search(marketplace, alan)
+    assert names(found) == ["Supplier Lookup"]
+    assert found["items"][0]["id"] == listed["id"]
+    assert await search(marketplace, as_user(MAYA, CONTOSO, "admin")) == {
+        "items": [],
+        "next_cursor": None,
+    }
+
+
+async def test_registry_events_update_the_projection_idempotently(
+    marketplace: httpx.AsyncClient,
+    fake_registry: FakeRegistry,
+    start_worker: Start,
+    publish_event: Publish,
+    engine: AsyncEngine,
+    registry_client: RegistryClient,
+    as_user: UserHeaders,
+) -> None:
+    await start_worker()
+    alan = as_user(ALAN, NORTHWIND, "viewer")
+    grace = as_user(GRACE, NORTHWIND, "builder")
+    agent = fake_registry.register(NORTHWIND, GRACE, "Invoice Triage", kind="native")
+    await publish_event(fake_registry.event("agent.registered.v1", agent["id"]))
+    body = await eventually(lambda: listable(marketplace, alan), lambda b: len(b["items"]) == 1)
+    assert body["items"][0]["latest_version"] is None
+
+    fake_registry.publish(agent["id"])
+    await publish_event(fake_registry.event("agent.version.published.v1", agent["id"], version=1))
+    await eventually(
+        lambda: listable(marketplace, alan), lambda b: b["items"][0]["latest_version"] == 1
+    )
+    listing = await list_agent(marketplace, grace, agent["id"], category="operations")
+    assert names(await search(marketplace, alan)) == ["Invoice Triage"]
+
+    fake_registry.withdraw(agent["id"], 1)
+    withdrawn = fake_registry.event("agent.version.withdrawn.v1", agent["id"], version=1)
+    await publish_event(withdrawn)
+    await eventually(lambda: search(marketplace, alan), lambda b: b["items"] == [])
+    hidden = await marketplace.get(f"{API}/listings/{listing['id']}", headers=alan)
+    assert hidden.status_code == 404
+    managed = await marketplace.get(f"{API}/listings/{listing['id']}", headers=grace)
+    assert managed.status_code == 200
+    assert (managed.json()["available"], managed.json()["offered_version"]) == (False, None)
+    assert managed.json()["can_manage"] is True
+
+    handler = RegistryEventHandler(registry_client, SqlUnitOfWork(engine))
+    await handler(withdrawn)
+    await handler(withdrawn)
+    async with engine.connect() as conn:
+        claimed = await conn.scalar(
+            select(func.count())
+            .select_from(event_inbox)
+            .where(event_inbox.c.event_id == withdrawn.id)
+        )
+        total = await conn.scalar(select(func.count()).select_from(event_inbox))
+    assert claimed == 1
+    assert total == 3
+
+
+async def test_withdrawn_version_launch_is_denied_even_with_a_stale_listing(
+    marketplace: httpx.AsyncClient,
+    fake_registry: FakeRegistry,
+    start_worker: Start,
+    as_user: UserHeaders,
+) -> None:
+    latest = fake_registry.register(NORTHWIND, GRACE, "Latest Agent")
+    fake_registry.publish(latest["id"])
+    second = fake_registry.publish(latest["id"])
+    pinned = fake_registry.register(NORTHWIND, GRACE, "Pinned Agent")
+    first = fake_registry.publish(pinned["id"])
+    await start_worker()
+    alan = as_user(ALAN, NORTHWIND, "viewer")
+    grace = as_user(GRACE, NORTHWIND, "builder")
+    await eventually(lambda: listable(marketplace, alan), lambda b: len(b["items"]) == 2)
+    latest_listing = await list_agent(marketplace, grace, latest["id"])
+    pinned_listing = await list_agent(marketplace, grace, pinned["id"], version=1)
+
+    launched = await marketplace.post(f"{API}/listings/{latest_listing['id']}/launch", headers=alan)
+    assert launched.status_code == 200
+    assert (launched.json()["version"], launched.json()["digest"]) == (2, second["digest"])
+
+    # Withdrawn in the registry; the marketplace has not received any event (stale projection).
+    fake_registry.withdraw(latest["id"], 2)
+    fake_registry.withdraw(pinned["id"], 1)
+    assert names(await search(marketplace, alan)) == ["Latest Agent", "Pinned Agent"]
+
+    explicit = await marketplace.post(
+        f"{API}/listings/{latest_listing['id']}/launch", json={"version": 2}, headers=alan
+    )
+    assert explicit.status_code == 409
+    assert explicit.json()["error"]["details"] == [
+        {"field": "version", "issue": "version_withdrawn"}
+    ]
+    fallback = await marketplace.post(f"{API}/listings/{latest_listing['id']}/launch", headers=alan)
+    assert fallback.status_code == 200 and fallback.json()["version"] == 1
+
+    denied = await marketplace.post(f"{API}/listings/{pinned_listing['id']}/launch", headers=alan)
+    assert denied.status_code == 409
+    assert denied.json()["error"]["code"] == "conflict"
+    assert denied.json()["error"]["details"] == [{"field": "version", "issue": "version_withdrawn"}]
+    assert first["status"] == "withdrawn"
+    # The denial refreshed the projection, so discovery no longer offers the pinned listing.
+    assert names(await search(marketplace, alan)) == ["Latest Agent"]
+    gone = await marketplace.get(f"{API}/listings/{pinned_listing['id']}/versions/1", headers=alan)
+    assert gone.status_code == 404
+
+
+async def test_visibility_change_in_registry_blocks_launch_of_a_stale_listing(
+    marketplace: httpx.AsyncClient,
+    fake_registry: FakeRegistry,
+    start_worker: Start,
+    as_user: UserHeaders,
+) -> None:
+    agent = fake_registry.register(NORTHWIND, GRACE, "Restricted Soon")
+    fake_registry.publish(agent["id"])
+    await start_worker()
+    alan = as_user(ALAN, NORTHWIND, "viewer")
+    await eventually(lambda: listable(marketplace, alan), lambda b: len(b["items"]) == 1)
+    listing = await list_agent(marketplace, as_user(GRACE, NORTHWIND, "builder"), agent["id"])
+    fake_registry.update(agent["id"], visibility="restricted")
+
+    denied = await marketplace.post(f"{API}/listings/{listing['id']}/launch", headers=alan)
+    assert denied.status_code == 404
+    assert denied.json()["error"]["code"] == "not_found"
+    assert await search(marketplace, alan) == {"items": [], "next_cursor": None}
+
+
+async def test_another_tenant_cannot_see_or_use_listings_by_id(
+    marketplace: httpx.AsyncClient,
+    fake_registry: FakeRegistry,
+    start_worker: Start,
+    as_user: UserHeaders,
+) -> None:
+    agent = fake_registry.register(NORTHWIND, GRACE, "Northwind Only")
+    fake_registry.publish(agent["id"])
+    await start_worker()
+    grace = as_user(GRACE, NORTHWIND, "builder")
+    await eventually(lambda: listable(marketplace, grace), lambda b: len(b["items"]) == 1)
+    listing = await list_agent(marketplace, grace, agent["id"])
+    maya = as_user(MAYA, CONTOSO, "admin")
+    linus_contoso = as_user(LINUS, CONTOSO, "viewer")
+    checks = [
+        await marketplace.get(f"{API}/listings/{listing['id']}", headers=maya),
+        await marketplace.get(f"{API}/listings/{listing['id']}/versions/1", headers=maya),
+        await marketplace.post(f"{API}/listings/{listing['id']}/launch", headers=maya),
+        await marketplace.post(f"{API}/listings/{listing['id']}/withdraw", headers=maya),
+        await marketplace.post(
+            f"{API}/listings", json={"agent_id": agent["id"], "category": "finance"}, headers=maya
+        ),
+        await marketplace.post(f"{API}/listings/{listing['id']}/launch", headers=linus_contoso),
+    ]
+    assert [response.status_code for response in checks] == [404] * 6
+    assert {response.json()["error"]["code"] for response in checks} == {"not_found"}
+    assert await search(marketplace, maya) == {"items": [], "next_cursor": None}
+    assert await listable(marketplace, maya) == {"items": [], "next_cursor": None}
+    still = await marketplace.get(f"{API}/listings/{listing['id']}", headers=grace)
+    assert still.json()["status"] == "published"
+
+
+async def test_search_filters_and_pagination(
+    marketplace: httpx.AsyncClient,
+    fake_registry: FakeRegistry,
+    start_worker: Start,
+    as_user: UserHeaders,
+) -> None:
+    specs = [
+        ("Contract Reviewer", "Legal", "Partner Co", ["Clause review"], "legal", "partner"),
+        ("Invoice Triage", "Finance", None, ["Invoice routing"], "finance", "native"),
+        (
+            "Supplier Lookup",
+            "Finance",
+            "Example Partner",
+            ["Supplier search"],
+            "finance",
+            "external",
+        ),
+        ("Ticket Summarizer", "Support", "Example Partner", ["Summaries"], "support", "external"),
+    ]
+    ids = {}
+    for name, team, provider, capabilities, _, kind in specs:
+        agent = fake_registry.register(
+            NORTHWIND,
+            GRACE,
+            name,
+            team=team,
+            provider=provider,
+            capabilities=capabilities,
+            kind=kind,
+        )
+        fake_registry.publish(agent["id"])
+        ids[name] = agent["id"]
+    await start_worker()
+    grace = as_user(GRACE, NORTHWIND, "builder")
+    await eventually(lambda: listable(marketplace, grace), lambda b: len(b["items"]) == 4)
+    for name, *_, category, _ in specs:
+        await list_agent(marketplace, grace, ids[name], category=category)
+    alan = as_user(ALAN, NORTHWIND, "viewer")
+    assert names(await search(marketplace, alan, q="invoice")) == ["Invoice Triage"]
+    assert names(await search(marketplace, alan, q="clause review")) == ["Contract Reviewer"]
+    assert names(await search(marketplace, alan, team="finance")) == [
+        "Invoice Triage",
+        "Supplier Lookup",
+    ]
+    assert names(await search(marketplace, alan, category="support")) == ["Ticket Summarizer"]
+    assert names(await search(marketplace, alan, provider="example partner")) == [
+        "Supplier Lookup",
+        "Ticket Summarizer",
+    ]
+    assert names(await search(marketplace, alan, kind="partner")) == ["Contract Reviewer"]
+    assert names(await search(marketplace, alan, q="100%")) == []
+
+    first = await search(marketplace, alan, limit=3)
+    assert names(first) == ["Contract Reviewer", "Invoice Triage", "Supplier Lookup"]
+    second = await search(marketplace, alan, limit=3, cursor=first["next_cursor"])
+    assert (names(second), second["next_cursor"]) == (["Ticket Summarizer"], None)
+    foreign = await marketplace.get(
+        f"{API}/listings", params={"cursor": first["next_cursor"]}, headers=grace
+    )
+    assert foreign.status_code == 400
+    bad = await marketplace.get(f"{API}/listings", params={"category": "games"}, headers=alan)
+    assert bad.status_code == 422
+
+
+async def test_publish_withdraw_and_version_rules(
+    marketplace: httpx.AsyncClient,
+    fake_registry: FakeRegistry,
+    start_worker: Start,
+    as_user: UserHeaders,
+) -> None:
+    agent = fake_registry.register(NORTHWIND, GRACE, "Policy Helper", kind="native")
+    fake_registry.publish(agent["id"])
+    fake_registry.publish(agent["id"])
+    fake_registry.withdraw(agent["id"], 1)
+    draft = fake_registry.register(NORTHWIND, GRACE, "Draft Agent", lifecycle="draft")
+    retired = fake_registry.register(NORTHWIND, GRACE, "Old Agent")
+    fake_registry.publish(retired["id"])
+    fake_registry.update(retired["id"], lifecycle="retired")
+    await start_worker()
+    grace = as_user(GRACE, NORTHWIND, "builder")
+    alan = as_user(ALAN, NORTHWIND, "viewer")
+    linus = as_user(LINUS, NORTHWIND, "builder")
+    await eventually(lambda: listable(marketplace, grace), lambda b: len(b["items"]) == 3)
+
+    def body(agent_id: str, version: int | None = None) -> dict[str, Any]:
+        return {"agent_id": agent_id, "category": "operations", "version": version}
+
+    viewer = await marketplace.post(f"{API}/listings", json=body(agent["id"]), headers=alan)
+    assert viewer.status_code == 403 and viewer.json()["error"]["code"] == "forbidden"
+    not_owner = await marketplace.post(f"{API}/listings", json=body(agent["id"]), headers=linus)
+    assert not_owner.status_code == 403
+    withdrawn_pin = await marketplace.post(
+        f"{API}/listings", json=body(agent["id"], 1), headers=grace
+    )
+    assert withdrawn_pin.status_code == 409
+    no_version = await marketplace.post(f"{API}/listings", json=body(draft["id"]), headers=grace)
+    assert no_version.status_code == 409
+    old = await marketplace.post(f"{API}/listings", json=body(retired["id"]), headers=grace)
+    assert old.status_code == 409
+    unknown = await marketplace.post(f"{API}/listings", json=body(str(uuid4())), headers=grace)
+    assert unknown.status_code == 404
+    extra = await marketplace.post(
+        f"{API}/listings", json={**body(agent["id"]), "featured": True}, headers=grace
+    )
+    assert extra.status_code == 422
+
+    created = await marketplace.post(f"{API}/listings", json=body(agent["id"], 2), headers=grace)
+    assert created.status_code == 201
+    listing = created.json()
+    assert created.headers["location"] == f"{API}/listings/{listing['id']}"
+    assert [v["version"] for v in listing["versions"]] == [2]
+    assert listing["pinned_version"] == 2
+    version = await marketplace.get(f"{API}/listings/{listing['id']}/versions/2", headers=alan)
+    assert version.status_code == 200
+    assert version.json()["model"] == {"provider": "local", "name": "echo"}
+    assert "instructions" not in version.text
+    other = await marketplace.get(f"{API}/listings/{listing['id']}/versions/1", headers=alan)
+    assert other.status_code == 404
+    wrong = await marketplace.post(
+        f"{API}/listings/{listing['id']}/launch", json={"version": 1}, headers=alan
+    )
+    assert wrong.status_code == 409
+    handoff = await marketplace.post(f"{API}/listings/{listing['id']}/launch", headers=alan)
+    assert handoff.status_code == 200
+    assert handoff.json()["target"] == {
+        "mode": "hosted",
+        "module": "runtime",
+        "endpoint_url": None,
+        "protocol": None,
+    }
+    assert handoff.json()["kind"] == "native" and handoff.json()["version"] == 2
+
+    by_viewer = await marketplace.post(f"{API}/listings/{listing['id']}/withdraw", headers=alan)
+    assert by_viewer.status_code == 403
+    withdrawn = await marketplace.post(f"{API}/listings/{listing['id']}/withdraw", headers=grace)
+    assert withdrawn.status_code == 200 and withdrawn.json()["status"] == "withdrawn"
+    assert withdrawn.json()["withdrawn_at"] is not None
+    again = await marketplace.post(f"{API}/listings/{listing['id']}/withdraw", headers=grace)
+    assert again.status_code == 200 and again.json()["status"] == "withdrawn"
+    assert names(await search(marketplace, alan)) == []
+    gone = await marketplace.post(f"{API}/listings/{listing['id']}/launch", headers=alan)
+    assert gone.status_code == 404
+    admin_view = await marketplace.get(
+        f"{API}/listings/{listing['id']}", headers=as_user(ADA, NORTHWIND, "admin")
+    )
+    assert admin_view.status_code == 200 and admin_view.json()["available"] is False
+
+    republished = await marketplace.post(f"{API}/listings", json=body(agent["id"]), headers=grace)
+    assert republished.status_code == 200
+    assert republished.json()["id"] == listing["id"]
+    assert republished.json()["pinned_version"] is None
+    assert names(await search(marketplace, alan)) == ["Policy Helper"]
+    agents = await listable(marketplace, alan)
+    assert [item["listing"] for item in agents["items"] if item["name"] == "Policy Helper"] == [
+        {"id": listing["id"], "status": "published", "category": "operations"}
+    ]
+
+
+async def test_registry_outage_fails_closed_for_decisions_only(
+    marketplace: httpx.AsyncClient,
+    fake_registry: FakeRegistry,
+    start_worker: Start,
+    as_user: UserHeaders,
+) -> None:
+    agent = fake_registry.register(NORTHWIND, GRACE, "Resilient Agent")
+    fake_registry.publish(agent["id"])
+    await start_worker()
+    grace = as_user(GRACE, NORTHWIND, "builder")
+    alan = as_user(ALAN, NORTHWIND, "viewer")
+    await eventually(lambda: listable(marketplace, alan), lambda b: len(b["items"]) == 1)
+    listing = await list_agent(marketplace, grace, agent["id"])
+    fake_registry.down = True
+    assert names(await search(marketplace, alan)) == ["Resilient Agent"]
+    launch = await marketplace.post(f"{API}/listings/{listing['id']}/launch", headers=alan)
+    assert launch.status_code == 503
+    assert launch.json()["error"]["code"] == "dependency_unavailable"
+    withdraw = await marketplace.post(f"{API}/listings/{listing['id']}/withdraw", headers=grace)
+    assert withdraw.status_code == 503
+    ready = await marketplace.get("/health/ready")
+    assert ready.status_code == 503
+    assert (await marketplace.get("/health/live")).json() == {"status": "ok"}
+
+
+async def test_requests_need_a_marketplace_licence_and_a_session(
+    marketplace: httpx.AsyncClient, as_user: UserHeaders
+) -> None:
+    unlicensed = await marketplace.get(f"{API}/listings", headers=as_user(PAT, FABRIKAM, "admin"))
+    assert unlicensed.status_code == 403
+    assert unlicensed.json()["error"]["code"] == "module_not_licensed"
+    anonymous = await marketplace.get(f"{API}/listings")
+    assert anonymous.status_code == 401
+
+
+async def test_health_ready_checks_database_and_registry(marketplace: httpx.AsyncClient) -> None:
+    ready = await marketplace.get("/health/ready")
+    assert ready.json() == {"status": "ready", "checks": {"database": "ok", "registry": "ok"}}
+
+
+def test_migrations_match_table_definitions(database_url: str) -> None:
+    engine = create_engine(database_url)
+    with engine.connect() as conn:
+        context = MigrationContext.configure(conn, opts={"compare_type": True})
+        assert compare_metadata(context, metadata) == []
+    engine.dispose()
