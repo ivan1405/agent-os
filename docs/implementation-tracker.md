@@ -20,8 +20,8 @@ Base branch for all work: `integration` (baseline 024b643, infrastructure 194f7b
 | Lead | contracts, packages, infrastructure, CI, integration | `integration` | — | in progress | packages 59 tests, bootstrap 7 tests, Compose infra boots | — |
 | A | identity, licensing, api-gateway | — | [46b11149](https://parser.devinenterprise.com/sessions/46b111495bd846f7be2845adde17df40) | running | — | — |
 | B | registry, marketplace | — | [ba8666fe](https://parser.devinenterprise.com/sessions/ba8666fe5cb047d3a6473550bb7e207d) | running | — | — |
-| C | ingestion | — | [2248eff6](https://parser.devinenterprise.com/sessions/2248eff6d3554e15840dd56b0eef4c4d) | running | — | — |
-| D | observability, finops | — | [62a12b20](https://parser.devinenterprise.com/sessions/62a12b20917745aebe4004795dbd7e3c) | running | — | — |
+| C | ingestion | `devin/1797623659-ingestion` | [2248eff6](https://parser.devinenterprise.com/sessions/2248eff6d3554e15840dd56b0eef4c4d) | merged ([#4](https://github.com/ivan1405/agent-os/pull/4)) | 78 tests; boots healthy | follow-up: event usage with missing categories |
+| D | observability, finops | `devin/1797623857-observability-finops` | [62a12b20](https://parser.devinenterprise.com/sessions/62a12b20917745aebe4004795dbd7e3c) | merged ([#5](https://github.com/ivan1405/agent-os/pull/5)) | finops 47, observability 48 tests; ready once identity/licensing land | follow-up: align backfill with ingestion export, nullable categories |
 | E | studio, runtime, model-gateway | — | [21c4f280](https://parser.devinenterprise.com/sessions/21c4f28047424d8fa1d428da1a11fa84) | running | — | — |
 | F | distribution | — | [47240f35](https://parser.devinenterprise.com/sessions/47240f3518b14b4aaf7c2f3adffbea6f) | running | — | — |
 | G | evaluations, governance | `devin/1797623661-evaluations-governance` | [24ce32f8](https://parser.devinenterprise.com/sessions/24ce32f887dd4330974ea3908ee51786) | merged ([#1](https://github.com/ivan1405/agent-os/pull/1)) | governance 75, evaluations 74 tests; both profiles boot healthy | identity approval requirements (A), runtime executions (E) |

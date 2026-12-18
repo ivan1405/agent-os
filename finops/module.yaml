@@ -1,0 +1,63 @@
+schema_version: 1
+id: finops
+name: FinOps
+kind: optional
+profile: finops
+entitlement: finops
+version: 0.1.0
+description: Effective-dated model price tables, cost lines with the applied rate version, monthly advisory budgets, audited repricing and licensed usage backfill.
+service:
+  host: finops
+  port: 8000
+  health: /health/ready
+  database: true
+  worker: true
+routes:
+  - prefix: /api/v1/finops
+dependencies:
+  # Uses identity and licensing (required), ingestion and runtime (optional usage exports).
+  # Listed here once their manifests are on integration; catalog.py rejects unknown ids.
+  required: [identity, licensing]
+  optional: [ingestion]
+actions:
+  - id: finops.cost.read
+    description: Read cost summaries, breakdowns and cost lines with their applied rate version.
+    min_role: viewer
+    licensed: true
+  - id: finops.price.read
+    description: Read the tenant's effective-dated price tables.
+    min_role: viewer
+    licensed: true
+  - id: finops.price.write
+    description: Add a new immutable price table version.
+    min_role: admin
+    licensed: true
+  - id: finops.budget.read
+    description: Read monthly budgets, their status and threshold warnings.
+    min_role: viewer
+    licensed: true
+  - id: finops.budget.write
+    description: Create, change and archive monthly advisory budgets.
+    min_role: admin
+    licensed: true
+  - id: finops.allocation.write
+    description: Assign agents to teams for cost allocation.
+    min_role: admin
+    licensed: true
+  - id: finops.reprice.run
+    description: Reprice existing cost lines against the current price tables with an audit record.
+    min_role: admin
+    licensed: true
+  - id: finops.backfill.run
+    description: Pull eligible usage history from source exports after a license grant.
+    min_role: admin
+    licensed: true
+events:
+  publishes: []
+  consumes:
+    - usage.recorded.v1
+    - license.changed.v1
+ui:
+  feature: finops
+  label: Costs
+  group: Operate

@@ -108,27 +108,43 @@
           ],
           "properties": {
             "input_uncached": {
-              "type": "integer",
+              "type": [
+                "integer",
+                "null"
+              ],
               "minimum": 0
             },
             "cache_read": {
-              "type": "integer",
+              "type": [
+                "integer",
+                "null"
+              ],
               "minimum": 0
             },
             "cache_write": {
-              "type": "integer",
+              "type": [
+                "integer",
+                "null"
+              ],
               "minimum": 0
             },
             "output": {
-              "type": "integer",
+              "type": [
+                "integer",
+                "null"
+              ],
               "minimum": 0
             },
             "reasoning": {
-              "type": "integer",
+              "type": [
+                "integer",
+                "null"
+              ],
               "minimum": 0,
               "description": "Subset of output, reported when the provider separates it."
             }
-          }
+          },
+          "description": "Token counts by category. null means the source did not report the category (unknown), which is different from 0. Nullable since 1.1."
         },
         "pricing": {
           "type": "object",
@@ -167,6 +183,43 @@
               ]
             }
           }
+        },
+        "missing_categories": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "input_uncached",
+              "cache_read",
+              "cache_write",
+              "output",
+              "reasoning"
+            ]
+          },
+          "description": "Categories the source did not report; each is null in tokens. Optional, added in 1.1."
+        },
+        "provider_reported_cost": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": false,
+          "required": [
+            "amount",
+            "currency"
+          ],
+          "properties": {
+            "amount": {
+              "type": "string",
+              "pattern": "^-?[0-9]+(\\.[0-9]{1,12})?$",
+              "description": "Decimal amount as a string. Never a float."
+            },
+            "currency": {
+              "type": "string",
+              "pattern": "^[A-Z]{3}$"
+            }
+          },
+          "description": "Cost reported by the provider for this usage, if any. FinOps never reprices it. Optional, added in 1.1."
         }
       }
     }

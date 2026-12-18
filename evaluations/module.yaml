@@ -14,7 +14,7 @@ service:
 routes:
   - prefix: /api/v1/evaluations
 dependencies:
-  required: []
+  required: [identity, licensing]
   optional: []
 entitlement: evaluations
 actions:

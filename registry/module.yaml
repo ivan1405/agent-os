@@ -14,7 +14,7 @@ service:
 routes:
   - prefix: /api/v1/registry
 dependencies:
-  required: []
+  required: [identity]
   optional: []
 entitlement: null
 actions:

@@ -1,0 +1,1373 @@
+openapi: 3.1.0
+info:
+  title: Agent OS Licensing
+  summary: Plans, tenant module grants, entitlement decisions and the license audit.
+  version: 1.0.0
+paths:
+  /api/v1/licensing/tenant:
+    get:
+      tags:
+      - tenant
+      summary: The active tenant's module licenses (tenant admins, read-only)
+      operationId: getTenantLicenses
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TenantLicenseOut'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorOut'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorOut'
+  /api/v1/licensing/modules:
+    get:
+      tags:
+      - operator
+      summary: Licensable modules from the module catalog
+      operationId: listLicensableModules
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: '#/components/schemas/ModuleOut'
+                type: array
+                title: Response Listlicensablemodules
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorOut'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorOut'
+  /api/v1/licensing/plans:
+    get:
+      tags:
+      - operator
+      summary: List Plans
+      operationId: listPlans
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: '#/components/schemas/PlanOut'
+                type: array
+                title: Response Listplans
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorOut'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorOut'
+    post:
+      tags:
+      - operator
+      summary: Create Plan
+      operationId: createPlan
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PlanCreate'
+        required: true
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlanOut'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorOut'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorOut'
+        '409':
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorOut'
+        '422':
+          description: Unprocessable Content
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorOut'
+  /api/v1/licensing/plans/{plan_id}:
+    put:
+      tags:
+      - operator
+      summary: Update Plan
+      operationId: updatePlan
+      parameters:
+      - name: plan_id
+        in: path
+        required: true
+        schema:
+          type: string
+          maxLength: 63
+          title: Plan Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PlanBody'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlanOut'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorOut'
+          description: Unauthorized
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorOut'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorOut'
+          description: Not Found
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorOut'
+          description: Unprocessable Content
+  /api/v1/licensing/grants:
+    get:
+      tags:
+      - operator
+      summary: List Grants
+      operationId: listGrants
+      parameters:
+      - name: tenant_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Tenant Id
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            maxLength: 512
+          - type: 'null'
+          description: Opaque cursor from next_cursor.
+          title: Cursor
+        description: Opaque cursor from next_cursor.
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 200
+          minimum: 1
+          default: 50
+          title: Limit
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GrantPage'
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorOut'
+          description: Bad Request
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorOut'
+          description: Unauthorized
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorOut'
+          description: Forbidden
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    post:
+      tags:
+      - operator
+      summary: Create Grant
+      operationId: createGrant
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GrantCreate'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GrantOut'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorOut'
+          description: Unauthorized
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorOut'
+          description: Forbidden
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorOut'
+          description: Conflict
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorOut'
+          description: Unprocessable Content
+  /api/v1/licensing/grants/{grant_id}:
+    get:
+      tags:
+      - operator
+      summary: Get Grant
+      operationId: getGrant
+      parameters:
+      - name: grant_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Grant Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GrantOut'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorOut'
+          description: Unauthorized
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorOut'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorOut'
+          description: Not Found
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    patch:
+      tags:
+      - operator
+      summary: Change validity, limits or plan of an active or pending grant
+      operationId: updateGrant
+      parameters:
+      - name: grant_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Grant Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GrantUpdate'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GrantOut'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorOut'
+          description: Unauthorized
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorOut'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorOut'
+          description: Not Found
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorOut'
+          description: Conflict
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorOut'
+          description: Unprocessable Content
+  /api/v1/licensing/grants/{grant_id}/suspend:
+    post:
+      tags:
+      - operator
+      summary: Suspend Grant
+      operationId: suspendGrant
+      parameters:
+      - name: grant_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Grant Id
+      requestBody:
+        content:
+          application/json:
+            schema:
+              anyOf:
+              - $ref: '#/components/schemas/StatusChange'
+              - type: 'null'
+              title: Body
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GrantOut'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorOut'
+          description: Unauthorized
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorOut'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorOut'
+          description: Not Found
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorOut'
+          description: Conflict
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/licensing/grants/{grant_id}/revoke:
+    post:
+      tags:
+      - operator
+      summary: Revoke Grant
+      operationId: revokeGrant
+      parameters:
+      - name: grant_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Grant Id
+      requestBody:
+        content:
+          application/json:
+            schema:
+              anyOf:
+              - $ref: '#/components/schemas/StatusChange'
+              - type: 'null'
+              title: Body
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GrantOut'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorOut'
+          description: Unauthorized
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorOut'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorOut'
+          description: Not Found
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorOut'
+          description: Conflict
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/licensing/grants/{grant_id}/reactivate:
+    post:
+      tags:
+      - operator
+      summary: Reactivate Grant
+      operationId: reactivateGrant
+      parameters:
+      - name: grant_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Grant Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Reactivation'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GrantOut'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorOut'
+          description: Unauthorized
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorOut'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorOut'
+          description: Not Found
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorOut'
+          description: Conflict
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorOut'
+          description: Unprocessable Content
+  /api/v1/licensing/audit:
+    get:
+      tags:
+      - operator
+      summary: Append-only license audit, newest first
+      operationId: listGrantAudit
+      parameters:
+      - name: tenant_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Tenant Id
+      - name: grant_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Grant Id
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            maxLength: 512
+          - type: 'null'
+          description: Opaque cursor from next_cursor.
+          title: Cursor
+        description: Opaque cursor from next_cursor.
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 200
+          minimum: 1
+          default: 50
+          title: Limit
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditPage'
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorOut'
+          description: Bad Request
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorOut'
+          description: Unauthorized
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorOut'
+          description: Forbidden
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /internal/v1/entitlements/{tenant_id}/{entitlement}:
+    get:
+      tags:
+      - internal
+      summary: Entitlement decision for one tenant and module (service tokens only)
+      operationId: getEntitlementDecision
+      parameters:
+      - name: tenant_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Tenant Id
+      - name: entitlement
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[a-z][a-z0-9-]{0,62}$
+          title: Entitlement
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EntitlementDecisionOut'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorOut'
+          description: Unauthorized
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorOut'
+          description: Forbidden
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorOut'
+          description: Unprocessable Content
+  /internal/v1/entitlements/{tenant_id}:
+    get:
+      tags:
+      - internal
+      summary: Entitlement decisions for every licensable module of one tenant
+      operationId: getTenantEntitlements
+      parameters:
+      - name: tenant_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Tenant Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TenantDecisionsOut'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorOut'
+          description: Unauthorized
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorOut'
+          description: Forbidden
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+components:
+  schemas:
+    AuditOut:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        occurred_at:
+          type: string
+          format: date-time
+          title: Occurred At
+        actor:
+          type: string
+          title: Actor
+        action:
+          type: string
+          title: Action
+        tenant_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Tenant Id
+        grant_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Grant Id
+        plan_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Plan Id
+        entitlement:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Entitlement
+        from_status:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: From Status
+        to_status:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: To Status
+        reason:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Reason
+        details:
+          additionalProperties: true
+          type: object
+          title: Details
+      type: object
+      required:
+      - id
+      - occurred_at
+      - actor
+      - action
+      - tenant_id
+      - grant_id
+      - plan_id
+      - entitlement
+      - from_status
+      - to_status
+      - reason
+      - details
+      title: AuditOut
+    AuditPage:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/AuditOut'
+          type: array
+          title: Items
+        next_cursor:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Next Cursor
+      type: object
+      required:
+      - items
+      - next_cursor
+      title: AuditPage
+    EntitlementDecisionOut:
+      properties:
+        status:
+          type: string
+          enum:
+          - active
+          - none
+          - expired
+          - suspended
+          - revoked
+          title: Status
+        valid_until:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Valid Until
+        limits:
+          additionalProperties:
+            type: string
+          type: object
+          title: Limits
+      type: object
+      required:
+      - status
+      - valid_until
+      - limits
+      title: EntitlementDecisionOut
+      description: 'contracts/auth/README.md: consumed unchanged by agentos_auth.EntitlementClient.'
+    ErrorBody:
+      properties:
+        code:
+          type: string
+          title: Code
+        message:
+          type: string
+          title: Message
+        correlation_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Correlation Id
+        details:
+          items:
+            $ref: '#/components/schemas/ErrorDetail'
+          type: array
+          title: Details
+      type: object
+      required:
+      - code
+      - message
+      title: ErrorBody
+    ErrorDetail:
+      properties:
+        field:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Field
+        issue:
+          type: string
+          title: Issue
+      type: object
+      required:
+      - issue
+      title: ErrorDetail
+    ErrorOut:
+      properties:
+        error:
+          $ref: '#/components/schemas/ErrorBody'
+      type: object
+      required:
+      - error
+      title: ErrorOut
+    GrantCreate:
+      properties:
+        tenant_id:
+          type: string
+          format: uuid
+          title: Tenant Id
+        module:
+          type: string
+          pattern: ^[a-z][a-z0-9-]{0,62}$
+          title: Module
+          description: Licensable module, named by its catalog entitlement (the module
+            id).
+        plan_id:
+          anyOf:
+          - type: string
+            pattern: ^[a-z][a-z0-9-]{0,62}$
+          - type: 'null'
+          title: Plan Id
+        valid_from:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Valid From
+        valid_until:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Valid Until
+        limits:
+          patternProperties:
+            ^[a-z][a-z0-9_]{0,63}$:
+              anyOf:
+              - type: string
+              - type: integer
+              description: Non-negative decimal; money is a decimal string in USD.
+          type: object
+          maxProperties: 32
+          title: Limits
+        reason:
+          anyOf:
+          - type: string
+            maxLength: 500
+          - type: 'null'
+          title: Reason
+      additionalProperties: false
+      type: object
+      required:
+      - tenant_id
+      - module
+      title: GrantCreate
+    GrantOut:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        tenant_id:
+          type: string
+          format: uuid
+          title: Tenant Id
+        entitlement:
+          type: string
+          title: Entitlement
+        plan_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Plan Id
+        status:
+          type: string
+          enum:
+          - active
+          - none
+          - expired
+          - suspended
+          - revoked
+          title: Status
+          description: Effective status at the time of the response.
+        valid_from:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Valid From
+        valid_until:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Valid Until
+        limits:
+          additionalProperties:
+            type: string
+          type: object
+          title: Limits
+        reason:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Reason
+        created_at:
+          type: string
+          format: date-time
+          title: Created At
+        updated_at:
+          type: string
+          format: date-time
+          title: Updated At
+        created_by:
+          type: string
+          title: Created By
+        updated_by:
+          type: string
+          title: Updated By
+      type: object
+      required:
+      - id
+      - tenant_id
+      - entitlement
+      - plan_id
+      - status
+      - valid_from
+      - valid_until
+      - limits
+      - reason
+      - created_at
+      - updated_at
+      - created_by
+      - updated_by
+      title: GrantOut
+    GrantPage:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/GrantOut'
+          type: array
+          title: Items
+        next_cursor:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Next Cursor
+      type: object
+      required:
+      - items
+      - next_cursor
+      title: GrantPage
+    GrantUpdate:
+      properties:
+        plan_id:
+          anyOf:
+          - type: string
+            pattern: ^[a-z][a-z0-9-]{0,62}$
+          - type: 'null'
+          title: Plan Id
+        valid_from:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Valid From
+        valid_until:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Valid Until
+        limits:
+          anyOf:
+          - patternProperties:
+              ^[a-z][a-z0-9_]{0,63}$:
+                anyOf:
+                - type: string
+                - type: integer
+                description: Non-negative decimal; money is a decimal string in USD.
+            type: object
+            maxProperties: 32
+          - type: 'null'
+          title: Limits
+        reason:
+          anyOf:
+          - type: string
+            maxLength: 500
+          - type: 'null'
+          title: Reason
+      additionalProperties: false
+      type: object
+      title: GrantUpdate
+      description: Only the fields present change; `null` clears a validity bound
+        or the plan.
+    HTTPValidationError:
+      properties:
+        detail:
+          items:
+            $ref: '#/components/schemas/ValidationError'
+          type: array
+          title: Detail
+      type: object
+      title: HTTPValidationError
+    ModuleOut:
+      properties:
+        id:
+          type: string
+          title: Id
+        name:
+          type: string
+          title: Name
+        entitlement:
+          type: string
+          title: Entitlement
+        description:
+          type: string
+          title: Description
+      type: object
+      required:
+      - id
+      - name
+      - entitlement
+      - description
+      title: ModuleOut
+    PlanBody:
+      properties:
+        name:
+          type: string
+          maxLength: 120
+          minLength: 1
+          title: Name
+        description:
+          type: string
+          maxLength: 500
+          title: Description
+          default: ''
+        entitlements:
+          items:
+            type: string
+            pattern: ^[a-z][a-z0-9-]{0,62}$
+          type: array
+          maxItems: 64
+          title: Entitlements
+        limits:
+          patternProperties:
+            ^[a-z][a-z0-9_]{0,63}$:
+              anyOf:
+              - type: string
+              - type: integer
+              description: Non-negative decimal; money is a decimal string in USD.
+          type: object
+          maxProperties: 32
+          title: Limits
+      additionalProperties: false
+      type: object
+      required:
+      - name
+      title: PlanBody
+    PlanCreate:
+      properties:
+        name:
+          type: string
+          maxLength: 120
+          minLength: 1
+          title: Name
+        description:
+          type: string
+          maxLength: 500
+          title: Description
+          default: ''
+        entitlements:
+          items:
+            type: string
+            pattern: ^[a-z][a-z0-9-]{0,62}$
+          type: array
+          maxItems: 64
+          title: Entitlements
+        limits:
+          patternProperties:
+            ^[a-z][a-z0-9_]{0,63}$:
+              anyOf:
+              - type: string
+              - type: integer
+              description: Non-negative decimal; money is a decimal string in USD.
+          type: object
+          maxProperties: 32
+          title: Limits
+        id:
+          type: string
+          pattern: ^[a-z][a-z0-9-]{0,62}$
+          title: Id
+      additionalProperties: false
+      type: object
+      required:
+      - name
+      - id
+      title: PlanCreate
+    PlanOut:
+      properties:
+        id:
+          type: string
+          title: Id
+        name:
+          type: string
+          title: Name
+        description:
+          type: string
+          title: Description
+        entitlements:
+          items:
+            type: string
+          type: array
+          title: Entitlements
+        limits:
+          additionalProperties:
+            type: string
+          type: object
+          title: Limits
+        created_at:
+          type: string
+          format: date-time
+          title: Created At
+        updated_at:
+          type: string
+          format: date-time
+          title: Updated At
+      type: object
+      required:
+      - id
+      - name
+      - description
+      - entitlements
+      - limits
+      - created_at
+      - updated_at
+      title: PlanOut
+    PlanRef:
+      properties:
+        id:
+          type: string
+          title: Id
+        name:
+          type: string
+          title: Name
+      type: object
+      required:
+      - id
+      - name
+      title: PlanRef
+    Reactivation:
+      properties:
+        reason:
+          anyOf:
+          - type: string
+            maxLength: 500
+          - type: 'null'
+          title: Reason
+        valid_until:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Valid Until
+          description: New end of validity; required when the grant has expired.
+      additionalProperties: false
+      type: object
+      title: Reactivation
+    StatusChange:
+      properties:
+        reason:
+          anyOf:
+          - type: string
+            maxLength: 500
+          - type: 'null'
+          title: Reason
+      additionalProperties: false
+      type: object
+      title: StatusChange
+    TenantDecisionsOut:
+      properties:
+        tenant_id:
+          type: string
+          format: uuid
+          title: Tenant Id
+        entitlements:
+          additionalProperties:
+            $ref: '#/components/schemas/EntitlementDecisionOut'
+          type: object
+          title: Entitlements
+      type: object
+      required:
+      - tenant_id
+      - entitlements
+      title: TenantDecisionsOut
+    TenantLicenseOut:
+      properties:
+        tenant_id:
+          type: string
+          format: uuid
+          title: Tenant Id
+        modules:
+          items:
+            $ref: '#/components/schemas/TenantModuleOut'
+          type: array
+          title: Modules
+      type: object
+      required:
+      - tenant_id
+      - modules
+      title: TenantLicenseOut
+    TenantModuleOut:
+      properties:
+        entitlement:
+          type: string
+          title: Entitlement
+        name:
+          type: string
+          title: Name
+        status:
+          type: string
+          enum:
+          - active
+          - none
+          - expired
+          - suspended
+          - revoked
+          title: Status
+        valid_from:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Valid From
+        valid_until:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Valid Until
+        limits:
+          additionalProperties:
+            type: string
+          type: object
+          title: Limits
+        plan:
+          anyOf:
+          - $ref: '#/components/schemas/PlanRef'
+          - type: 'null'
+      type: object
+      required:
+      - entitlement
+      - name
+      - status
+      - valid_from
+      - valid_until
+      - limits
+      - plan
+      title: TenantModuleOut
+    ValidationError:
+      properties:
+        loc:
+          items:
+            anyOf:
+            - type: string
+            - type: integer
+          type: array
+          title: Location
+        msg:
+          type: string
+          title: Message
+        type:
+          type: string
+          title: Error Type
+        input:
+          title: Input
+        ctx:
+          type: object
+          title: Context
+      type: object
+      required:
+      - loc
+      - msg
+      - type
+      title: ValidationError

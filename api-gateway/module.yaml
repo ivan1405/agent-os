@@ -1,0 +1,23 @@
+schema_version: 1
+id: api-gateway
+name: API gateway
+kind: core
+profile: null
+version: 0.1.0
+description: The only published HTTP entry point. Routes manifest prefixes to modules, strips spoofable headers, enforces CSRF, size limits and fail-closed licensing, and reports capabilities.
+service:
+  host: api-gateway
+  port: 8000
+  health: /health/ready
+  database: false
+  worker: false
+routes: []
+dependencies:
+  required: [identity, licensing]
+  optional: []
+entitlement: null
+actions: []
+events:
+  publishes: []
+  consumes: []
+ui: null

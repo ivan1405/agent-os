@@ -20,6 +20,8 @@ ROUTES = {
     module.id: [str(route["prefix"]) for route in module.manifest.get("routes") or []]
     for module in load_modules()
 }
+# The gateway serves these itself; its manifest claims no routes so they cannot overlap identity's /api/v1/me.
+ROUTES["api-gateway"] = ["/api/v1/me/capabilities"]
 
 
 def test_common_components_are_valid_openapi() -> None:
