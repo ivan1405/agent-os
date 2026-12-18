@@ -4,6 +4,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import openapiTS, { astToString } from "openapi-typescript";
+import { parse, parseDocument } from "yaml";
 
 const contracts = new URL("../../contracts/http/", import.meta.url).pathname;
 const outDir = new URL("../src/lib/api/generated/", import.meta.url).pathname;
@@ -19,8 +20,23 @@ const services = existsSync(contracts)
 const camel = (name) => name.replace(/-([a-z])/g, (_, c) => c.toUpperCase());
 
 const files = new Map();
+/**
+ * A contract with a duplicated mapping key is still generated (the last definition wins, as in
+ * the Python services that load it) but flagged, so one broken contract doesn't block the rest.
+ */
+function source(file, service) {
+  const text = readFileSync(file, "utf8");
+  const duplicates = parseDocument(text).errors.filter((e) => e.code === "DUPLICATE_KEY");
+  if (!duplicates.length) return new URL(`file://${file}`);
+  for (const e of duplicates)
+    console.warn(`warning: ${service}: ${e.message.split("\n")[0]}; the last definition wins`);
+  return parse(text, { uniqueKeys: false });
+}
+
 for (const service of services) {
-  const ast = await openapiTS(new URL(`file://${join(contracts, service, "v1/openapi.yaml")}`), {
+  const file = join(contracts, service, "v1/openapi.yaml");
+  const ast = await openapiTS(source(file, service), {
+    cwd: new URL(`file://${file}`),
     alphabetize: true,
     // Bare `type: object` schemas (free-form payloads) become Record<string, unknown>, not never.
     emptyObjectsUnknown: true,

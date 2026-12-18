@@ -626,11 +626,11 @@ export interface components {
             };
         };
         UsageRecord: {
-            /** @description All required categories are known and a usage.recorded.v1 event was published. */
+            /** @description The four required categories (input_uncached, cache_read, cache_write, output) are known. */
             confirmed: boolean;
             /** @description Provider message or request id when the source records one. */
             invocation_id: string | null;
-            missing_categories: ("input_uncached" | "cache_read" | "cache_write" | "output")[];
+            missing_categories: ("input_uncached" | "cache_read" | "cache_write" | "output" | "reasoning")[];
             model: string;
             /** Format: date-time */
             occurred_at: string;
