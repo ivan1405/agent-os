@@ -1,0 +1,44 @@
+schema_version: 1
+id: marketplace
+name: Marketplace
+kind: optional
+profile: marketplace
+version: 0.1.0
+description: Private marketplace of approved agent versions with listings, search and filters, version detail and an authorized launch hand-off re-checked against the registry.
+service:
+  host: marketplace
+  port: 8000
+  health: /health/ready
+  database: true
+  worker: true
+routes:
+  - prefix: /api/v1/marketplace
+dependencies:
+  required: [identity, licensing, registry]
+  optional: [governance]
+entitlement: marketplace
+actions:
+  - id: marketplace.listings.read
+    description: Browse and search listings, inspect listed versions and listable agents.
+    min_role: viewer
+    licensed: true
+  - id: marketplace.listings.manage
+    description: Publish or withdraw the listing of an agent the caller manages in the registry.
+    min_role: builder
+    licensed: true
+  - id: marketplace.listings.launch
+    description: Request an authorized launch hand-off for a listed version.
+    min_role: viewer
+    licensed: true
+events:
+  publishes: []
+  consumes:
+    - agent.registered.v1
+    - agent.updated.v1
+    - agent.version.published.v1
+    - agent.version.withdrawn.v1
+    - approval.decided.v1
+ui:
+  feature: marketplace
+  label: Marketplace
+  group: Discover

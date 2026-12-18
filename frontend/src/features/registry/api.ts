@@ -1,0 +1,240 @@
+/** Registry API on contracts/http/registry/v1 (generated types). */
+import { useMemo } from "react";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { Tone } from "@/components/ui/Badge";
+import { useCostBreakdown, type CostGroup } from "@/features/finops/api";
+import { api } from "@/lib/api/client";
+import type { registry } from "@/lib/api/generated";
+import { useTenantKey } from "@/lib/api/queryKeys";
+import type { Page } from "@/lib/api/types";
+import { useCan, useModuleState } from "@/lib/capabilities/CapabilitiesProvider";
+
+type R = registry.components["schemas"];
+export type Agent = R["Agent"];
+export type AgentPage = R["AgentPage"];
+export type AgentKind = Agent["kind"];
+export type AgentLifecycle = Agent["lifecycle"];
+export type AgentProtocol = NonNullable<Agent["protocol"]>;
+export type Visibility = Agent["visibility"];
+export type AgentVersion = R["VersionSummary"];
+export type AgentRegistration = R["AgentRegistration"];
+export type CardImport = R["AgentCardImport"];
+export type ImportApproval = R["ImportApproval"];
+
+export const KIND_LABEL: Record<AgentKind, string> = {
+  native: "Native",
+  external: "External",
+  partner: "Partner",
+};
+
+export const PROTOCOL_LABEL: Record<AgentProtocol, string> = {
+  a2a: "A2A",
+  mcp: "MCP",
+  rest: "REST",
+};
+
+export const LIFECYCLE_LABEL: Record<AgentLifecycle, string> = {
+  draft: "Draft",
+  active: "Active",
+  deprecated: "Deprecated",
+  retired: "Retired",
+};
+
+export const LIFECYCLE_TONE: Record<AgentLifecycle, Tone> = {
+  draft: "neutral",
+  active: "ok",
+  deprecated: "warn",
+  retired: "neutral",
+};
+
+export const VISIBILITY_LABEL: Record<Visibility, string> = {
+  private: "Private",
+  restricted: "Restricted",
+  tenant: "Whole tenant",
+};
+
+export const PROVENANCE_LABEL: Record<Agent["provenance"]["source"], string> = {
+  studio: "Built in Studio",
+  manual: "Registered manually",
+  a2a_card: "Imported from an A2A Agent Card",
+};
+
+export interface AgentListParams {
+  q: string;
+  kind: string;
+  owner_id: string;
+  team: string;
+  lifecycle: string;
+  visibility: string;
+  cursor: string | null;
+}
+
+export function useAgents(params: AgentListParams, limit = 25) {
+  const key = useTenantKey();
+  return useQuery({
+    queryKey: key("registry", "agents", params, limit),
+    queryFn: ({ signal }) =>
+      api<AgentPage>("/api/v1/registry/agents", {
+        query: {
+          q: params.q || undefined,
+          kind: params.kind || undefined,
+          owner_id: params.owner_id || undefined,
+          team: params.team || undefined,
+          lifecycle: params.lifecycle || undefined,
+          visibility: params.visibility || undefined,
+          cursor: params.cursor,
+          limit,
+        },
+        signal,
+      }),
+    placeholderData: keepPreviousData,
+  });
+}
+
+function useDirectoryQuery<T>(select: (page: AgentPage) => T, enabled: boolean) {
+  const key = useTenantKey();
+  return useQuery({
+    queryKey: key("registry", "directory"),
+    queryFn: ({ signal }) =>
+      api<AgentPage>("/api/v1/registry/agents", { query: { limit: 100 }, signal }),
+    select,
+    staleTime: 60_000,
+    enabled,
+  });
+}
+
+const byId = (page: AgentPage) => new Map(page.items.map((a) => [a.id, a]));
+const namesById = (page: AgentPage) => new Map(page.items.map((a) => [a.id, a.name]));
+
+/** The tenant's first 100 agents by id, for screens whose contracts carry only agent ids. */
+export function useAgentDirectory(enabled = true): Map<string, Agent> {
+  const directory = useDirectoryQuery(byId, enabled);
+  return useMemo(() => directory.data ?? new Map<string, Agent>(), [directory.data]);
+}
+
+/** Agent names by id, for labelling usage, runs and sessions that only carry the agent id. */
+export function useAgentNames(enabled = true) {
+  return useDirectoryQuery(namesById, enabled);
+}
+
+/** Teams that own agents, for filters and the registration form. */
+export function useAgentTeams(): string[] {
+  const directory = useAgentDirectory();
+  return useMemo(
+    () =>
+      [
+        ...new Set([...directory.values()].map((a) => a.team).filter((t): t is string => !!t)),
+      ].sort(),
+    [directory],
+  );
+}
+
+export function useAgent(agentId: string) {
+  const key = useTenantKey();
+  return useQuery({
+    queryKey: key("registry", "agent", agentId),
+    queryFn: ({ signal }) =>
+      api<Agent>(`/api/v1/registry/agents/${encodeURIComponent(agentId)}`, { signal }),
+  });
+}
+
+export function useAgentVersions(agentId: string | null, enabled = true) {
+  const key = useTenantKey();
+  return useQuery({
+    queryKey: key("registry", "versions", agentId),
+    queryFn: ({ signal }) =>
+      api<Page<AgentVersion>>(
+        `/api/v1/registry/agents/${encodeURIComponent(agentId ?? "")}/versions`,
+        { query: { limit: 100 }, signal },
+      ),
+    enabled: enabled && !!agentId,
+  });
+}
+
+export function useRegisterAgent() {
+  const key = useTenantKey();
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (body: AgentRegistration) =>
+      api<Agent>("/api/v1/registry/agents", { method: "POST", body }),
+    onSuccess: () => client.invalidateQueries({ queryKey: key("registry") }),
+  });
+}
+
+export function useImports(status: CardImport["status"] | null, enabled = true) {
+  const key = useTenantKey();
+  return useQuery({
+    queryKey: key("registry", "imports", status),
+    queryFn: ({ signal }) =>
+      api<Page<CardImport>>("/api/v1/registry/imports", {
+        query: { status: status ?? undefined, limit: 50 },
+        signal,
+      }),
+    enabled,
+  });
+}
+
+export function useImport(importId: string | null) {
+  const key = useTenantKey();
+  return useQuery({
+    queryKey: key("registry", "import", importId),
+    queryFn: ({ signal }) =>
+      api<CardImport>(`/api/v1/registry/imports/${encodeURIComponent(importId ?? "")}`, { signal }),
+    enabled: !!importId,
+  });
+}
+
+export function useImportCard() {
+  const key = useTenantKey();
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (file: File) => {
+      const form = new FormData();
+      form.append("file", file);
+      return api<CardImport>("/api/v1/registry/imports/a2a", { method: "POST", body: form });
+    },
+    onSuccess: () => client.invalidateQueries({ queryKey: key("registry", "imports") }),
+  });
+}
+
+export function useDecideImport() {
+  const key = useTenantKey();
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (
+      decision:
+        { id: string; approve: true; body: ImportApproval } | { id: string; approve: false },
+    ): Promise<{ import: CardImport; agent: Agent } | CardImport> =>
+      decision.approve
+        ? api<{ import: CardImport; agent: Agent }>(
+            `/api/v1/registry/imports/${encodeURIComponent(decision.id)}/approve`,
+            { method: "POST", body: decision.body },
+          )
+        : api<CardImport>(`/api/v1/registry/imports/${encodeURIComponent(decision.id)}/reject`, {
+            method: "POST",
+          }),
+    onSuccess: () => client.invalidateQueries({ queryKey: key("registry") }),
+  });
+}
+
+const LAST_30_DAYS = {
+  range: "30d",
+  agent: "",
+  source: "",
+  provider: "",
+  model: "",
+  group: "agent",
+} as const;
+
+/** Cost over the last 30 days per agent id, when FinOps is licensed and readable. */
+export function useAgentCosts(agentId?: string) {
+  const enabledModule = useModuleState("finops") === "available";
+  const enabledAllowed = useCan("finops.cost.read");
+  const enabled = enabledModule && enabledAllowed;
+  const breakdown = useCostBreakdown({ ...LAST_30_DAYS, agent: agentId ?? "" }, "agent", enabled);
+  const costs = useMemo(
+    () => new Map<string, CostGroup>((breakdown.data?.items ?? []).map((g) => [g.key, g])),
+    [breakdown.data],
+  );
+  return { enabled, costs, query: breakdown };
+}

@@ -1,0 +1,23 @@
+# Agent OS product entry point. Requires Docker Compose 2.30 or later (include, volume subpath).
+#   docker compose up -d                         Core
+#   docker compose --profile finops up -d        Core plus FinOps
+#   docker compose --profile "*" up -d           everything
+name: agentos
+
+include:
+  - infrastructure/compose.yaml
+  - identity/compose.yaml
+  - licensing/compose.yaml
+  - api-gateway/compose.yaml
+  - frontend/compose.yaml
+  - registry/compose.yaml
+  - marketplace/compose.yaml
+  - governance/compose.yaml
+  - evaluations/compose.yaml
+  - ingestion/compose.yaml
+  - observability/compose.yaml
+  - finops/compose.yaml
+  - distribution/compose.yaml
+  - studio/compose.yaml
+  - runtime/compose.yaml
+  - model-gateway/compose.yaml

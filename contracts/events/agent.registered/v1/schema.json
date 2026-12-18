@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-os.local/contracts/events/agent.registered/v1/schema.json",
+  "title": "Agent registered",
+  "description": "Registry created an agent record (native or external) with an owner.",
+  "x-owner": "registry",
+  "x-consumers": [
+    "marketplace",
+    "observability"
+  ],
+  "x-subject": "events.agent.registered.v1",
+  "allOf": [
+    {
+      "$ref": "../../envelope/v1/schema.json"
+    }
+  ],
+  "properties": {
+    "type": {
+      "const": "agent.registered"
+    },
+    "version": {
+      "const": 1
+    },
+    "data": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "agent_id",
+        "kind",
+        "owner_id",
+        "name"
+      ],
+      "properties": {
+        "agent_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "kind": {
+          "enum": [
+            "native",
+            "external"
+          ]
+        },
+        "owner_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "protocol": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "a2a",
+            "mcp",
+            "rest",
+            null
+          ]
+        }
+      }
+    }
+  }
+}

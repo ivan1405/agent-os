@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Agent OS token claims",
+  "oneOf": [
+    {
+      "type": "object",
+      "required": ["iss", "aud", "typ", "sub", "tid", "role", "op", "sid", "iat", "exp", "jti"],
+      "properties": {
+        "iss": {"const": "agentos-identity"},
+        "aud": {"const": "agentos"},
+        "typ": {"const": "access"},
+        "sub": {"type": "string", "format": "uuid"},
+        "tid": {"type": ["string", "null"], "format": "uuid"},
+        "role": {"enum": ["viewer", "builder", "admin", null]},
+        "op": {"type": "boolean"},
+        "sid": {"type": "string", "format": "uuid"},
+        "iat": {"type": "integer"},
+        "exp": {"type": "integer"},
+        "jti": {"type": "string"}
+      }
+    },
+    {
+      "type": "object",
+      "required": ["iss", "aud", "typ", "sub", "iat", "exp", "jti"],
+      "properties": {
+        "iss": {"const": "agentos-identity"},
+        "aud": {"const": "agentos"},
+        "typ": {"const": "service"},
+        "sub": {"type": "string", "pattern": "^service:[a-z][a-z0-9-]*$"},
+        "iat": {"type": "integer"},
+        "exp": {"type": "integer"},
+        "jti": {"type": "string"}
+      }
+    }
+  ]
+}

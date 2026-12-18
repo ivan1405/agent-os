@@ -1,0 +1,92 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-os.local/contracts/events/run.completed/v1/schema.json",
+  "title": "Agent run completed",
+  "description": "Runtime finished (or failed) one run of an exact agent version.",
+  "x-owner": "runtime",
+  "x-consumers": [
+    "observability",
+    "evaluations"
+  ],
+  "x-subject": "events.run.completed.v1",
+  "allOf": [
+    {
+      "$ref": "../../envelope/v1/schema.json"
+    }
+  ],
+  "properties": {
+    "type": {
+      "const": "run.completed"
+    },
+    "version": {
+      "const": 1
+    },
+    "data": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "run_id",
+        "agent_id",
+        "agent_version",
+        "status",
+        "mode",
+        "started_at",
+        "finished_at",
+        "usage_ids"
+      ],
+      "properties": {
+        "run_id": {
+          "type": "string"
+        },
+        "agent_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "agent_version": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "status": {
+          "enum": [
+            "succeeded",
+            "failed",
+            "cancelled",
+            "timed_out"
+          ]
+        },
+        "mode": {
+          "enum": [
+            "playground",
+            "api",
+            "mcp",
+            "evaluation"
+          ]
+        },
+        "started_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "finished_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "tool_call_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "usage_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "error_code": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    }
+  }
+}

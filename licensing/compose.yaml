@@ -1,0 +1,49 @@
+# Licensing (core). Included from the root compose.yaml; see AGENTS.md.
+x-licensing: &licensing
+  image: agentos/licensing:${AGENTOS_TAG:-dev}
+  environment:
+    AGENTOS_ENV: ${AGENTOS_ENV:-production}
+    AGENTOS_MODULE_ID: licensing
+    AGENTOS_SECRETS_DIR: /run/agentos
+    AGENTOS_DATABASE_HOST: postgres
+    AGENTOS_IDENTITY_URL: http://identity:8000
+    AGENTOS_NATS_URL: nats://nats:4222
+    AGENTOS_LOG_LEVEL: ${AGENTOS_LOG_LEVEL:-INFO}
+  volumes:
+    - type: volume
+      source: secrets
+      target: /run/agentos
+      read_only: true
+      volume: {subpath: licensing}
+
+services:
+  licensing-migrate:
+    <<: *licensing
+    build:
+      context: ..
+      dockerfile: licensing/Dockerfile
+    command: ["agentos-licensing", "migrate"]
+    depends_on:
+      postgres-provision: {condition: service_completed_successfully}
+    restart: "no"
+
+  licensing:
+    <<: *licensing
+    command: ["agentos-licensing", "api"]
+    depends_on:
+      licensing-migrate: {condition: service_completed_successfully}
+      nats-provision: {condition: service_completed_successfully}
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=3).status == 200 else 1)"
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 5s
+    restart: unless-stopped
+
+volumes:
+  secrets: {}

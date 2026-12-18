@@ -1,0 +1,31 @@
+# Model Gateway is a separate image with its own Compose profile and entitlement (brief 3.6), so
+# live-provider keys and outbound access sit in one container that can be enabled or left out on
+# its own. It is only reachable through runtime: it has no public routes and its only internal
+# route accepts runtime's service token. Runtime lists it under `dependencies.optional` because
+# local models run in-process in runtime; only live providers (OpenAI, Anthropic) need it.
+schema_version: 1
+id: model-gateway
+name: Model Gateway
+kind: optional
+profile: model-gateway
+entitlement: model-gateway
+version: 0.1.0
+description: >-
+  Provider-neutral inference for runtime with a deterministic local provider by default and
+  optional OpenAI and Anthropic adapters. Only reachable through runtime (live providers).
+  Never publishes usage; runtime records it.
+service:
+  host: model-gateway
+  port: 8000
+  health: /health/ready
+  database: false
+  worker: false
+routes: []
+dependencies:
+  required: [identity, licensing]
+  optional: []
+actions: []
+events:
+  publishes: []
+  consumes: []
+ui: null

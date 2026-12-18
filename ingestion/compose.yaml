@@ -1,0 +1,63 @@
+# Optional module: `docker compose --profile ingestion up -d`. Internal only; the gateway
+# forwards /api/v1/ingestion. Real session sources: see compose.sources.example.yaml.
+x-ingestion: &ingestion
+  image: agentos/ingestion:${AGENTOS_TAG:-dev}
+  build:
+    context: ..
+    dockerfile: ingestion/Dockerfile
+  profiles: [ingestion]
+  environment:
+    AGENTOS_ENV: ${AGENTOS_ENV:-development}
+    AGENTOS_MODULE_ID: ingestion
+    AGENTOS_SECRETS_DIR: /run/agentos
+    AGENTOS_DATABASE_HOST: postgres
+    AGENTOS_DATABASE_PORT: "5432"
+    AGENTOS_DATABASE_NAME: ingestion
+    AGENTOS_DATABASE_USER: ingestion
+    AGENTOS_NATS_URL: nats://nats:4222
+    AGENTOS_IDENTITY_URL: http://identity:8000
+    AGENTOS_LICENSING_URL: http://licensing:8000
+    AGENTOS_LOG_LEVEL: ${AGENTOS_LOG_LEVEL:-INFO}
+    AGENTOS_INGESTION_FIXTURES: ${AGENTOS_INGESTION_FIXTURES:-on}
+  volumes:
+    - type: volume
+      source: secrets
+      target: /run/agentos
+      read_only: true
+      volume: {subpath: ingestion}
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
+services:
+  ingestion-migrate:
+    <<: *ingestion
+    command: ["agentos-ingestion", "migrate"]
+    restart: "no"
+    depends_on:
+      postgres-provision: {condition: service_completed_successfully}
+
+  ingestion:
+    <<: *ingestion
+    command: ["agentos-ingestion", "api"]
+    depends_on:
+      ingestion-migrate: {condition: service_completed_successfully}
+      nats-provision: {condition: service_completed_successfully}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  ingestion-worker:
+    <<: *ingestion
+    command: ["agentos-ingestion", "worker"]
+    depends_on:
+      ingestion-migrate: {condition: service_completed_successfully}
+      nats-provision: {condition: service_completed_successfully}
+    restart: unless-stopped
+
+volumes:
+  secrets: {}

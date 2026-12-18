@@ -1,0 +1,87 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-os.local/contracts/events/session.imported/v1/schema.json",
+  "title": "Agent session imported",
+  "description": "Ingestion normalized one external agent session (or a new revision of it). Payload carries counts and identifiers only.",
+  "x-owner": "ingestion",
+  "x-consumers": [
+    "observability"
+  ],
+  "x-subject": "events.session.imported.v1",
+  "allOf": [
+    {
+      "$ref": "../../envelope/v1/schema.json"
+    }
+  ],
+  "properties": {
+    "type": {
+      "const": "session.imported"
+    },
+    "version": {
+      "const": 1
+    },
+    "data": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "session_id",
+        "source",
+        "revision",
+        "started_at",
+        "message_count",
+        "usage_record_count"
+      ],
+      "properties": {
+        "session_id": {
+          "type": "string"
+        },
+        "source": {
+          "enum": [
+            "claude_code",
+            "codex"
+          ]
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "project_label": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Redacted display label, never a raw path."
+        },
+        "started_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "ended_at": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "message_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "usage_record_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "models": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

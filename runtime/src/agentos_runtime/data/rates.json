@@ -1,0 +1,26 @@
+{
+  "version": "runtime-sim-2026-12-01",
+  "currency": "USD",
+  "unit": "per_million_tokens",
+  "note": "Synthetic rates for the simulated local models. Estimates, not invoices.",
+  "models": {
+    "local/deterministic": {
+      "input_uncached": "2.00",
+      "cache_read": "0.20",
+      "cache_write": "2.50",
+      "output": "8.00"
+    },
+    "local/sim-small": {
+      "input_uncached": "2.00",
+      "cache_read": "0.20",
+      "cache_write": "2.50",
+      "output": "8.00"
+    },
+    "local/sim-large": {
+      "input_uncached": "4.00",
+      "cache_read": "0.40",
+      "cache_write": "5.00",
+      "output": "16.00"
+    }
+  }
+}

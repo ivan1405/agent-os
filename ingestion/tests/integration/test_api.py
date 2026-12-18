@@ -1,0 +1,486 @@
+"""HTTP behavior through the real app, database and auth stack (identity and licensing faked at HTTP)."""
+
+import json
+from collections.abc import AsyncIterator
+from dataclasses import dataclass
+from typing import Any
+
+import httpx
+import pytest
+import yaml
+from sqlalchemy.ext.asyncio import AsyncEngine
+
+from agentos_ingestion.config import Limits, RootConfig, load_settings
+from agentos_ingestion.domain.cursor import CursorCodec, derive_key
+from agentos_ingestion.main import Services, create_app
+from agentos_ingestion.workers.worker import Worker
+
+from .support import (
+    ADA,
+    ALAN,
+    CONTOSO,
+    GRACE,
+    MAYA,
+    MODULE,
+    NORTHWIND,
+    SENTINELS,
+    Platform,
+    dump_tables,
+    make_worker,
+)
+
+pytestmark = pytest.mark.integration
+FIXTURES = MODULE / "fixtures"
+AGENT = "7a1b2c3d-0000-4000-8000-00000000000a"
+
+
+@dataclass
+class Api:
+    client: httpx.AsyncClient
+    platform: Platform
+    worker: Worker
+    engine: AsyncEngine
+
+    def admin(self) -> dict[str, str]:
+        return self.platform.user(ADA, NORTHWIND, "admin")
+
+    def builder(self) -> dict[str, str]:
+        return self.platform.user(GRACE, NORTHWIND, "builder")
+
+    def viewer(self) -> dict[str, str]:
+        return self.platform.user(ALAN, NORTHWIND, "viewer")
+
+    def other(self) -> dict[str, str]:
+        return self.platform.user(MAYA, CONTOSO, "admin")
+
+    async def source(self, root: str, kind: str, name: str | None = None) -> dict[str, Any]:
+        response = await self.client.post(
+            "/api/v1/ingestion/sources",
+            json={"name": name or root, "kind": kind, "root": root},
+            headers=self.admin(),
+        )
+        assert response.status_code == 201, response.text
+        return dict(response.json())
+
+    async def imported(self, source_id: str, mode: str = "incremental") -> dict[str, Any]:
+        response = await self.client.post(
+            f"/api/v1/ingestion/sources/{source_id}/imports",
+            json={"mode": mode},
+            headers=self.builder(),
+        )
+        assert response.status_code == 202, response.text
+        assert str(await self.worker.run_once()) == response.json()["id"]
+        run = await self.client.get(
+            f"/api/v1/ingestion/imports/{response.json()['id']}", headers=self.viewer()
+        )
+        return dict(run.json())
+
+
+@pytest.fixture
+async def api(engine: AsyncEngine) -> AsyncIterator[Api]:
+    platform = Platform()
+    http = platform.http()
+    settings = load_settings({"AGENTOS_INGESTION_FIXTURES_DIR": str(FIXTURES)})
+    roots = {root.name: root for root in settings.roots}
+    roots["contoso-only"] = RootConfig(
+        "contoso-only", "codex", FIXTURES / "codex", frozenset({CONTOSO})
+    )
+    services = Services(
+        engine=engine,
+        auth=platform.auth(http),
+        cursors=CursorCodec(derive_key("s" * 32, "ingestion-cursor-v1")),
+        roots=roots,
+    )
+    app = create_app(settings, services)
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://ingestion") as client:
+        yield Api(client, platform, make_worker(engine, roots, Limits(settle_seconds=0)), engine)
+    await http.aclose()
+
+
+async def test_served_schema_declares_the_same_request_bodies_as_the_contract(api: Api) -> None:
+    contract = yaml.safe_load(
+        (MODULE.parent / "contracts" / "http" / "ingestion" / "v1" / "openapi.yaml").read_text()
+    )
+    live = (await api.client.get("/openapi.json")).json()
+
+    def with_body(spec: dict[str, Any]) -> list[str]:
+        return sorted(
+            f"{method.upper()} {path}"
+            for path, operations in spec["paths"].items()
+            for method, operation in operations.items()
+            if method != "parameters" and "requestBody" in operation
+        )
+
+    expected = [
+        "PATCH /api/v1/ingestion/sources/{source_id}",
+        "POST /api/v1/ingestion/batches",
+        "POST /api/v1/ingestion/sources",
+        "POST /api/v1/ingestion/sources/{source_id}/imports",
+        "PUT /api/v1/ingestion/projects/{project_key}/mapping",
+    ]
+    assert (with_body(contract), with_body(live)) == (expected, expected)
+    batch = live["paths"]["/api/v1/ingestion/batches"]["post"]["requestBody"]
+    assert batch["required"] is True
+    assert batch["content"]["application/json"]["schema"]["required"] == [
+        "schema_version",
+        "source_id",
+    ]
+
+
+async def test_fixture_import_reports_status_quarantine_and_sessions(api: Api) -> None:
+    roots = await api.client.get("/api/v1/ingestion/roots", headers=api.viewer())
+    assert [r["name"] for r in roots.json()["items"]] == ["fixtures-claude-code", "fixtures-codex"]
+    source = await api.source("fixtures-claude-code", "claude_code")
+    assert source["status"]["state"] == "never_synced"
+    run = await api.imported(source["id"])
+    assert (run["status"], run["counts"], run["usage_recorded"]) == (
+        "succeeded",
+        {"accepted": 9, "duplicate": 0, "skipped": 2, "failed": 2},
+        4,
+    )
+    status = (
+        await api.client.get(f"/api/v1/ingestion/sources/{source['id']}", headers=api.viewer())
+    ).json()["status"]
+    assert (status["state"], status["totals"], status["quarantined"], status["files_tracked"]) == (
+        "ok",
+        {"accepted": 9, "duplicate": 0, "skipped": 2, "failed": 2},
+        2,
+        2,
+    )
+    quarantine = await api.client.get(
+        f"/api/v1/ingestion/sources/{source['id']}/quarantine", headers=api.viewer()
+    )
+    assert sorted((q["code"], q["line"]) for q in quarantine.json()["items"]) == [
+        ("invalid_json", 6),
+        ("invalid_usage", 3),
+    ]
+    retry = await api.imported(source["id"], "retry")
+    assert (retry["mode"], retry["counts"]) == (
+        "retry",
+        {"accepted": 0, "duplicate": 0, "skipped": 0, "failed": 0},
+    )
+    sessions = (await api.client.get("/api/v1/ingestion/sessions", headers=api.viewer())).json()[
+        "items"
+    ]
+    summary = sorted(
+        (s["session_id"], s["message_count"], s["usage_record_count"], s["tool_names"])
+        for s in sessions
+    )
+    assert summary == [
+        ("5c0f6d1e-2b7a-4c1d-9e30-7a1f2b3c4d01", 5, 3, ["Bash"]),
+        ("5c0f6d1e-2b7a-4c1d-9e30-7a1f2b3c4d02", 2, 1, []),
+    ]
+    bodies = json.dumps([sessions, quarantine.json(), status])
+    for sentinel in SENTINELS:
+        assert sentinel not in bodies
+
+
+async def test_usage_export_pages_with_stable_cursors_inside_a_snapshot(api: Api) -> None:
+    claude = await api.source("fixtures-claude-code", "claude_code")
+    await api.imported(claude["id"])
+    first = await api.client.get(
+        "/api/v1/ingestion/usage", params={"limit": 2}, headers=api.viewer()
+    )
+    body = first.json()
+    assert (len(body["items"]), body["snapshot"]["boundary"]) == (2, "4")
+    assert [item["sequence"] for item in body["items"]] == [1, 2]
+    codex = await api.source("fixtures-codex", "codex")
+    await api.imported(codex["id"])
+    params = {"limit": 2, "cursor": body["next_cursor"]}
+    second = (
+        await api.client.get("/api/v1/ingestion/usage", params=params, headers=api.viewer())
+    ).json()
+    replay = (
+        await api.client.get("/api/v1/ingestion/usage", params=params, headers=api.viewer())
+    ).json()
+    assert second == replay
+    assert ([i["sequence"] for i in second["items"]], second["next_cursor"]) == ([3, 4], None)
+    assert {i["source"]["kind"] for i in second["items"]} == {"claude_code"}
+    unconfirmed = [i for i in body["items"] + second["items"] if not i["confirmed"]]
+    assert [(i["invocation_id"], i["missing_categories"]) for i in unconfirmed] == [
+        ("msg_synthetic_a3", ["cache_read", "cache_write", "reasoning"])
+    ]
+    newer = (
+        await api.client.get(
+            "/api/v1/ingestion/usage", params={"since_boundary": "4"}, headers=api.viewer()
+        )
+    ).json()
+    assert ([i["sequence"] for i in newer["items"]], newer["snapshot"]["boundary"]) == (
+        [5, 6, 7],
+        "7",
+    )
+    assert [i["tokens"] for i in newer["items"]] == [
+        {
+            "input_uncached": 1000,
+            "cache_read": 200,
+            "cache_write": 0,
+            "output": 300,
+            "reasoning": 120,
+        },
+        {
+            "input_uncached": 1000,
+            "cache_read": 800,
+            "cache_write": 0,
+            "output": 400,
+            "reasoning": 130,
+        },
+        {
+            "input_uncached": 600,
+            "cache_read": 900,
+            "cache_write": 0,
+            "output": 300,
+            "reasoning": 50,
+        },
+    ]
+    assert newer["items"][0]["pricing"] == {
+        "status": "unpriced",
+        "currency": "USD",
+        "rate_version": None,
+        "estimated_cost": None,
+    }
+    filtered = await api.client.get(
+        "/api/v1/ingestion/usage",
+        params={"occurred_from": "2026-11-04T00:00:00Z"},
+        headers=api.viewer(),
+    )
+    assert [i["source"]["kind"] for i in filtered.json()["items"]] == ["codex", "codex", "codex"]
+    mismatched = await api.client.get(
+        "/api/v1/ingestion/usage",
+        params={"cursor": body["next_cursor"], "since_boundary": "1"},
+        headers=api.viewer(),
+    )
+    assert mismatched.status_code == 400
+
+
+async def test_other_tenants_get_404_and_cannot_reuse_cursors(api: Api) -> None:
+    source = await api.source("fixtures-claude-code", "claude_code")
+    run = await api.imported(source["id"])
+    sessions = (await api.client.get("/api/v1/ingestion/sessions", headers=api.viewer())).json()[
+        "items"
+    ]
+    page = (
+        await api.client.get("/api/v1/ingestion/usage", params={"limit": 1}, headers=api.viewer())
+    ).json()
+    other = api.other()
+    for path in (
+        f"/api/v1/ingestion/sources/{source['id']}",
+        f"/api/v1/ingestion/sources/{source['id']}/quarantine",
+        f"/api/v1/ingestion/sources/{source['id']}/imports",
+        f"/api/v1/ingestion/imports/{run['id']}",
+        f"/api/v1/ingestion/sessions/{sessions[0]['id']}",
+    ):
+        response = await api.client.get(path, headers=other)
+        assert (path, response.status_code, response.json()["error"]["code"]) == (
+            path,
+            404,
+            "not_found",
+        )
+    patched = await api.client.patch(
+        f"/api/v1/ingestion/sources/{source['id']}", json={"enabled": False}, headers=other
+    )
+    started = await api.client.post(
+        f"/api/v1/ingestion/sources/{source['id']}/imports", json={"mode": "rescan"}, headers=other
+    )
+    assert (patched.status_code, started.status_code) == (404, 404)
+    stolen = await api.client.get(
+        "/api/v1/ingestion/usage", params={"cursor": page["next_cursor"]}, headers=other
+    )
+    assert (stolen.status_code, stolen.json()["error"]["code"]) == (400, "bad_request")
+    empty = (await api.client.get("/api/v1/ingestion/usage", headers=other)).json()
+    assert (empty["items"], empty["snapshot"]["boundary"]) == ([], "0")
+    assert (await api.client.get("/api/v1/ingestion/sessions", headers=other)).json()["items"] == []
+    northwind_roots = await api.client.get("/api/v1/ingestion/roots", headers=api.viewer())
+    assert "contoso-only" not in [r["name"] for r in northwind_roots.json()["items"]]
+    denied = await api.client.post(
+        "/api/v1/ingestion/sources",
+        json={"name": "x", "kind": "codex", "root": "contoso-only"},
+        headers=api.admin(),
+    )
+    assert denied.status_code == 404
+
+
+async def test_roles_licensing_and_correlation(api: Api) -> None:
+    body = {"name": "c", "kind": "claude_code", "root": "fixtures-claude-code"}
+    viewer = await api.client.post("/api/v1/ingestion/sources", json=body, headers=api.viewer())
+    assert (viewer.status_code, viewer.json()["error"]["code"]) == (403, "forbidden")
+    unauthenticated = await api.client.get("/api/v1/ingestion/sources")
+    assert unauthenticated.status_code == 401
+    api.platform.entitlements[NORTHWIND] = "expired"
+    unlicensed = await api.client.get(
+        "/api/v1/ingestion/sources", headers={**api.viewer(), "X-Correlation-Id": "corr-test-1"}
+    )
+    assert (unlicensed.status_code, unlicensed.json()["error"]["code"]) == (
+        403,
+        "module_not_licensed",
+    )
+    assert unlicensed.headers["x-correlation-id"] == "corr-test-1"
+    assert unlicensed.json()["error"]["correlation_id"] == "corr-test-1"
+    api.platform.entitlements[NORTHWIND] = "active"
+    api.platform.licensing_down = True
+    down = await api.client.get("/api/v1/ingestion/sources", headers=api.viewer())
+    assert (down.status_code, down.json()["error"]["code"]) == (503, "dependency_unavailable")
+    api.platform.licensing_down = False
+    live = await api.client.get("/health/live")
+    ready = await api.client.get("/health/ready")
+    assert (live.status_code, ready.status_code) == (200, 200)
+
+
+async def test_internal_export_is_for_finops_and_observability_and_rechecks_the_license(
+    api: Api,
+) -> None:
+    source = await api.source("fixtures-codex", "codex")
+    await api.imported(source["id"])
+    path = f"/internal/v1/tenants/{NORTHWIND}/usage"
+    finops = {"Authorization": f"Bearer {api.platform.service('finops')}"}
+    ok = await api.client.get(path, headers=finops)
+    assert ([i["sequence"] for i in ok.json()["items"]], ok.json()["snapshot"]["boundary"]) == (
+        [1, 2, 3],
+        "3",
+    )
+    registry = await api.client.get(
+        path, headers={"Authorization": f"Bearer {api.platform.service('registry')}"}
+    )
+    user = await api.client.get(path, headers=api.admin())
+    assert (registry.status_code, user.status_code) == (403, 403)
+    contoso = await api.client.get(f"/internal/v1/tenants/{CONTOSO}/usage", headers=finops)
+    assert contoso.json()["items"] == []
+    api.platform.entitlements[NORTHWIND] = "revoked"
+    revoked = await api.client.get(path, headers=finops)
+    assert (revoked.status_code, revoked.json()["error"]["code"]) == (403, "module_not_licensed")
+
+
+async def test_owner_maps_projects_and_sources_while_unmapped_data_stays_visible(api: Api) -> None:
+    claude = await api.source("fixtures-claude-code", "claude_code")
+    projects = (await api.client.get("/api/v1/ingestion/projects", headers=api.viewer())).json()[
+        "items"
+    ]
+    assert projects == []
+    await api.imported(claude["id"])
+    projects = (await api.client.get("/api/v1/ingestion/projects", headers=api.viewer())).json()[
+        "items"
+    ]
+    assert len(projects) == 2
+    key = projects[0]["project_key"]
+    builder = await api.client.put(
+        f"/api/v1/ingestion/projects/{key}/mapping", json={"agent_id": AGENT}, headers=api.builder()
+    )
+    assert builder.status_code == 403
+    mapped = await api.client.put(
+        f"/api/v1/ingestion/projects/{key}/mapping",
+        json={"agent_id": AGENT, "alias": "Ledger bot"},
+        headers=api.admin(),
+    )
+    assert (mapped.status_code, mapped.json()["agent_id"], mapped.json()["alias"]) == (
+        200,
+        AGENT,
+        "Ledger bot",
+    )
+    assert mapped.json()["label"] == projects[0]["label"]
+    unknown = await api.client.put(
+        "/api/v1/ingestion/projects/prj_00000000000000000000/mapping",
+        json={"agent_id": AGENT},
+        headers=api.admin(),
+    )
+    assert unknown.status_code == 404
+    with_agent = (
+        await api.client.get(
+            "/api/v1/ingestion/sessions", params={"mapped": "true"}, headers=api.viewer()
+        )
+    ).json()
+    without = (
+        await api.client.get(
+            "/api/v1/ingestion/sessions", params={"mapped": "false"}, headers=api.viewer()
+        )
+    ).json()
+    assert (len(with_agent["items"]), len(without["items"])) == (1, 1)
+    assert with_agent["items"][0]["agent_id"] == AGENT
+    codex = await api.source("fixtures-codex", "codex")
+    patched = await api.client.patch(
+        f"/api/v1/ingestion/sources/{codex['id']}", json={"agent_id": AGENT}, headers=api.builder()
+    )
+    assert patched.status_code == 403
+    patched = await api.client.patch(
+        f"/api/v1/ingestion/sources/{codex['id']}", json={"agent_id": AGENT}, headers=api.admin()
+    )
+    assert patched.json()["agent_id"] == AGENT
+    await api.imported(codex["id"])
+    usage = (await api.client.get("/api/v1/ingestion/usage", headers=api.viewer())).json()["items"]
+    assert [i["source"]["agent_id"] for i in usage if i["source"]["kind"] == "codex"] == [
+        AGENT,
+        AGENT,
+        AGENT,
+    ]
+
+
+async def test_normalized_batches_deduplicate_and_reject_items_individually(api: Api) -> None:
+    created = await api.client.post(
+        "/api/v1/ingestion/sources",
+        json={"name": "ci-exporter", "kind": "normalized_batch"},
+        headers=api.admin(),
+    )
+    source_id = created.json()["id"]
+    batch = {
+        "schema_version": 1,
+        "source_id": source_id,
+        "sessions": [{"kind": "codex", "session_id": "batch-s1", "project": "billing"}],
+        "usage": [
+            {
+                "kind": "codex",
+                "session_id": "batch-s1",
+                "invocation_id": f"call-{n}",
+                "occurred_at": f"2026-11-05T08:00:0{n}Z",
+                "provider": "openai",
+                "model": "gpt-5.1",
+                "tokens": {
+                    "input_uncached": 10 * n,
+                    "cache_read": 0,
+                    "cache_write": 0,
+                    "output": n,
+                },
+            }
+            for n in (1, 2)
+        ]
+        + [
+            {
+                "kind": "codex",
+                "session_id": "batch-s1",
+                "invocation_id": "bad",
+                "occurred_at": "yesterday",
+            }
+        ],
+    }
+    first = await api.client.post("/api/v1/ingestion/batches", json=batch, headers=api.builder())
+    assert (first.status_code, first.json()["counts"], first.json()["usage_recorded"]) == (
+        200,
+        {"accepted": 2, "duplicate": 0, "skipped": 1, "failed": 1},
+        2,
+    )
+    assert first.json()["rejected"] == [{"section": "usage", "index": 2, "code": "invalid_item"}]
+    second = await api.client.post("/api/v1/ingestion/batches", json=batch, headers=api.builder())
+    assert (second.json()["counts"], second.json()["usage_recorded"]) == (
+        {"accepted": 0, "duplicate": 2, "skipped": 1, "failed": 1},
+        0,
+    )
+    other = await api.client.post("/api/v1/ingestion/batches", json=batch, headers=api.other())
+    assert other.status_code == 404
+    drifted = {
+        **batch,
+        "sessions": [],
+        "usage": [{**batch["usage"][0], "prompt": "SYNTHETIC-PROMPT-ALPHA"}],
+    }
+    tolerated = await api.client.post(
+        "/api/v1/ingestion/batches", json=drifted, headers=api.builder()
+    )
+    assert (tolerated.status_code, tolerated.json()["counts"]["duplicate"]) == (200, 1)
+    assert "SYNTHETIC" not in tolerated.text
+    assert "SYNTHETIC" not in await dump_tables(api.engine)
+    unversioned = await api.client.post(
+        "/api/v1/ingestion/batches", json={**batch, "schema_version": 2}, headers=api.builder()
+    )
+    assert unversioned.status_code == 422
+    usage = (await api.client.get("/api/v1/ingestion/usage", headers=api.viewer())).json()["items"]
+    assert [(i["invocation_id"], i["confirmed"]) for i in usage] == [
+        ("call-1", True),
+        ("call-2", True),
+    ]

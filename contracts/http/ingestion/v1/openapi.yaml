@@ -1,0 +1,887 @@
+openapi: 3.1.0
+info:
+  title: Agent OS Ingestion API
+  version: 1.1.0
+  description: |
+    Ingestion imports external coding-agent sessions (Claude Code JSONL, Codex
+    JSONL and a normalized batch format), stores metadata-only normalized
+    records and owns the authoritative copy of imported usage. It publishes
+    `session.imported.v1` and `usage.recorded.v1` through a transactional outbox.
+
+    ## Privacy
+
+    Responses carry identifiers, counts, labels and metrics only. Prompts,
+    model outputs, tool arguments, secrets and raw file paths are never stored
+    in normalized records, returned, logged or published. Files are referenced
+    by an opaque `file_id`; projects by an opaque `project_key` and a redacted
+    `project_label`.
+
+    ## Usage export (FinOps backfill)
+
+    `GET /api/v1/ingestion/usage` (users) and
+    `GET /internal/v1/tenants/{tenant_id}/usage` (services) return the same
+    tenant-scoped, cursor-paginated list of confirmed and unconfirmed imported
+    usage records. Rules:
+
+    1. Every usage record receives a per-tenant `sequence` when it is recorded
+       (settled). Sequences are assigned in commit order, so a reader never
+       observes a gap that is later filled.
+    2. The first page of an export fixes `snapshot.boundary`, the tenant's
+       highest committed sequence at that moment. Every later page of the same
+       export only returns records with `sequence <= boundary`, so records
+       imported during a long backfill never shift pages. Start a new export
+       with `since_boundary=<previous boundary>` to continue incrementally.
+    3. Records are ordered by `sequence`. `next_cursor` is opaque, signed by
+       ingestion and bound to the tenant, the boundary and the filters;
+       replaying a cursor returns the same page. Cursors from another tenant or
+       with tampered content are rejected with `400 bad_request`.
+    4. `usage_id` equals `data.usage_id` of the matching `usage.recorded.v1`
+       event, so backfill and live delivery converge on the same key.
+    5. Token categories are separate and non-overlapping: `input_uncached`,
+       `cache_read`, `cache_write`, `output` and optional `reasoning` (a subset
+       of `output`). A category the source did not report is `null` and listed
+       in `missing_categories` (optional `reasoning` included); `null` never
+       means zero. Every record is published as `usage.recorded.v1` (1.1) with
+       the same `tokens` and `missing_categories`. `confirmed: true` means the
+       four required categories are known; unconfirmed records stay out of
+       confirmed totals.
+    6. Ingestion does not price usage. `pricing.status` is `unpriced`; FinOps
+       applies its rate cards.
+    7. `coverage.complete` is false when any source of the tenant has never
+       synced successfully or its last import failed; `coverage.sources`
+       explains each gap.
+  x-owner: ingestion
+servers:
+  - url: http://ingestion:8000
+    description: In-network address. The gateway forwards `/api/v1/ingestion`; `/internal/v1` is never exposed.
+security:
+  - bearer: []
+  - cookie: []
+tags:
+  - name: sources
+  - name: imports
+  - name: sessions
+  - name: mappings
+  - name: batches
+  - name: usage
+  - name: internal
+paths:
+  /api/v1/ingestion/roots:
+    get:
+      tags: [sources]
+      operationId: listRoots
+      summary: Approved source roots the caller's tenant may bind
+      description: |
+        Roots are configured by the platform operator as read-only mounts. Only
+        names and kinds are returned, never filesystem paths. Action
+        `ingestion.sources.read`.
+      responses:
+        "200":
+          description: Roots authorized for the caller's tenant.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items]
+                properties:
+                  items: {type: array, items: {$ref: "#/components/schemas/Root"}}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+  /api/v1/ingestion/sources:
+    get:
+      tags: [sources]
+      operationId: listSources
+      summary: List sources with import status
+      description: Action `ingestion.sources.read`.
+      parameters:
+        - {$ref: "#/components/parameters/Cursor"}
+        - {$ref: "#/components/parameters/Limit"}
+      responses:
+        "200":
+          description: One page of sources, oldest first.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/SourcePage"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+    post:
+      tags: [sources]
+      operationId: createSource
+      summary: Bind an approved root (or a push-only batch source) to the caller's tenant
+      description: |
+        `claude_code` and `codex` sources need a `root` authorized for the tenant
+        whose kind matches. `normalized_batch` sources have no root and accept
+        `POST /api/v1/ingestion/batches`. Names are unique per tenant. Action
+        `ingestion.sources.manage`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/SourceCreate"}
+      responses:
+        "201":
+          description: Source created.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Source"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+        "422": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+  /api/v1/ingestion/sources/{source_id}:
+    parameters:
+      - {$ref: "#/components/parameters/SourceId"}
+    get:
+      tags: [sources]
+      operationId: getSource
+      summary: Source configuration and status
+      description: Another tenant's source id returns 404. Action `ingestion.sources.read`.
+      responses:
+        "200":
+          description: The source.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Source"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+    patch:
+      tags: [sources]
+      operationId: updateSource
+      summary: Rename, enable or disable polling, or map the source to a registry agent
+      description: |
+        `agent_id` maps every session of the source to a registry agent unless a
+        project mapping overrides it; `null` removes the mapping. Action
+        `ingestion.mappings.manage` when `agent_id` is present, otherwise
+        `ingestion.sources.manage`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/SourceUpdate"}
+      responses:
+        "200":
+          description: Updated source.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Source"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+        "422": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+  /api/v1/ingestion/sources/{source_id}/imports:
+    parameters:
+      - {$ref: "#/components/parameters/SourceId"}
+    get:
+      tags: [imports]
+      operationId: listImports
+      summary: Import runs of a source, newest first
+      description: Action `ingestion.sources.read`.
+      parameters:
+        - {$ref: "#/components/parameters/Cursor"}
+        - {$ref: "#/components/parameters/Limit"}
+      responses:
+        "200":
+          description: One page of import runs.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ImportRunPage"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+    post:
+      tags: [imports]
+      operationId: startImport
+      summary: Queue a manual import, rescan or retry
+      description: |
+        `incremental` reads only new complete lines after each file checkpoint.
+        `rescan` re-reads every file from the start; stable record ids make
+        already imported records count as duplicates, never as new usage.
+        `retry` is an incremental import that also retries files whose last read
+        failed. The worker runs queued imports in order. A source has at most one
+        queued or running import; a second request returns `409 conflict`.
+        Action `ingestion.imports.run`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [mode]
+              properties:
+                mode: {type: string, enum: [incremental, rescan, retry]}
+      responses:
+        "202":
+          description: Import queued.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ImportRun"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+        "422": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+  /api/v1/ingestion/imports/{import_id}:
+    parameters:
+      - name: import_id
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+    get:
+      tags: [imports]
+      operationId: getImport
+      summary: One import run
+      description: Action `ingestion.sources.read`.
+      responses:
+        "200":
+          description: The import run.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ImportRun"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+  /api/v1/ingestion/sources/{source_id}/quarantine:
+    parameters:
+      - {$ref: "#/components/parameters/SourceId"}
+    get:
+      tags: [imports]
+      operationId: listQuarantine
+      summary: Malformed or oversized rows that were skipped
+      description: |
+        Diagnostics are sanitized: a stable code, a fixed English explanation,
+        the line number, byte offset, size and a SHA-256 prefix of the row. Row
+        content is never stored. Action `ingestion.sources.read`.
+      parameters:
+        - {$ref: "#/components/parameters/Cursor"}
+        - {$ref: "#/components/parameters/Limit"}
+      responses:
+        "200":
+          description: One page of quarantined rows, newest first.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/QuarantinePage"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+  /api/v1/ingestion/sessions:
+    get:
+      tags: [sessions]
+      operationId: listSessions
+      summary: Imported coding sessions, mapped and unmapped
+      description: |
+        Imported sessions are separate from native agent definitions. Unmapped
+        sessions (`agent_id: null`) are always listed. Action
+        `ingestion.sessions.read`.
+      parameters:
+        - {$ref: "#/components/parameters/Cursor"}
+        - {$ref: "#/components/parameters/Limit"}
+        - name: kind
+          in: query
+          schema: {$ref: "#/components/schemas/ToolKind"}
+        - name: source_id
+          in: query
+          schema: {type: string, format: uuid}
+        - name: agent_id
+          in: query
+          schema: {type: string, format: uuid}
+        - name: mapped
+          in: query
+          schema: {type: boolean}
+      responses:
+        "200":
+          description: One page of sessions, most recently started first.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/SessionPage"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+  /api/v1/ingestion/sessions/{session_ref}:
+    parameters:
+      - name: session_ref
+        in: path
+        required: true
+        description: Ingestion's id for the session (`Session.id`).
+        schema: {type: string, format: uuid}
+    get:
+      tags: [sessions]
+      operationId: getSession
+      summary: One imported session
+      description: Action `ingestion.sessions.read`.
+      responses:
+        "200":
+          description: The session.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Session"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+  /api/v1/ingestion/projects:
+    get:
+      tags: [mappings]
+      operationId: listProjects
+      summary: Projects seen in imported sessions and their agent mapping
+      description: Action `ingestion.sessions.read`.
+      parameters:
+        - {$ref: "#/components/parameters/Cursor"}
+        - {$ref: "#/components/parameters/Limit"}
+      responses:
+        "200":
+          description: One page of projects.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ProjectPage"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+  /api/v1/ingestion/projects/{project_key}/mapping:
+    parameters:
+      - name: project_key
+        in: path
+        required: true
+        schema: {$ref: "#/components/schemas/ProjectKey"}
+    put:
+      tags: [mappings]
+      operationId: mapProject
+      summary: Map a project to a registry agent and set its display alias
+      description: |
+        A project mapping overrides the source mapping. `agent_id: null` removes
+        the mapping; the sessions stay visible as unmapped. Usage already
+        published keeps the agent it was published with. Action
+        `ingestion.mappings.manage`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [agent_id]
+              properties:
+                agent_id: {type: [string, "null"], format: uuid}
+                alias: {type: [string, "null"], pattern: "^[A-Za-z0-9][A-Za-z0-9 ._-]{0,59}$"}
+      responses:
+        "200":
+          description: Updated project.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Project"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "422": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+  /api/v1/ingestion/batches:
+    post:
+      tags: [batches]
+      operationId: submitBatch
+      summary: Submit a versioned normalized batch (schema_version 1)
+      description: |
+        For exporters that already normalized their data. The target source must
+        have kind `normalized_batch`. Items are validated one by one: invalid
+        items are quarantined and reported, valid items are stored. Resubmitting
+        the same items counts them as duplicates. Action
+        `ingestion.batches.submit`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/NormalizedBatch"}
+      responses:
+        "200":
+          description: Batch processed.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/BatchResult"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+        "413": {$ref: "#/components/responses/Error"}
+        "422": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+  /api/v1/ingestion/usage:
+    get:
+      tags: [usage]
+      operationId: exportUsage
+      summary: Paginated usage export for the caller's tenant
+      description: See "Usage export" above. Action `ingestion.usage.export`.
+      parameters:
+        - {$ref: "#/components/parameters/Cursor"}
+        - {$ref: "#/components/parameters/ExportLimit"}
+        - {$ref: "#/components/parameters/OccurredFrom"}
+        - {$ref: "#/components/parameters/OccurredTo"}
+        - {$ref: "#/components/parameters/SinceBoundary"}
+      responses:
+        "200":
+          description: One page of usage records.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/UsagePage"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+  /internal/v1/tenants/{tenant_id}/usage:
+    parameters:
+      - name: tenant_id
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+    get:
+      tags: [internal]
+      operationId: exportUsageForService
+      summary: Usage export for FinOps backfill and Observability
+      description: |
+        Service token required; allowed callers: `finops`, `observability`.
+        Ingestion checks the tenant's `ingestion` entitlement on every page and
+        fails closed. Same semantics as `GET /api/v1/ingestion/usage`; cursors
+        are bound to `tenant_id`.
+      parameters:
+        - {$ref: "#/components/parameters/Cursor"}
+        - {$ref: "#/components/parameters/ExportLimit"}
+        - {$ref: "#/components/parameters/OccurredFrom"}
+        - {$ref: "#/components/parameters/OccurredTo"}
+        - {$ref: "#/components/parameters/SinceBoundary"}
+      responses:
+        "200":
+          description: One page of usage records.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/UsagePage"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+components:
+  securitySchemes:
+    bearer: {type: http, scheme: bearer, bearerFormat: JWT}
+    cookie: {type: apiKey, in: cookie, name: agentos_at}
+  parameters:
+    Cursor:
+      name: cursor
+      in: query
+      description: Opaque cursor from `next_cursor`, signed and bound to the tenant and filters.
+      schema: {type: string, maxLength: 1024}
+    Limit:
+      name: limit
+      in: query
+      schema: {type: integer, minimum: 1, maximum: 100, default: 50}
+    ExportLimit:
+      name: limit
+      in: query
+      schema: {type: integer, minimum: 1, maximum: 1000, default: 200}
+    OccurredFrom:
+      name: occurred_from
+      in: query
+      description: Inclusive lower bound on `occurred_at` (explicit historical window). Must match the cursor's window when a cursor is given.
+      schema: {type: string, format: date-time}
+    OccurredTo:
+      name: occurred_to
+      in: query
+      description: Exclusive upper bound on `occurred_at`. Must match the cursor's window when a cursor is given.
+      schema: {type: string, format: date-time}
+    SinceBoundary:
+      name: since_boundary
+      in: query
+      description: Return only records recorded after a previous export's `snapshot.boundary`.
+      schema: {type: string, pattern: "^[0-9]{1,19}$"}
+    SourceId:
+      name: source_id
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
+  responses:
+    Error:
+      description: Error envelope.
+      content:
+        application/json:
+          schema: {$ref: "../../common/v1/components.yaml#/components/schemas/Error"}
+  schemas:
+    ToolKind:
+      type: string
+      description: The coding tool that produced the session.
+      enum: [claude_code, codex]
+    SourceKind:
+      type: string
+      enum: [claude_code, codex, normalized_batch]
+    ProjectKey:
+      type: string
+      description: Opaque, tenant-scoped project identifier (never derived reversibly from a path).
+      pattern: "^prj_[0-9a-f]{20}$"
+    Counts:
+      type: object
+      additionalProperties: false
+      description: |
+        Row outcomes. `accepted`: produced at least one new normalized record.
+        `duplicate`: every record it produced already existed (reimport,
+        overlapping file, rotation). `skipped`: well formed but carries no
+        record or usage of its own (session metadata lines and batch session
+        entries, which only update session metadata; unknown record types;
+        empty lines). `failed`: quarantined.
+      required: [accepted, duplicate, skipped, failed]
+      properties:
+        accepted: {type: integer, minimum: 0}
+        duplicate: {type: integer, minimum: 0}
+        skipped: {type: integer, minimum: 0}
+        failed: {type: integer, minimum: 0}
+    ActionableError:
+      type: object
+      additionalProperties: false
+      required: [code, message, action]
+      properties:
+        code:
+          type: string
+          enum: [root_unavailable, root_not_authorized, file_too_large, file_unreadable, link_outside_root, too_many_files, not_licensed, licensing_unavailable, internal_error]
+        message: {type: string, description: Fixed English text without paths or content.}
+        action:
+          type: string
+          description: What the operator can do next.
+          enum: [retry, check_mount, raise_limit, contact_operator, renew_license]
+        files: {type: integer, minimum: 0, description: Number of files affected.}
+    Root:
+      type: object
+      additionalProperties: false
+      required: [name, kind, available]
+      properties:
+        name: {type: string, pattern: "^[a-z][a-z0-9-]{0,39}$"}
+        kind: {$ref: "#/components/schemas/ToolKind"}
+        fixtures: {type: boolean, description: True for the built-in synthetic fixtures.}
+        available: {type: boolean, description: The mount exists and is readable.}
+    SourceCreate:
+      type: object
+      additionalProperties: false
+      required: [name, kind]
+      properties:
+        name: {type: string, minLength: 1, maxLength: 80}
+        kind: {$ref: "#/components/schemas/SourceKind"}
+        root: {type: [string, "null"], description: Approved root name; required unless kind is normalized_batch.}
+        poll_interval_seconds:
+          type: [integer, "null"]
+          minimum: 10
+          maximum: 86400
+          description: Incremental polling interval; null means manual imports only.
+        enabled: {type: boolean, default: true}
+    SourceUpdate:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        name: {type: string, minLength: 1, maxLength: 80}
+        poll_interval_seconds: {type: [integer, "null"], minimum: 10, maximum: 86400}
+        enabled: {type: boolean}
+        agent_id: {type: [string, "null"], format: uuid}
+    SourceStatus:
+      type: object
+      additionalProperties: false
+      required: [state, last_sync_at, last_attempt_at, totals, last_run, files_tracked, pending_bytes, error]
+      properties:
+        state: {type: string, enum: [never_synced, queued, running, ok, partial, error, disabled]}
+        last_sync_at: {type: [string, "null"], format: date-time, description: End of the last import that finished without a source-level error.}
+        last_attempt_at: {type: [string, "null"], format: date-time}
+        next_poll_at: {type: [string, "null"], format: date-time}
+        totals: {$ref: "#/components/schemas/Counts"}
+        last_run: {anyOf: [{$ref: "#/components/schemas/ImportRun"}, {type: "null"}]}
+        files_tracked: {type: integer, minimum: 0}
+        pending_bytes: {type: integer, minimum: 0, description: Bytes of incomplete final lines waiting for the writer to finish them.}
+        quarantined: {type: integer, minimum: 0}
+        error: {anyOf: [{$ref: "#/components/schemas/ActionableError"}, {type: "null"}]}
+    Source:
+      type: object
+      additionalProperties: false
+      required: [id, name, kind, root, enabled, poll_interval_seconds, agent_id, status, created_at, updated_at]
+      properties:
+        id: {type: string, format: uuid}
+        name: {type: string}
+        kind: {$ref: "#/components/schemas/SourceKind"}
+        root: {type: [string, "null"]}
+        enabled: {type: boolean}
+        poll_interval_seconds: {type: [integer, "null"]}
+        agent_id: {type: [string, "null"], format: uuid}
+        status: {$ref: "#/components/schemas/SourceStatus"}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+    SourcePage:
+      allOf:
+        - {$ref: "../../common/v1/components.yaml#/components/schemas/Page"}
+        - properties:
+            items: {type: array, items: {$ref: "#/components/schemas/Source"}}
+    ImportRun:
+      type: object
+      additionalProperties: false
+      required: [id, source_id, mode, status, requested_at, started_at, finished_at, counts, files, usage_recorded, error]
+      properties:
+        id: {type: string, format: uuid}
+        source_id: {type: string, format: uuid}
+        mode: {type: string, enum: [incremental, rescan, retry, poll, batch]}
+        status: {type: string, enum: [queued, running, succeeded, partial, failed]}
+        requested_at: {type: string, format: date-time}
+        started_at: {type: [string, "null"], format: date-time}
+        finished_at: {type: [string, "null"], format: date-time}
+        counts: {$ref: "#/components/schemas/Counts"}
+        files:
+          type: object
+          additionalProperties: false
+          required: [seen, read, skipped, rotated]
+          properties:
+            seen: {type: integer, minimum: 0}
+            read: {type: integer, minimum: 0}
+            skipped: {type: integer, minimum: 0}
+            rotated: {type: integer, minimum: 0, description: Files whose generation changed (rotation, truncation or replacement).}
+        usage_recorded: {type: integer, minimum: 0, description: New unique usage records recorded by this run.}
+        error: {anyOf: [{$ref: "#/components/schemas/ActionableError"}, {type: "null"}]}
+    ImportRunPage:
+      allOf:
+        - {$ref: "../../common/v1/components.yaml#/components/schemas/Page"}
+        - properties:
+            items: {type: array, items: {$ref: "#/components/schemas/ImportRun"}}
+    QuarantineEntry:
+      type: object
+      additionalProperties: false
+      required: [id, source_id, file_id, generation, line, byte_offset, size_bytes, code, detail, digest, first_seen_at]
+      properties:
+        id: {type: string, format: uuid}
+        source_id: {type: string, format: uuid}
+        file_id: {type: [string, "null"], pattern: "^fil_[0-9a-f]{20}$", description: Null for normalized batch items.}
+        generation: {type: integer, minimum: 1}
+        line: {type: integer, minimum: 1, description: 1-based line number (item index for batches).}
+        byte_offset: {type: integer, minimum: 0}
+        size_bytes: {type: integer, minimum: 0}
+        code:
+          type: string
+          enum: [invalid_json, not_an_object, record_too_large, invalid_encoding, invalid_timestamp, invalid_usage, missing_identity, invalid_item, unsupported_shape]
+        detail: {type: string, description: Fixed English explanation for the code.}
+        digest: {type: string, pattern: "^[0-9a-f]{16}$", description: SHA-256 prefix of the raw row, for matching with local tools.}
+        first_seen_at: {type: string, format: date-time}
+    QuarantinePage:
+      allOf:
+        - {$ref: "../../common/v1/components.yaml#/components/schemas/Page"}
+        - properties:
+            items: {type: array, items: {$ref: "#/components/schemas/QuarantineEntry"}}
+    Session:
+      type: object
+      additionalProperties: false
+      required: [id, kind, session_id, project_key, project_label, agent_id, mapping, started_at, ended_at, message_count, usage_record_count, tool_call_count, tool_names, models, revision, source_ids]
+      properties:
+        id: {type: string, format: uuid}
+        kind: {$ref: "#/components/schemas/ToolKind"}
+        session_id: {type: string, description: The tool's own session identifier.}
+        project_key: {anyOf: [{$ref: "#/components/schemas/ProjectKey"}, {type: "null"}]}
+        project_label: {type: [string, "null"], description: Owner alias or redacted label, never a raw path.}
+        agent_id: {type: [string, "null"], format: uuid}
+        mapping: {type: string, enum: [project, source, unmapped]}
+        started_at: {type: [string, "null"], format: date-time}
+        ended_at: {type: [string, "null"], format: date-time}
+        message_count: {type: integer, minimum: 0}
+        usage_record_count: {type: integer, minimum: 0}
+        tool_call_count: {type: integer, minimum: 0}
+        tool_names: {type: array, items: {type: string}}
+        models: {type: array, items: {type: string}}
+        revision: {type: integer, minimum: 1}
+        source_ids: {type: array, items: {type: string, format: uuid}}
+    SessionPage:
+      allOf:
+        - {$ref: "../../common/v1/components.yaml#/components/schemas/Page"}
+        - properties:
+            items: {type: array, items: {$ref: "#/components/schemas/Session"}}
+    Project:
+      type: object
+      additionalProperties: false
+      required: [project_key, kind, label, alias, agent_id, session_count]
+      properties:
+        project_key: {$ref: "#/components/schemas/ProjectKey"}
+        kind: {$ref: "#/components/schemas/ToolKind"}
+        label: {type: string, description: Redacted default label.}
+        alias: {type: [string, "null"]}
+        agent_id: {type: [string, "null"], format: uuid}
+        session_count: {type: integer, minimum: 0}
+    ProjectPage:
+      allOf:
+        - {$ref: "../../common/v1/components.yaml#/components/schemas/Page"}
+        - properties:
+            items: {type: array, items: {$ref: "#/components/schemas/Project"}}
+    Tokens:
+      type: object
+      additionalProperties: false
+      required: [input_uncached, cache_read, cache_write, output, reasoning]
+      description: Non-overlapping categories. Null means the source did not report it; it is not zero.
+      properties:
+        input_uncached: {type: [integer, "null"], minimum: 0}
+        cache_read: {type: [integer, "null"], minimum: 0}
+        cache_write: {type: [integer, "null"], minimum: 0}
+        output: {type: [integer, "null"], minimum: 0}
+        reasoning: {type: [integer, "null"], minimum: 0, description: Subset of output.}
+    UsageRecord:
+      type: object
+      additionalProperties: false
+      required: [usage_id, sequence, source, occurred_at, recorded_at, provider, model, invocation_id, tokens, missing_categories, confirmed, reconciliation, pricing, project_key, source_id]
+      properties:
+        usage_id: {type: string, description: Equals `usage.recorded.v1` `data.usage_id`.}
+        sequence: {type: integer, minimum: 1, description: Per-tenant recording order.}
+        source:
+          type: object
+          additionalProperties: false
+          required: [kind, session_id, agent_id, simulated]
+          properties:
+            kind: {$ref: "#/components/schemas/ToolKind"}
+            session_id: {type: string}
+            agent_id: {type: [string, "null"], format: uuid}
+            simulated: {type: boolean, description: True for records imported from the built-in synthetic fixtures.}
+        occurred_at: {type: string, format: date-time}
+        recorded_at: {type: string, format: date-time}
+        provider: {type: string}
+        model: {type: string}
+        invocation_id: {type: [string, "null"], description: Provider message or request id when the source records one.}
+        tokens: {$ref: "#/components/schemas/Tokens"}
+        missing_categories:
+          type: array
+          uniqueItems: true
+          items: {type: string, enum: [input_uncached, cache_read, cache_write, output, reasoning]}
+        confirmed: {type: boolean, description: "The four required categories (input_uncached, cache_read, cache_write, output) are known."}
+        reconciliation:
+          type: string
+          description: |
+            How the per-call counts were derived. `per_call`: the record carried
+            per-call usage. `cumulative_delta`: difference between consecutive
+            cumulative counters. `cumulative_reset`: counters restarted, per-call
+            values used. `max_snapshot`: several streaming snapshots of one call,
+            greatest output kept.
+          enum: [per_call, cumulative_delta, cumulative_reset, max_snapshot]
+        pricing:
+          type: object
+          additionalProperties: false
+          required: [status, currency, rate_version, estimated_cost]
+          properties:
+            status: {const: unpriced}
+            currency: {const: USD}
+            rate_version: {type: "null"}
+            estimated_cost: {type: "null"}
+        project_key: {anyOf: [{$ref: "#/components/schemas/ProjectKey"}, {type: "null"}]}
+        source_id: {type: string, format: uuid, description: The ingestion source that first recorded it.}
+    Coverage:
+      type: object
+      additionalProperties: false
+      required: [complete, sources]
+      properties:
+        complete: {type: boolean}
+        sources:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [source_id, kind, state, last_sync_at, reason]
+            properties:
+              source_id: {type: string, format: uuid}
+              kind: {$ref: "#/components/schemas/SourceKind"}
+              state: {type: string}
+              last_sync_at: {type: [string, "null"], format: date-time}
+              reason: {type: [string, "null"], enum: [never_synced, last_import_failed, disabled, pending_partial_lines, null]}
+    UsagePage:
+      type: object
+      additionalProperties: false
+      required: [items, next_cursor, snapshot, coverage]
+      properties:
+        items: {type: array, items: {$ref: "#/components/schemas/UsageRecord"}}
+        next_cursor: {type: [string, "null"]}
+        snapshot:
+          type: object
+          additionalProperties: false
+          required: [boundary, as_of]
+          properties:
+            boundary: {type: string, pattern: "^[0-9]{1,19}$", description: Highest sequence included in this export.}
+            as_of: {type: string, format: date-time, description: When the boundary was fixed (first page).}
+        coverage: {$ref: "#/components/schemas/Coverage"}
+    BatchTokens:
+      type: object
+      additionalProperties: false
+      description: Omit or null a category the exporter does not know.
+      properties:
+        input_uncached: {type: [integer, "null"], minimum: 0}
+        cache_read: {type: [integer, "null"], minimum: 0}
+        cache_write: {type: [integer, "null"], minimum: 0}
+        output: {type: [integer, "null"], minimum: 0}
+        reasoning: {type: [integer, "null"], minimum: 0}
+    NormalizedBatch:
+      type: object
+      additionalProperties: false
+      required: [schema_version, source_id]
+      properties:
+        schema_version: {const: 1}
+        source_id: {type: string, format: uuid}
+        sessions:
+          type: array
+          maxItems: 500
+          items:
+            type: object
+            required: [kind, session_id]
+            properties:
+              kind: {$ref: "#/components/schemas/ToolKind"}
+              session_id: {type: string, minLength: 1, maxLength: 200}
+              project: {type: [string, "null"], maxLength: 200, description: Exporter's project identifier; hashed into project_key and never returned.}
+              started_at: {type: [string, "null"], format: date-time}
+        records:
+          type: array
+          maxItems: 5000
+          items:
+            type: object
+            required: [kind, session_id, record_id, role, occurred_at]
+            properties:
+              kind: {$ref: "#/components/schemas/ToolKind"}
+              session_id: {type: string, minLength: 1, maxLength: 200}
+              record_id: {type: string, minLength: 1, maxLength: 200}
+              role: {type: string, enum: [user, assistant, tool_call, tool_result, system]}
+              occurred_at: {type: string, format: date-time}
+              tool_name: {type: [string, "null"], maxLength: 100}
+        usage:
+          type: array
+          maxItems: 5000
+          items:
+            type: object
+            required: [kind, session_id, invocation_id, occurred_at, provider, model, tokens]
+            properties:
+              kind: {$ref: "#/components/schemas/ToolKind"}
+              session_id: {type: string, minLength: 1, maxLength: 200}
+              invocation_id: {type: string, minLength: 1, maxLength: 200}
+              occurred_at: {type: string, format: date-time}
+              provider: {type: string, minLength: 1, maxLength: 60}
+              model: {type: string, minLength: 1, maxLength: 120}
+              tokens: {$ref: "#/components/schemas/BatchTokens"}
+    BatchResult:
+      type: object
+      additionalProperties: false
+      required: [import_id, counts, usage_recorded, rejected]
+      properties:
+        import_id: {type: string, format: uuid}
+        counts: {$ref: "#/components/schemas/Counts"}
+        usage_recorded: {type: integer, minimum: 0}
+        rejected:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [section, index, code]
+            properties:
+              section: {type: string, enum: [sessions, records, usage]}
+              index: {type: integer, minimum: 0}
+              code: {type: string}

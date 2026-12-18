@@ -1,0 +1,47 @@
+schema_version: 1
+id: evaluations
+name: Evaluations
+kind: optional
+profile: evaluations
+version: 0.1.0
+description: Datasets and test cases per agent, versioned deterministic checks, evaluation runs over supplied or live outputs, pass rates, case-level results and version comparisons.
+service:
+  host: evaluations
+  port: 8000
+  health: /health/ready
+  database: true
+  worker: true
+routes:
+  - prefix: /api/v1/evaluations
+dependencies:
+  required: [identity, licensing]
+  optional: [runtime]
+entitlement: evaluations
+actions:
+  - id: evaluations.dataset.read
+    description: View datasets, test cases and the supported checks.
+    min_role: viewer
+    licensed: true
+  - id: evaluations.dataset.write
+    description: Create and change datasets and test cases.
+    min_role: builder
+    licensed: true
+  - id: evaluations.run.read
+    description: View evaluation runs, case-level results and version comparisons.
+    min_role: viewer
+    licensed: true
+  - id: evaluations.run.create
+    description: Score supplied outputs against a dataset without executing the agent.
+    min_role: builder
+    licensed: true
+  - id: evaluations.run.live
+    description: Execute the agent version through runtime for each case. Needs the runtime licence and explicit authorization.
+    min_role: admin
+    licensed: true
+events:
+  publishes: [evaluation.completed.v1]
+  consumes: [agent.version.published.v1]
+ui:
+  feature: evaluations
+  label: Evaluations
+  group: Govern

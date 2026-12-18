@@ -1,0 +1,948 @@
+{
+  "schema_version": 1,
+  "modules": [
+    {
+      "schema_version": 1,
+      "id": "api-gateway",
+      "name": "API gateway",
+      "kind": "core",
+      "profile": null,
+      "version": "0.1.0",
+      "description": "The only published HTTP entry point. Routes manifest prefixes to modules, strips spoofable headers, enforces CSRF, size limits and fail-closed licensing, and reports capabilities.",
+      "service": {
+        "host": "api-gateway",
+        "port": 8000,
+        "health": "/health/ready",
+        "database": false,
+        "worker": false
+      },
+      "routes": [],
+      "dependencies": {
+        "required": [
+          "identity",
+          "licensing"
+        ],
+        "optional": []
+      },
+      "entitlement": null,
+      "actions": [],
+      "events": {
+        "publishes": [],
+        "consumes": []
+      },
+      "ui": null
+    },
+    {
+      "schema_version": 1,
+      "id": "distribution",
+      "name": "Distribution",
+      "kind": "optional",
+      "profile": "distribution",
+      "version": "0.1.0",
+      "description": "Authenticated local MCP server that exposes approved, pinned agent versions, plus per-tenant channel setup for ChatGPT, Claude, Microsoft 365 Copilot (Copilot Studio) and custom MCP clients.",
+      "service": {
+        "host": "distribution",
+        "port": 8000,
+        "health": "/health/ready",
+        "database": true,
+        "worker": false
+      },
+      "routes": [
+        {
+          "prefix": "/api/v1/distribution"
+        },
+        {
+          "prefix": "/mcp/v1",
+          "public": true
+        }
+      ],
+      "dependencies": {
+        "required": [
+          "identity",
+          "licensing",
+          "registry"
+        ],
+        "optional": [
+          "governance",
+          "runtime"
+        ]
+      },
+      "entitlement": "distribution",
+      "actions": [
+        {
+          "id": "distribution.channels.read",
+          "description": "View channel configurations, setup status, evidence and setup guides.",
+          "min_role": "viewer",
+          "licensed": true
+        },
+        {
+          "id": "distribution.channels.manage",
+          "description": "Configure channels, run connection tests, record publication, disable, enable and revoke.",
+          "min_role": "admin",
+          "licensed": true
+        },
+        {
+          "id": "distribution.credentials.manage",
+          "description": "Issue, list and revoke tenant-scoped local MCP test credentials.",
+          "min_role": "admin",
+          "licensed": true
+        },
+        {
+          "id": "distribution.audit.read",
+          "description": "Read the MCP and channel audit trail.",
+          "min_role": "admin",
+          "licensed": true
+        },
+        {
+          "id": "distribution.mcp.use",
+          "description": "Discover and invoke approved agent versions through the MCP endpoint with an Agent OS session.",
+          "min_role": "viewer",
+          "licensed": true
+        }
+      ],
+      "events": {
+        "publishes": [],
+        "consumes": [
+          "approval.decided.v1"
+        ]
+      },
+      "ui": {
+        "feature": "distribution",
+        "label": "Distribution",
+        "group": "Operate"
+      }
+    },
+    {
+      "schema_version": 1,
+      "id": "evaluations",
+      "name": "Evaluations",
+      "kind": "optional",
+      "profile": "evaluations",
+      "version": "0.1.0",
+      "description": "Datasets and test cases per agent, versioned deterministic checks, evaluation runs over supplied or live outputs, pass rates, case-level results and version comparisons.",
+      "service": {
+        "host": "evaluations",
+        "port": 8000,
+        "health": "/health/ready",
+        "database": true,
+        "worker": true
+      },
+      "routes": [
+        {
+          "prefix": "/api/v1/evaluations"
+        }
+      ],
+      "dependencies": {
+        "required": [
+          "identity",
+          "licensing"
+        ],
+        "optional": [
+          "runtime"
+        ]
+      },
+      "entitlement": "evaluations",
+      "actions": [
+        {
+          "id": "evaluations.dataset.read",
+          "description": "View datasets, test cases and the supported checks.",
+          "min_role": "viewer",
+          "licensed": true
+        },
+        {
+          "id": "evaluations.dataset.write",
+          "description": "Create and change datasets and test cases.",
+          "min_role": "builder",
+          "licensed": true
+        },
+        {
+          "id": "evaluations.run.read",
+          "description": "View evaluation runs, case-level results and version comparisons.",
+          "min_role": "viewer",
+          "licensed": true
+        },
+        {
+          "id": "evaluations.run.create",
+          "description": "Score supplied outputs against a dataset without executing the agent.",
+          "min_role": "builder",
+          "licensed": true
+        },
+        {
+          "id": "evaluations.run.live",
+          "description": "Execute the agent version through runtime for each case. Needs the runtime licence and explicit authorization.",
+          "min_role": "admin",
+          "licensed": true
+        }
+      ],
+      "events": {
+        "publishes": [
+          "evaluation.completed.v1"
+        ],
+        "consumes": [
+          "agent.version.published.v1"
+        ]
+      },
+      "ui": {
+        "feature": "evaluations",
+        "label": "Evaluations",
+        "group": "Govern"
+      }
+    },
+    {
+      "schema_version": 1,
+      "id": "finops",
+      "name": "FinOps",
+      "kind": "optional",
+      "profile": "finops",
+      "entitlement": "finops",
+      "version": "0.1.0",
+      "description": "Effective-dated model price tables, cost lines with the applied rate version, monthly advisory budgets, audited repricing and licensed usage backfill.",
+      "service": {
+        "host": "finops",
+        "port": 8000,
+        "health": "/health/ready",
+        "database": true,
+        "worker": true
+      },
+      "routes": [
+        {
+          "prefix": "/api/v1/finops"
+        }
+      ],
+      "dependencies": {
+        "required": [
+          "identity",
+          "licensing"
+        ],
+        "optional": [
+          "ingestion",
+          "runtime"
+        ]
+      },
+      "actions": [
+        {
+          "id": "finops.cost.read",
+          "description": "Read cost summaries, breakdowns and cost lines with their applied rate version.",
+          "min_role": "viewer",
+          "licensed": true
+        },
+        {
+          "id": "finops.price.read",
+          "description": "Read the tenant's effective-dated price tables.",
+          "min_role": "viewer",
+          "licensed": true
+        },
+        {
+          "id": "finops.price.write",
+          "description": "Add a new immutable price table version.",
+          "min_role": "admin",
+          "licensed": true
+        },
+        {
+          "id": "finops.budget.read",
+          "description": "Read monthly budgets, their status and threshold warnings.",
+          "min_role": "viewer",
+          "licensed": true
+        },
+        {
+          "id": "finops.budget.write",
+          "description": "Create, change and archive monthly advisory budgets.",
+          "min_role": "admin",
+          "licensed": true
+        },
+        {
+          "id": "finops.allocation.write",
+          "description": "Assign agents to teams for cost allocation.",
+          "min_role": "admin",
+          "licensed": true
+        },
+        {
+          "id": "finops.reprice.run",
+          "description": "Reprice existing cost lines against the current price tables with an audit record.",
+          "min_role": "admin",
+          "licensed": true
+        },
+        {
+          "id": "finops.backfill.run",
+          "description": "Pull eligible usage history from source exports after a license grant.",
+          "min_role": "admin",
+          "licensed": true
+        }
+      ],
+      "events": {
+        "publishes": [],
+        "consumes": [
+          "usage.recorded.v1",
+          "license.changed.v1"
+        ]
+      },
+      "ui": {
+        "feature": "finops",
+        "label": "Costs",
+        "group": "Operate"
+      }
+    },
+    {
+      "schema_version": 1,
+      "id": "governance",
+      "name": "Governance",
+      "kind": "optional",
+      "profile": "governance",
+      "version": "0.1.0",
+      "description": "Approval policies, approval requests bound to one exact agent version, reviewer decisions, a tenant-scoped audit trail and the synchronous decision API that protected actions call.",
+      "service": {
+        "host": "governance",
+        "port": 8000,
+        "health": "/health/ready",
+        "database": true,
+        "worker": true
+      },
+      "routes": [
+        {
+          "prefix": "/api/v1/governance"
+        }
+      ],
+      "dependencies": {
+        "required": [
+          "identity",
+          "licensing"
+        ],
+        "optional": [
+          "evaluations"
+        ]
+      },
+      "entitlement": "governance",
+      "actions": [
+        {
+          "id": "governance.policy.read",
+          "description": "View approval policies and the tenant's Core approval requirements.",
+          "min_role": "viewer",
+          "licensed": true
+        },
+        {
+          "id": "governance.policy.write",
+          "description": "Create and change approval policies.",
+          "min_role": "admin",
+          "licensed": true
+        },
+        {
+          "id": "governance.approval.read",
+          "description": "View approval requests and decisions.",
+          "min_role": "viewer",
+          "licensed": true
+        },
+        {
+          "id": "governance.approval.request",
+          "description": "Request approval of one exact agent version for a governed action.",
+          "min_role": "builder",
+          "licensed": true
+        },
+        {
+          "id": "governance.approval.decide",
+          "description": "Approve, reject or revoke a request made by someone else.",
+          "min_role": "admin",
+          "licensed": true
+        },
+        {
+          "id": "governance.audit.read",
+          "description": "Read the tenant's governance audit trail.",
+          "min_role": "admin",
+          "licensed": true
+        }
+      ],
+      "events": {
+        "publishes": [
+          "approval.decided.v1"
+        ],
+        "consumes": [
+          "agent.version.published.v1",
+          "evaluation.completed.v1"
+        ]
+      },
+      "ui": {
+        "feature": "governance",
+        "label": "Governance",
+        "group": "Govern"
+      }
+    },
+    {
+      "schema_version": 1,
+      "id": "identity",
+      "name": "Identity",
+      "kind": "core",
+      "profile": null,
+      "version": "0.1.0",
+      "description": "Users, tenants, memberships and roles; sign-in sessions, service tokens and the signing keys every service verifies tokens against.",
+      "service": {
+        "host": "identity",
+        "port": 8000,
+        "health": "/health/ready",
+        "database": true,
+        "worker": false
+      },
+      "routes": [
+        {
+          "prefix": "/api/v1/auth",
+          "public": true
+        },
+        {
+          "prefix": "/api/v1/me"
+        },
+        {
+          "prefix": "/api/v1/identity"
+        },
+        {
+          "prefix": "/api/v1/tenants"
+        }
+      ],
+      "dependencies": {
+        "required": [],
+        "optional": []
+      },
+      "entitlement": null,
+      "actions": [
+        {
+          "id": "identity.members.read",
+          "description": "List the members of the active tenant and their roles.",
+          "min_role": "admin"
+        },
+        {
+          "id": "identity.members.manage",
+          "description": "Change the role of another member of the active tenant.",
+          "min_role": "admin"
+        },
+        {
+          "id": "identity.tenants.read",
+          "description": "List every tenant on the platform.",
+          "min_role": "operator"
+        },
+        {
+          "id": "identity.approvals.read",
+          "description": "Read which actions need a governance approval in the active tenant.",
+          "min_role": "admin"
+        },
+        {
+          "id": "identity.approvals.manage",
+          "description": "Choose which actions need a governance approval in the active tenant.",
+          "min_role": "admin"
+        }
+      ],
+      "events": {
+        "publishes": [],
+        "consumes": []
+      },
+      "ui": {
+        "feature": "identity",
+        "label": "Members",
+        "group": "Administer"
+      }
+    },
+    {
+      "schema_version": 1,
+      "id": "ingestion",
+      "name": "Ingestion",
+      "kind": "optional",
+      "profile": "ingestion",
+      "version": "0.1.0",
+      "description": "Imports Claude Code and Codex sessions and normalized batches as metadata-only records, owns imported usage and exports it to FinOps.",
+      "service": {
+        "host": "ingestion",
+        "port": 8000,
+        "health": "/health/ready",
+        "database": true,
+        "worker": true
+      },
+      "routes": [
+        {
+          "prefix": "/api/v1/ingestion"
+        }
+      ],
+      "dependencies": {
+        "required": [
+          "identity",
+          "licensing"
+        ],
+        "optional": []
+      },
+      "entitlement": "ingestion",
+      "actions": [
+        {
+          "id": "ingestion.sources.read",
+          "description": "View approved roots, sources, import runs, status and quarantined row diagnostics.",
+          "min_role": "viewer",
+          "licensed": true
+        },
+        {
+          "id": "ingestion.sources.manage",
+          "description": "Bind an approved root or batch source to the tenant, rename, enable or disable it.",
+          "min_role": "admin",
+          "licensed": true
+        },
+        {
+          "id": "ingestion.imports.run",
+          "description": "Queue a manual import, rescan or retry.",
+          "min_role": "builder",
+          "licensed": true
+        },
+        {
+          "id": "ingestion.sessions.read",
+          "description": "View imported sessions and projects, mapped and unmapped.",
+          "min_role": "viewer",
+          "licensed": true
+        },
+        {
+          "id": "ingestion.mappings.manage",
+          "description": "Map a source or project to a registry agent and set project aliases.",
+          "min_role": "admin",
+          "licensed": true
+        },
+        {
+          "id": "ingestion.batches.submit",
+          "description": "Submit a normalized batch to a batch source.",
+          "min_role": "builder",
+          "licensed": true
+        },
+        {
+          "id": "ingestion.usage.export",
+          "description": "Export imported usage records for the active tenant.",
+          "min_role": "viewer",
+          "licensed": true
+        }
+      ],
+      "events": {
+        "publishes": [
+          "session.imported.v1",
+          "usage.recorded.v1"
+        ],
+        "consumes": []
+      },
+      "ui": {
+        "feature": "ingestion",
+        "label": "Ingestion",
+        "group": "Operate"
+      }
+    },
+    {
+      "schema_version": 1,
+      "id": "licensing",
+      "name": "Licensing",
+      "kind": "core",
+      "profile": null,
+      "version": "0.1.0",
+      "description": "Plans and per-tenant module grants with validity windows, limits, status and an append-only audit; answers the entitlement checks every service makes.",
+      "service": {
+        "host": "licensing",
+        "port": 8000,
+        "health": "/health/ready",
+        "database": true,
+        "worker": false
+      },
+      "routes": [
+        {
+          "prefix": "/api/v1/licensing"
+        }
+      ],
+      "dependencies": {
+        "required": [
+          "identity"
+        ],
+        "optional": []
+      },
+      "entitlement": null,
+      "actions": [
+        {
+          "id": "licensing.tenant.read",
+          "description": "View the active tenant's module licenses, validity windows and limits.",
+          "min_role": "admin"
+        },
+        {
+          "id": "licensing.grants.read",
+          "description": "List licensable modules, plans and every tenant's grants.",
+          "min_role": "operator"
+        },
+        {
+          "id": "licensing.grants.manage",
+          "description": "Grant, change, suspend, revoke and reactivate tenant module licenses.",
+          "min_role": "operator"
+        },
+        {
+          "id": "licensing.plans.manage",
+          "description": "Create and change plans.",
+          "min_role": "operator"
+        },
+        {
+          "id": "licensing.audit.read",
+          "description": "Read the append-only license audit trail.",
+          "min_role": "operator"
+        }
+      ],
+      "events": {
+        "publishes": [
+          "license.changed.v1"
+        ],
+        "consumes": []
+      },
+      "ui": {
+        "feature": "licensing",
+        "label": "Licenses",
+        "group": "Administer"
+      }
+    },
+    {
+      "schema_version": 1,
+      "id": "marketplace",
+      "name": "Marketplace",
+      "kind": "optional",
+      "profile": "marketplace",
+      "version": "0.1.0",
+      "description": "Private marketplace of approved agent versions with listings, search and filters, version detail and an authorized launch hand-off re-checked against the registry.",
+      "service": {
+        "host": "marketplace",
+        "port": 8000,
+        "health": "/health/ready",
+        "database": true,
+        "worker": true
+      },
+      "routes": [
+        {
+          "prefix": "/api/v1/marketplace"
+        }
+      ],
+      "dependencies": {
+        "required": [
+          "identity",
+          "licensing",
+          "registry"
+        ],
+        "optional": [
+          "governance"
+        ]
+      },
+      "entitlement": "marketplace",
+      "actions": [
+        {
+          "id": "marketplace.listings.read",
+          "description": "Browse and search listings, inspect listed versions and listable agents.",
+          "min_role": "viewer",
+          "licensed": true
+        },
+        {
+          "id": "marketplace.listings.manage",
+          "description": "Publish or withdraw the listing of an agent the caller manages in the registry.",
+          "min_role": "builder",
+          "licensed": true
+        },
+        {
+          "id": "marketplace.listings.launch",
+          "description": "Request an authorized launch hand-off for a listed version.",
+          "min_role": "viewer",
+          "licensed": true
+        }
+      ],
+      "events": {
+        "publishes": [],
+        "consumes": [
+          "agent.registered.v1",
+          "agent.updated.v1",
+          "agent.version.published.v1",
+          "agent.version.withdrawn.v1",
+          "approval.decided.v1"
+        ]
+      },
+      "ui": {
+        "feature": "marketplace",
+        "label": "Marketplace",
+        "group": "Discover"
+      }
+    },
+    {
+      "schema_version": 1,
+      "id": "model-gateway",
+      "name": "Model Gateway",
+      "kind": "optional",
+      "profile": "model-gateway",
+      "entitlement": "model-gateway",
+      "version": "0.1.0",
+      "description": "Provider-neutral inference for runtime with a deterministic local provider by default and optional OpenAI and Anthropic adapters. Only reachable through runtime (live providers). Never publishes usage; runtime records it.",
+      "service": {
+        "host": "model-gateway",
+        "port": 8000,
+        "health": "/health/ready",
+        "database": false,
+        "worker": false
+      },
+      "routes": [],
+      "dependencies": {
+        "required": [
+          "identity",
+          "licensing"
+        ],
+        "optional": []
+      },
+      "actions": [],
+      "events": {
+        "publishes": [],
+        "consumes": []
+      },
+      "ui": null
+    },
+    {
+      "schema_version": 1,
+      "id": "observability",
+      "name": "Observability",
+      "kind": "optional",
+      "profile": "observability",
+      "entitlement": "observability",
+      "version": "0.1.0",
+      "description": "Session, run and usage projections with filters, trends, success rate and p95 latency with denominators, data freshness and drill-down to usage records.",
+      "service": {
+        "host": "observability",
+        "port": 8000,
+        "health": "/health/ready",
+        "database": true,
+        "worker": true
+      },
+      "routes": [
+        {
+          "prefix": "/api/v1/observability"
+        }
+      ],
+      "dependencies": {
+        "required": [
+          "identity",
+          "licensing"
+        ],
+        "optional": [
+          "ingestion",
+          "runtime"
+        ]
+      },
+      "actions": [
+        {
+          "id": "observability.read",
+          "description": "Read session, run and usage projections, trends, metrics, freshness and coverage.",
+          "min_role": "viewer",
+          "licensed": true
+        },
+        {
+          "id": "observability.backfill.run",
+          "description": "Pull eligible usage history from source exports after a license grant.",
+          "min_role": "admin",
+          "licensed": true
+        }
+      ],
+      "events": {
+        "publishes": [],
+        "consumes": [
+          "session.imported.v1",
+          "run.completed.v1",
+          "usage.recorded.v1"
+        ]
+      },
+      "ui": {
+        "feature": "observability",
+        "label": "Observability",
+        "group": "Operate"
+      }
+    },
+    {
+      "schema_version": 1,
+      "id": "registry",
+      "name": "Registry",
+      "kind": "core",
+      "profile": null,
+      "version": "0.1.0",
+      "description": "Canonical catalog of native, external and partner agents with owners, visibility, access grants, A2A imports and immutable published versions.",
+      "service": {
+        "host": "registry",
+        "port": 8000,
+        "health": "/health/ready",
+        "database": true,
+        "worker": false
+      },
+      "routes": [
+        {
+          "prefix": "/api/v1/registry"
+        }
+      ],
+      "dependencies": {
+        "required": [
+          "identity"
+        ],
+        "optional": []
+      },
+      "entitlement": null,
+      "actions": [
+        {
+          "id": "registry.agents.read",
+          "description": "List and inspect agents, versions and grants the caller can view.",
+          "min_role": "viewer"
+        },
+        {
+          "id": "registry.agents.register",
+          "description": "Manually register an external or partner agent.",
+          "min_role": "builder"
+        },
+        {
+          "id": "registry.agents.manage",
+          "description": "Change agent metadata, owner, visibility, lifecycle and access grants (owner, manage grantee or admin).",
+          "min_role": "builder"
+        },
+        {
+          "id": "registry.versions.publish",
+          "description": "Publish or withdraw an immutable version of an agent the caller manages.",
+          "min_role": "builder"
+        },
+        {
+          "id": "registry.imports.manage",
+          "description": "Upload, review, approve and reject A2A Agent Card imports.",
+          "min_role": "builder"
+        }
+      ],
+      "events": {
+        "publishes": [
+          "agent.registered.v1",
+          "agent.updated.v1",
+          "agent.version.published.v1",
+          "agent.version.withdrawn.v1"
+        ],
+        "consumes": []
+      },
+      "ui": {
+        "feature": "registry",
+        "label": "Registry",
+        "group": "Discover"
+      }
+    },
+    {
+      "schema_version": 1,
+      "id": "runtime",
+      "name": "Runtime",
+      "kind": "optional",
+      "profile": "runtime",
+      "entitlement": "runtime",
+      "version": "0.1.0",
+      "description": "Executes exact published agent versions after registry access and governance approval checks, persists run state, and owns native model usage (run.completed.v1, usage.recorded.v1 and the tenant-scoped usage export). Calls model-gateway for model requests.",
+      "service": {
+        "host": "runtime",
+        "port": 8000,
+        "health": "/health/ready",
+        "database": true,
+        "worker": true
+      },
+      "routes": [
+        {
+          "prefix": "/api/v1/runtime"
+        }
+      ],
+      "dependencies": {
+        "required": [
+          "identity",
+          "licensing",
+          "registry"
+        ],
+        "optional": [
+          "governance",
+          "model-gateway"
+        ]
+      },
+      "actions": [
+        {
+          "id": "runtime.run.create",
+          "min_role": "viewer",
+          "licensed": true,
+          "description": "Start a run of an exact published agent version the caller may access."
+        },
+        {
+          "id": "runtime.run.read",
+          "min_role": "viewer",
+          "licensed": true,
+          "description": "Read runs (viewers see their own), live status and built-in tools."
+        },
+        {
+          "id": "runtime.run.cancel",
+          "min_role": "viewer",
+          "licensed": true,
+          "description": "Cancel a run (viewers only their own)."
+        },
+        {
+          "id": "runtime.usage.read",
+          "min_role": "admin",
+          "licensed": true,
+          "description": "Export native usage records of the active tenant."
+        }
+      ],
+      "events": {
+        "publishes": [
+          "run.completed.v1",
+          "usage.recorded.v1"
+        ],
+        "consumes": []
+      },
+      "ui": {
+        "feature": "runs",
+        "label": "Runs",
+        "group": "Operate"
+      }
+    },
+    {
+      "schema_version": 1,
+      "id": "studio",
+      "name": "Studio",
+      "kind": "optional",
+      "profile": "studio",
+      "entitlement": "studio",
+      "version": "0.1.0",
+      "description": "Authoring of native agents: drafts (name, instructions, model, approved tools, input schema and test inputs) with validation and ETag/If-Match concurrency, publishing immutable snapshots to the registry, and reverting by publishing an earlier snapshot as a new version.",
+      "service": {
+        "host": "studio",
+        "port": 8000,
+        "health": "/health/ready",
+        "database": true,
+        "worker": false
+      },
+      "routes": [
+        {
+          "prefix": "/api/v1/studio"
+        }
+      ],
+      "dependencies": {
+        "required": [
+          "identity",
+          "licensing",
+          "registry"
+        ],
+        "optional": []
+      },
+      "actions": [
+        {
+          "id": "studio.draft.read",
+          "min_role": "builder",
+          "licensed": true,
+          "description": "List and read drafts, their validation problems and published versions."
+        },
+        {
+          "id": "studio.draft.write",
+          "min_role": "builder",
+          "licensed": true,
+          "description": "Create drafts and edit them (If-Match required)."
+        },
+        {
+          "id": "studio.draft.publish",
+          "min_role": "builder",
+          "licensed": true,
+          "description": "Publish a draft, or revert to an earlier version by publishing it again."
+        }
+      ],
+      "events": {
+        "publishes": [],
+        "consumes": []
+      },
+      "ui": {
+        "feature": "studio",
+        "label": "Studio",
+        "group": "Build"
+      }
+    }
+  ]
+}

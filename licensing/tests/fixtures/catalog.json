@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "modules": [
+    {"id": "identity", "name": "Identity", "kind": "core", "profile": null, "entitlement": null,
+     "description": "Synthetic core module."},
+    {"id": "licensing", "name": "Licensing", "kind": "core", "profile": null, "entitlement": null,
+     "description": "Synthetic core module."},
+    {"id": "api-gateway", "name": "API gateway", "kind": "core", "profile": null,
+     "entitlement": null, "description": "Synthetic core module."},
+    {"id": "finops", "name": "FinOps", "kind": "optional", "profile": "finops",
+     "entitlement": "finops", "description": "Synthetic cost module."},
+    {"id": "evaluations", "name": "Evaluations", "kind": "optional", "profile": "evaluations",
+     "entitlement": "evaluations", "description": "Synthetic evaluation module."},
+    {"id": "governance", "name": "Governance", "kind": "optional", "profile": "governance",
+     "entitlement": "governance", "description": "Synthetic governance module."}
+  ]
+}

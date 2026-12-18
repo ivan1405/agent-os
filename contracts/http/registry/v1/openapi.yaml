@@ -1,0 +1,908 @@
+openapi: 3.1.0
+info:
+  title: Agent OS Registry
+  version: 1.0.0
+  description: |
+    Canonical catalog of native, external and partner agents for one tenant: identity, owner,
+    team, description, tags, capabilities, provenance, lifecycle, visibility, access grants and
+    immutable published versions.
+
+    * Public routes (`/api/v1/registry/...`) take the caller's access token (cookie `agentos_at`
+      or `Authorization: Bearer`). The tenant is always the token's active tenant. Another
+      tenant's ids answer `404`.
+    * Internal routes (`/internal/v1/...`) take a service token (`typ: service`). The caller names
+      the tenant in the query or body; the registry scopes every lookup to it. The gateway never
+      exposes internal routes.
+    * Private instructions are returned only by `GET /internal/v1/agents/{agent_id}/versions/{version}`.
+      Catalog, public and sync responses never include them.
+    * Text that comes from outside the tenant (A2A Agent Cards) is untrusted plain text: it is
+      sanitized, length-limited, flagged in `provenance.untrusted_fields` and never used as
+      instructions.
+    * Errors use `Error` from `contracts/http/common/v1/components.yaml`.
+
+    Access rules (`AccessAction`):
+
+    | Action | Allowed when |
+    | --- | --- |
+    | `view` | tenant admin, owner, any grantee of a `restricted` agent, `manage` grantee, or any member when visibility is `tenant` |
+    | `launch` | `view` is allowed, lifecycle is `active` or `deprecated`, and the requested (or latest) version is `published` |
+    | `manage` | tenant admin, or a builder who is the owner or holds a `manage` grant |
+    | `publish` | same as `manage`, and the agent is not `retired` |
+servers:
+  - url: http://registry:8000
+paths:
+  /api/v1/registry/agents:
+    get:
+      operationId: listAgents
+      summary: List agents the caller can view.
+      parameters:
+        - {name: q, in: query, schema: {type: string, maxLength: 120}, description: "Case-insensitive match on name, description and capabilities."}
+        - {name: kind, in: query, schema: {$ref: "#/components/schemas/AgentKind"}}
+        - {name: team, in: query, schema: {type: string, maxLength: 80}}
+        - {name: tag, in: query, schema: {type: string, maxLength: 40}}
+        - {name: lifecycle, in: query, schema: {$ref: "#/components/schemas/Lifecycle"}}
+        - {name: visibility, in: query, schema: {$ref: "#/components/schemas/Visibility"}}
+        - {name: owner_id, in: query, schema: {type: string, format: uuid}}
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: Newest first.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/AgentPage"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+    post:
+      operationId: registerAgent
+      summary: Manually register an external or partner agent (workflow 1; Core only).
+      description: Native agents are created by Studio through `POST /internal/v1/agents`.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/AgentRegistration"}
+      responses:
+        "201":
+          description: Registered. Emits `agent.registered.v1`.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Agent"}
+        "200":
+          description: Replay of an earlier request with the same `Idempotency-Key`.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Agent"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+        "422": {$ref: "#/components/responses/Error"}
+  /api/v1/registry/agents/{agent_id}:
+    parameters:
+      - $ref: "#/components/parameters/AgentId"
+    get:
+      operationId: getAgent
+      responses:
+        "200":
+          description: Agent record without private instructions.
+          headers:
+            ETag: {schema: {type: string}, description: 'Quoted revision, for example "3".'}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Agent"}
+        "401": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+    patch:
+      operationId: updateAgent
+      summary: Change metadata, owner, visibility or lifecycle. Requires `manage`.
+      parameters:
+        - {name: If-Match, in: header, required: false, schema: {type: string}, description: 'Quoted revision from ETag; a stale value answers 412.'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/AgentUpdate"}
+      responses:
+        "200":
+          description: Updated. Emits `agent.updated.v1` when anything changed.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Agent"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+        "412": {$ref: "#/components/responses/Error"}
+        "422": {$ref: "#/components/responses/Error"}
+  /api/v1/registry/agents/{agent_id}/versions:
+    parameters:
+      - $ref: "#/components/parameters/AgentId"
+    get:
+      operationId: listVersions
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: Newest version first.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/VersionPage"}
+        "401": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+    post:
+      operationId: publishExternalVersion
+      summary: Publish an immutable version of an external or partner agent. Requires `publish`.
+      description: Native versions are published by Studio through `POST /internal/v1/agents/{agent_id}/versions`; this route answers 409 for native agents.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ExternalVersionRequest"}
+      responses:
+        "201":
+          description: Published. Emits `agent.version.published.v1`.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/PublicVersion"}
+        "200":
+          description: Replay of an earlier request with the same `Idempotency-Key`.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/PublicVersion"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+        "422": {$ref: "#/components/responses/Error"}
+  /api/v1/registry/agents/{agent_id}/versions/{version}:
+    parameters:
+      - $ref: "#/components/parameters/AgentId"
+      - $ref: "#/components/parameters/Version"
+    get:
+      operationId: getVersion
+      responses:
+        "200":
+          description: Version snapshot without private instructions.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/PublicVersion"}
+        "401": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+  /api/v1/registry/agents/{agent_id}/versions/{version}/withdraw:
+    parameters:
+      - $ref: "#/components/parameters/AgentId"
+      - $ref: "#/components/parameters/Version"
+    post:
+      operationId: withdrawVersion
+      summary: Withdraw a published version. Withdrawn versions can never be launched again. Requires `manage`.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/WithdrawRequest"}
+      responses:
+        "200":
+          description: Withdrawn (idempotent). Emits `agent.version.withdrawn.v1` the first time.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/PublicVersion"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+  /api/v1/registry/agents/{agent_id}/grants:
+    parameters:
+      - $ref: "#/components/parameters/AgentId"
+    get:
+      operationId: listGrants
+      responses:
+        "200":
+          description: Access grants of the agent. Requires `view`.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: {type: array, items: {$ref: "#/components/schemas/Grant"}}
+        "401": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+  /api/v1/registry/agents/{agent_id}/grants/{user_id}:
+    parameters:
+      - $ref: "#/components/parameters/AgentId"
+      - {name: user_id, in: path, required: true, schema: {type: string, format: uuid}}
+    put:
+      operationId: putGrant
+      summary: Grant or change a colleague's access. Requires `manage`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [permission]
+              properties:
+                permission: {$ref: "#/components/schemas/GrantPermission"}
+      responses:
+        "200":
+          description: Grant stored. Emits `agent.updated.v1` with change `grants`.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Grant"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "422": {$ref: "#/components/responses/Error"}
+    delete:
+      operationId: deleteGrant
+      summary: Remove a grant. Requires `manage`.
+      responses:
+        "204": {description: Removed or absent.}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+  /api/v1/registry/imports:
+    get:
+      operationId: listImports
+      parameters:
+        - {name: status, in: query, schema: {$ref: "#/components/schemas/ImportStatus"}}
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: A2A imports of the tenant, newest first. Requires builder.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ImportPage"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+  /api/v1/registry/imports/a2a:
+    post:
+      operationId: uploadAgentCard
+      summary: Upload an A2A Agent Card JSON file for review. Nothing is registered yet.
+      description: |
+        Accepts A2A 1.0 cards (`supportedInterfaces`) and 0.2/0.3 cards (`url`, optional
+        `preferredTransport`, `protocolVersion`). Required card fields: `name`, `description`,
+        `version`, `capabilities`, `defaultInputModes`, `defaultOutputModes`, `skills`, and either a
+        non-empty `supportedInterfaces` or `url`. Files over 64 KiB, non-JSON content and invalid
+        cards answer 422. The stored proposal holds sanitized fields only, never the raw file.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: {type: string, format: binary, description: The Agent Card JSON file (max 64 KiB).}
+      responses:
+        "201":
+          description: Validated and waiting for review.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/AgentCardImport"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "422": {$ref: "#/components/responses/Error"}
+  /api/v1/registry/imports/{import_id}:
+    parameters:
+      - $ref: "#/components/parameters/ImportId"
+    get:
+      operationId: getImport
+      responses:
+        "200":
+          description: Import with its sanitized proposal and warnings.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/AgentCardImport"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+  /api/v1/registry/imports/{import_id}/approve:
+    parameters:
+      - $ref: "#/components/parameters/ImportId"
+    post:
+      operationId: approveImport
+      summary: Review decision that registers the external agent and, by default, its first version.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ImportApproval"}
+      responses:
+        "201":
+          description: Registered. Emits `agent.registered.v1` and, with `publish_version`, `agent.version.published.v1`.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [import, agent]
+                properties:
+                  import: {$ref: "#/components/schemas/AgentCardImport"}
+                  agent: {$ref: "#/components/schemas/Agent"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+        "422": {$ref: "#/components/responses/Error"}
+  /api/v1/registry/imports/{import_id}/reject:
+    parameters:
+      - $ref: "#/components/parameters/ImportId"
+    post:
+      operationId: rejectImport
+      responses:
+        "200":
+          description: Rejected; nothing was registered.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/AgentCardImport"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+  /internal/v1/agents:
+    post:
+      operationId: createNativeAgent
+      summary: Studio registers a native agent for a tenant.
+      description: 'Allowed services: studio. Lifecycle starts as `draft` and becomes `active` when the first version is published.'
+      security: [{serviceToken: []}]
+      parameters:
+        - $ref: "#/components/parameters/RequiredIdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/NativeAgentCreate"}
+      responses:
+        "201":
+          description: Created. Emits `agent.registered.v1`.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/InternalAgent"}
+        "200":
+          description: Replay with the same key and body.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/InternalAgent"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+        "422": {$ref: "#/components/responses/Error"}
+  /internal/v1/agents/{agent_id}:
+    parameters:
+      - $ref: "#/components/parameters/AgentId"
+      - $ref: "#/components/parameters/TenantQuery"
+    get:
+      operationId: getInternalAgent
+      summary: Catalog record with grants and version summaries; never instructions.
+      description: 'Allowed services: marketplace, studio, runtime, distribution, evaluations, governance, observability.'
+      security: [{serviceToken: []}]
+      responses:
+        "200":
+          description: Agent.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/InternalAgent"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+  /internal/v1/agents/{agent_id}/versions:
+    parameters:
+      - $ref: "#/components/parameters/AgentId"
+    post:
+      operationId: createNativeVersion
+      summary: Studio publishes an immutable native version snapshot.
+      description: |
+        Allowed services: studio. Versions number 1, 2, 3... per agent. The same
+        `Idempotency-Key` with the same body returns the existing version (200); with a different
+        body it answers 409. The agent must be native and not `retired`, and `published_by` must
+        hold `publish` on the agent (403 otherwise).
+      security: [{serviceToken: []}]
+      parameters:
+        - $ref: "#/components/parameters/RequiredIdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/NativeVersionCreate"}
+      responses:
+        "201":
+          description: Published. Emits `agent.version.published.v1`.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/InternalVersion"}
+        "200":
+          description: Replay with the same key and body.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/InternalVersion"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+        "422": {$ref: "#/components/responses/Error"}
+  /internal/v1/agents/{agent_id}/versions/{version}:
+    parameters:
+      - $ref: "#/components/parameters/AgentId"
+      - $ref: "#/components/parameters/Version"
+      - $ref: "#/components/parameters/TenantQuery"
+    get:
+      operationId: getInternalVersion
+      summary: Full immutable snapshot including private instructions.
+      description: |
+        Allowed services: runtime, distribution, evaluations, studio, governance. Withdrawn
+        versions are still returned (for history and audits) with `status: withdrawn`; callers
+        must not launch them and should use `POST /internal/v1/access-checks` before executing.
+      security: [{serviceToken: []}]
+      responses:
+        "200":
+          description: Version.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/InternalVersion"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+  /internal/v1/access-checks:
+    post:
+      operationId: checkAccess
+      summary: Decide whether a user may perform an action on an agent (and version).
+      description: |
+        Allowed services: runtime, distribution, evaluations, marketplace, studio, governance.
+        Always answers 200 with `allow` or `deny`; unknown or other-tenant agents deny with
+        reason `not_found`. Decisions are computed from current state on every call (no cache).
+      security: [{serviceToken: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/AccessCheckRequest"}
+      responses:
+        "200":
+          description: Decision.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/AccessDecision"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "422": {$ref: "#/components/responses/Error"}
+  /internal/v1/catalog/agents:
+    get:
+      operationId: exportCatalog
+      summary: Paginated catalog export for read-model sync (marketplace initial sync).
+      description: |
+        Allowed services: marketplace, observability, distribution. Without `tenant_id` the export
+        spans all tenants; every item carries its `tenant_id` and consumers must keep them
+        separate. Ordered by (`created_at`, `id`) ascending; cursors are signed by the registry.
+      security: [{serviceToken: []}]
+      parameters:
+        - {name: tenant_id, in: query, required: false, schema: {type: string, format: uuid}}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 200, default: 100}}
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: Page of agents.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next_cursor]
+                properties:
+                  items: {type: array, items: {$ref: "#/components/schemas/InternalAgent"}}
+                  next_cursor: {type: [string, "null"]}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+components:
+  securitySchemes:
+    accessToken:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Identity access token, also accepted from the `agentos_at` cookie.
+    serviceToken:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: "Identity service token (`typ: service`, `sub: service:<module>`)."
+  parameters:
+    AgentId: {name: agent_id, in: path, required: true, schema: {type: string, format: uuid}}
+    ImportId: {name: import_id, in: path, required: true, schema: {type: string, format: uuid}}
+    Version: {name: version, in: path, required: true, schema: {type: integer, minimum: 1}}
+    TenantQuery: {name: tenant_id, in: query, required: true, schema: {type: string, format: uuid}}
+    Limit: {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 100, default: 25}}
+    Cursor: {name: cursor, in: query, schema: {type: string, maxLength: 512}, description: Opaque signed cursor bound to the tenant; a tampered or foreign cursor answers 400.}
+    IdempotencyKey: {name: Idempotency-Key, in: header, required: false, schema: {type: string, minLength: 1, maxLength: 128, pattern: "^[A-Za-z0-9._:-]+$"}}
+    RequiredIdempotencyKey: {name: Idempotency-Key, in: header, required: true, schema: {type: string, minLength: 1, maxLength: 128, pattern: "^[A-Za-z0-9._:-]+$"}}
+  responses:
+    Error:
+      description: Error envelope.
+      content:
+        application/json:
+          schema: {$ref: "../../common/v1/components.yaml#/components/schemas/Error"}
+  schemas:
+    AgentKind: {type: string, enum: [native, external, partner]}
+    Lifecycle:
+      type: string
+      enum: [draft, active, deprecated, retired]
+      description: 'Transitions: draft→active, active↔deprecated, active|deprecated→retired. Retired is final.'
+    Visibility:
+      type: string
+      enum: [private, restricted, tenant]
+      description: '`private`: owner, admins and manage grantees. `restricted`: also every grantee. `tenant`: every member of the tenant.'
+    Protocol: {type: [string, "null"], enum: [a2a, mcp, rest, null]}
+    GrantPermission: {type: string, enum: [use, manage]}
+    AccessAction: {type: string, enum: [view, launch, manage, publish]}
+    VersionStatus: {type: string, enum: [published, withdrawn]}
+    ImportStatus: {type: string, enum: [pending_review, registered, rejected]}
+    Tags:
+      type: array
+      maxItems: 20
+      uniqueItems: true
+      items: {type: string, pattern: "^[a-z0-9][a-z0-9-]{0,39}$"}
+    Capabilities:
+      type: array
+      maxItems: 50
+      items: {type: string, minLength: 1, maxLength: 60}
+    Provenance:
+      type: object
+      required: [source, registered_by, untrusted_fields]
+      properties:
+        source: {type: string, enum: [manual, a2a_card, studio]}
+        registered_by: {type: string, format: uuid}
+        import_id: {type: [string, "null"], format: uuid}
+        card_digest: {type: [string, "null"], pattern: "^sha256:[0-9a-f]{64}$"}
+        untrusted_fields:
+          type: array
+          items: {type: string}
+          description: Fields whose text came from outside the tenant and must be shown as untrusted plain text.
+    Execution:
+      type: object
+      description: Registration is not proof the platform can execute the agent.
+      required: [mode, endpoint_verified]
+      properties:
+        mode: {type: string, enum: [hosted, external], description: '`hosted` agents run in Agent OS runtime; `external` agents run elsewhere.'}
+        endpoint_verified: {type: boolean, description: Always false until a connection test exists.}
+    EffectiveAccess:
+      type: object
+      required: [view, launch, manage, publish]
+      properties:
+        view: {type: boolean}
+        launch: {type: boolean}
+        manage: {type: boolean}
+        publish: {type: boolean}
+    Agent:
+      type: object
+      required: [id, tenant_id, kind, name, description, owner_id, team, tags, capabilities, provider, protocol, endpoint_url, visibility, lifecycle, provenance, execution, latest_version, revision, created_at, updated_at]
+      properties:
+        id: {type: string, format: uuid}
+        tenant_id: {type: string, format: uuid}
+        kind: {$ref: "#/components/schemas/AgentKind"}
+        name: {type: string, maxLength: 120}
+        description: {type: string, maxLength: 2000}
+        owner_id: {type: string, format: uuid}
+        team: {type: [string, "null"], maxLength: 80}
+        tags: {$ref: "#/components/schemas/Tags"}
+        capabilities: {$ref: "#/components/schemas/Capabilities"}
+        provider: {type: [string, "null"], maxLength: 120, description: Organization that provides the agent.}
+        protocol: {$ref: "#/components/schemas/Protocol"}
+        endpoint_url: {type: [string, "null"], format: uri, maxLength: 500}
+        visibility: {$ref: "#/components/schemas/Visibility"}
+        lifecycle: {$ref: "#/components/schemas/Lifecycle"}
+        provenance: {$ref: "#/components/schemas/Provenance"}
+        execution: {$ref: "#/components/schemas/Execution"}
+        latest_version: {type: [integer, "null"], description: Highest published (not withdrawn) version.}
+        revision: {type: integer, minimum: 1, description: "Increments on every metadata, grant or version change."}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+        access:
+          $ref: "#/components/schemas/EffectiveAccess"
+          description: Present on public responses; the caller's effective access.
+    AgentPage:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items: {type: array, items: {$ref: "#/components/schemas/Agent"}}
+        next_cursor: {type: [string, "null"]}
+    AgentRegistration:
+      type: object
+      additionalProperties: false
+      required: [kind, name, description]
+      properties:
+        kind: {type: string, enum: [external, partner]}
+        name: {type: string, minLength: 1, maxLength: 120}
+        description: {type: string, minLength: 1, maxLength: 2000}
+        owner_id: {type: string, format: uuid, description: Defaults to the caller.}
+        team: {type: [string, "null"], maxLength: 80}
+        tags: {$ref: "#/components/schemas/Tags"}
+        capabilities: {$ref: "#/components/schemas/Capabilities"}
+        provider: {type: [string, "null"], maxLength: 120}
+        protocol: {$ref: "#/components/schemas/Protocol"}
+        endpoint_url: {type: [string, "null"], format: uri, maxLength: 500, description: http or https URL.}
+        visibility: {$ref: "#/components/schemas/Visibility", default: private}
+        lifecycle: {type: string, enum: [draft, active], default: active}
+    AgentUpdate:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        name: {type: string, minLength: 1, maxLength: 120}
+        description: {type: string, minLength: 1, maxLength: 2000}
+        owner_id: {type: string, format: uuid}
+        team: {type: [string, "null"], maxLength: 80}
+        tags: {$ref: "#/components/schemas/Tags"}
+        capabilities: {$ref: "#/components/schemas/Capabilities"}
+        provider: {type: [string, "null"], maxLength: 120}
+        protocol: {$ref: "#/components/schemas/Protocol"}
+        endpoint_url: {type: [string, "null"], format: uri, maxLength: 500}
+        visibility: {$ref: "#/components/schemas/Visibility"}
+        lifecycle: {$ref: "#/components/schemas/Lifecycle"}
+    Grant:
+      type: object
+      required: [agent_id, user_id, permission, granted_by, granted_at]
+      properties:
+        agent_id: {type: string, format: uuid}
+        user_id: {type: string, format: uuid}
+        permission: {$ref: "#/components/schemas/GrantPermission"}
+        granted_by: {type: string, format: uuid}
+        granted_at: {type: string, format: date-time}
+    ModelRef:
+      type: [object, "null"]
+      additionalProperties: false
+      required: [provider, name]
+      properties:
+        provider: {type: string, minLength: 1, maxLength: 60, description: 'Provider id, for example local, openai, anthropic.'}
+        name: {type: string, minLength: 1, maxLength: 120}
+        parameters:
+          type: object
+          description: Non-secret generation parameters (temperature, max_output_tokens...).
+          additionalProperties: {type: [number, integer, string, boolean]}
+    PricingRef:
+      type: [object, "null"]
+      additionalProperties: false
+      description: Pointer to the FinOps rate applied to this version; FinOps owns the rates.
+      properties:
+        provider: {type: string, maxLength: 60}
+        model: {type: string, maxLength: 120}
+        rate_version: {type: [string, "null"], maxLength: 60}
+        currency: {type: string, enum: [USD], default: USD}
+    Endpoint:
+      type: [object, "null"]
+      additionalProperties: false
+      required: [url, protocol]
+      properties:
+        url: {type: string, format: uri, maxLength: 500}
+        protocol: {type: string, enum: [a2a, mcp, rest]}
+        protocol_binding: {type: [string, "null"], maxLength: 40, description: 'A2A binding such as JSONRPC, GRPC or HTTP+JSON.'}
+        protocol_version: {type: [string, "null"], maxLength: 20}
+    PublicSnapshot:
+      type: object
+      description: Version content without private instructions.
+      required: [model, tools, input_schema, pricing_ref, endpoint, capabilities, has_instructions]
+      properties:
+        model: {$ref: "#/components/schemas/ModelRef"}
+        tools: {type: array, maxItems: 50, items: {type: string, pattern: "^[a-z0-9][a-z0-9._-]{0,79}$"}, description: Approved tool ids.}
+        input_schema: {type: [object, "null"], description: JSON Schema for the input (max 32 KiB serialized).}
+        pricing_ref: {$ref: "#/components/schemas/PricingRef"}
+        endpoint: {$ref: "#/components/schemas/Endpoint"}
+        capabilities: {$ref: "#/components/schemas/Capabilities"}
+        external_version: {type: [string, "null"], maxLength: 40, description: Version label declared by an external agent (for example the Agent Card version).}
+        has_instructions: {type: boolean}
+    Snapshot:
+      description: Full version content, internal only.
+      allOf:
+        - $ref: "#/components/schemas/PublicSnapshot"
+        - type: object
+          required: [instructions]
+          properties:
+            instructions: {type: [string, "null"], maxLength: 20000, description: "Private system instructions. Never logged, never in events or public responses."}
+    VersionSummary:
+      type: object
+      required: [agent_id, version, status, digest, source, published_by, published_at, withdrawn_at]
+      properties:
+        agent_id: {type: string, format: uuid}
+        version: {type: integer, minimum: 1}
+        status: {$ref: "#/components/schemas/VersionStatus"}
+        digest: {type: string, pattern: "^sha256:[0-9a-f]{64}$", description: SHA-256 of the canonical JSON snapshot.}
+        source: {type: string, enum: [studio, manual, a2a_card]}
+        published_by: {type: string, format: uuid}
+        published_at: {type: string, format: date-time}
+        withdrawn_at: {type: [string, "null"], format: date-time}
+        model: {$ref: "#/components/schemas/ModelRef"}
+        tools: {type: array, items: {type: string}}
+        capabilities: {$ref: "#/components/schemas/Capabilities"}
+    PublicVersion:
+      allOf:
+        - $ref: "#/components/schemas/VersionSummary"
+        - type: object
+          required: [tenant_id, snapshot]
+          properties:
+            tenant_id: {type: string, format: uuid}
+            snapshot: {$ref: "#/components/schemas/PublicSnapshot"}
+    InternalVersion:
+      allOf:
+        - $ref: "#/components/schemas/VersionSummary"
+        - type: object
+          required: [tenant_id, kind, snapshot]
+          properties:
+            tenant_id: {type: string, format: uuid}
+            kind: {$ref: "#/components/schemas/AgentKind"}
+            snapshot: {$ref: "#/components/schemas/Snapshot"}
+    VersionPage:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items: {type: array, items: {$ref: "#/components/schemas/VersionSummary"}}
+        next_cursor: {type: [string, "null"]}
+    ExternalVersionRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        model: {$ref: "#/components/schemas/ModelRef"}
+        tools: {type: array, maxItems: 50, items: {type: string, pattern: "^[a-z0-9][a-z0-9._-]{0,79}$"}}
+        input_schema: {type: [object, "null"]}
+        pricing_ref: {$ref: "#/components/schemas/PricingRef"}
+        endpoint: {$ref: "#/components/schemas/Endpoint", description: Defaults to the agent's endpoint_url and protocol.}
+        capabilities: {$ref: "#/components/schemas/Capabilities", description: Defaults to the agent's capabilities.}
+        external_version: {type: [string, "null"], maxLength: 40}
+    WithdrawRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        reason: {type: [string, "null"], maxLength: 200, description: Stored for the audit trail; never emitted in events.}
+    NativeAgentCreate:
+      type: object
+      additionalProperties: false
+      required: [tenant_id, owner_id, created_by, name, description]
+      properties:
+        tenant_id: {type: string, format: uuid}
+        owner_id: {type: string, format: uuid}
+        created_by: {type: string, format: uuid, description: The signed-in user Studio acts for.}
+        name: {type: string, minLength: 1, maxLength: 120}
+        description: {type: string, minLength: 1, maxLength: 2000}
+        team: {type: [string, "null"], maxLength: 80}
+        tags: {$ref: "#/components/schemas/Tags"}
+        capabilities: {$ref: "#/components/schemas/Capabilities"}
+        visibility: {$ref: "#/components/schemas/Visibility", default: private}
+    NativeVersionCreate:
+      type: object
+      additionalProperties: false
+      required: [tenant_id, published_by, snapshot]
+      properties:
+        tenant_id: {type: string, format: uuid}
+        published_by: {type: string, format: uuid}
+        published_by_role: {type: string, enum: [viewer, builder, admin], default: builder, description: "Role of published_by in the tenant, from the verified user token Studio received."}
+        snapshot:
+          type: object
+          additionalProperties: false
+          required: [instructions, model]
+          properties:
+            instructions: {type: string, minLength: 1, maxLength: 20000}
+            model: {$ref: "#/components/schemas/ModelRef"}
+            tools: {type: array, maxItems: 50, items: {type: string, pattern: "^[a-z0-9][a-z0-9._-]{0,79}$"}}
+            input_schema: {type: [object, "null"]}
+            pricing_ref: {$ref: "#/components/schemas/PricingRef"}
+            capabilities: {$ref: "#/components/schemas/Capabilities"}
+        source_ref:
+          type: [object, "null"]
+          additionalProperties: false
+          description: Studio's own reference, stored for traceability.
+          properties:
+            draft_id: {type: string, maxLength: 64}
+            draft_revision: {type: integer, minimum: 0}
+    InternalAgent:
+      allOf:
+        - $ref: "#/components/schemas/Agent"
+        - type: object
+          required: [grants, versions]
+          properties:
+            grants: {type: array, items: {$ref: "#/components/schemas/Grant"}}
+            versions: {type: array, items: {$ref: "#/components/schemas/VersionSummary"}, description: "All versions, newest first (max 100)."}
+    AccessCheckRequest:
+      type: object
+      additionalProperties: false
+      required: [tenant_id, principal, action, agent_id]
+      properties:
+        tenant_id: {type: string, format: uuid}
+        principal:
+          type: object
+          additionalProperties: false
+          required: [user_id, role]
+          description: The verified user the calling service acts for.
+          properties:
+            user_id: {type: string, format: uuid}
+            role: {type: string, enum: [viewer, builder, admin]}
+        action: {$ref: "#/components/schemas/AccessAction"}
+        agent_id: {type: string, format: uuid}
+        version: {type: [integer, "null"], minimum: 1, description: "For launch, the exact version; null means the latest published version."}
+    AccessDecision:
+      type: object
+      required: [decision, reason, agent_id, version, version_status, digest]
+      properties:
+        decision: {type: string, enum: [allow, deny]}
+        reason:
+          type: string
+          enum: [allowed, not_found, not_visible, role_insufficient, not_owner, version_not_found, version_withdrawn, no_published_version, agent_not_launchable, agent_retired]
+          description: '`not_found` and `not_visible` must be shown to users as 404.'
+        agent_id: {type: string, format: uuid}
+        version: {type: [integer, "null"], description: Resolved version for launch checks.}
+        version_status: {oneOf: [{$ref: "#/components/schemas/VersionStatus"}, {type: "null"}]}
+        digest: {type: [string, "null"]}
+        kind: {oneOf: [{$ref: "#/components/schemas/AgentKind"}, {type: "null"}]}
+        endpoint:
+          $ref: "#/components/schemas/Endpoint"
+          description: "Allowed launch checks: where the resolved version runs (its own endpoint, else the agent default)."
+    CardProposal:
+      type: object
+      description: Sanitized fields extracted from the uploaded card. All text is untrusted.
+      required: [name, description, provider, provider_url, endpoint, external_version, skills, capabilities, documentation_url]
+      properties:
+        name: {type: string, maxLength: 120}
+        description: {type: string, maxLength: 2000}
+        provider: {type: [string, "null"], maxLength: 120}
+        provider_url: {type: [string, "null"]}
+        documentation_url: {type: [string, "null"]}
+        endpoint: {$ref: "#/components/schemas/Endpoint"}
+        external_version: {type: string, maxLength: 40}
+        capabilities: {$ref: "#/components/schemas/Capabilities"}
+        tags: {$ref: "#/components/schemas/Tags"}
+        skills:
+          type: array
+          maxItems: 50
+          items:
+            type: object
+            required: [id, name, description, tags]
+            properties:
+              id: {type: string, maxLength: 80}
+              name: {type: string, maxLength: 60}
+              description: {type: string, maxLength: 500}
+              tags: {type: array, items: {type: string, maxLength: 40}}
+        streaming: {type: boolean}
+        security_schemes: {type: array, items: {type: string}, description: Names of declared security schemes; credentials are never stored.}
+    AgentCardImport:
+      type: object
+      required: [id, tenant_id, status, card_digest, proposal, warnings, created_by, created_at, decided_by, decided_at, agent_id]
+      properties:
+        id: {type: string, format: uuid}
+        tenant_id: {type: string, format: uuid}
+        status: {$ref: "#/components/schemas/ImportStatus"}
+        card_digest: {type: string, pattern: "^sha256:[0-9a-f]{64}$"}
+        proposal: {$ref: "#/components/schemas/CardProposal"}
+        warnings:
+          type: array
+          items:
+            type: object
+            required: [field, issue]
+            properties:
+              field: {type: string}
+              issue: {type: string}
+        created_by: {type: string, format: uuid}
+        created_at: {type: string, format: date-time}
+        decided_by: {type: [string, "null"], format: uuid}
+        decided_at: {type: [string, "null"], format: date-time}
+        agent_id: {type: [string, "null"], format: uuid}
+    ImportPage:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items: {type: array, items: {$ref: "#/components/schemas/AgentCardImport"}}
+        next_cursor: {type: [string, "null"]}
+    ImportApproval:
+      type: object
+      additionalProperties: false
+      description: Reviewer edits applied on top of the proposal. Omitted fields keep the proposal value.
+      properties:
+        name: {type: string, minLength: 1, maxLength: 120}
+        description: {type: string, minLength: 1, maxLength: 2000, description: A reviewer-written description replaces the untrusted card text.}
+        owner_id: {type: string, format: uuid}
+        team: {type: [string, "null"], maxLength: 80}
+        tags: {$ref: "#/components/schemas/Tags"}
+        kind: {type: string, enum: [external, partner], default: external}
+        visibility: {$ref: "#/components/schemas/Visibility", default: private}
+        publish_version: {type: boolean, default: true}
