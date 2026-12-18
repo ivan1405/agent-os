@@ -3,4 +3,4 @@
 services:
   api-gateway:
     ports: !override
-      - "127.0.0.1:${AGENTOS_HTTP_PORT:?set by the test runner}:8000"
+      - "127.0.0.1:${AGENTOS_HTTP_PORT:-8080}:8000"
