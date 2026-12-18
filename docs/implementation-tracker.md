@@ -1,6 +1,6 @@
 # Implementation tracker
 
-Base branch for all work: `integration`. Final hand-off: one PR from
+Base branch for all work: `integration` (baseline 024b643, infrastructure 194f7bc). Final hand-off: one PR from
 `integration` to `main`, merged by the repository owner.
 
 ## Decisions
@@ -17,13 +17,13 @@ Base branch for all work: `integration`. Final hand-off: one PR from
 
 | Owner | Scope | Branch | Session | Status | Evidence | Blockers |
 | --- | --- | --- | --- | --- | --- | --- |
-| Lead | contracts, packages, infrastructure, CI, integration | `integration` | — | in progress | packages: service-kit 8, auth 25, messaging 22 tests | — |
-| A | identity, licensing, api-gateway | — | — | not started | — | — |
-| B | registry, marketplace | — | — | not started | — | — |
-| C | ingestion | — | — | not started | — | — |
-| D | observability, finops | — | — | not started | — | — |
-| E | studio, runtime, model-gateway | — | — | not started | — | — |
-| F | distribution | — | — | not started | — | — |
-| G | evaluations, governance | — | — | not started | — | — |
-| H | frontend | — | — | waiting for design choice | — | — |
-| I | tests | — | — | not started | — | — |
+| Lead | contracts, packages, infrastructure, CI, integration | `integration` | — | in progress | packages 59 tests, bootstrap 7 tests, Compose infra boots | — |
+| A | identity, licensing, api-gateway | — | [46b11149](https://parser.devinenterprise.com/sessions/46b111495bd846f7be2845adde17df40) | running | — | — |
+| B | registry, marketplace | — | [ba8666fe](https://parser.devinenterprise.com/sessions/ba8666fe5cb047d3a6473550bb7e207d) | running | — | — |
+| C | ingestion | — | [2248eff6](https://parser.devinenterprise.com/sessions/2248eff6d3554e15840dd56b0eef4c4d) | running | — | — |
+| D | observability, finops | — | [62a12b20](https://parser.devinenterprise.com/sessions/62a12b20917745aebe4004795dbd7e3c) | running | — | — |
+| E | studio, runtime, model-gateway | — | [21c4f280](https://parser.devinenterprise.com/sessions/21c4f28047424d8fa1d428da1a11fa84) | running | — | — |
+| F | distribution | — | [47240f35](https://parser.devinenterprise.com/sessions/47240f3518b14b4aaf7c2f3adffbea6f) | running | — | — |
+| G | evaluations, governance | — | [24ce32f8](https://parser.devinenterprise.com/sessions/24ce32f887dd4330974ea3908ee51786) | running | — | — |
+| H | frontend | — | [57e8c0b3](https://parser.devinenterprise.com/sessions/57e8c0b3d7914fbebcca9a77f1a8fd45) | running; design choice pending | — | — |
+| I | tests | — | [d2451636](https://parser.devinenterprise.com/sessions/d2451636126743519e3b69ca61d82e34) | running | — | — |
