@@ -1,0 +1,19 @@
+# Web UI (Core). Static build served by unprivileged nginx on 8080; the api-gateway forwards every
+# non-API path to frontend:8080 and is the only published port. No database, no secrets.
+services:
+  frontend:
+    image: agentos/frontend:${AGENTOS_TAG:-dev}
+    build:
+      context: ..
+      dockerfile: frontend/Dockerfile
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 20

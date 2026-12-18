@@ -1,0 +1,1220 @@
+openapi: 3.1.0
+info:
+  title: Agent OS Distribution API
+  version: 1.0.0
+  description: 'Distribution exposes approved agent versions through an authenticated MCP server (official
+
+    Python SDK, Streamable HTTP) and manages per-tenant channel configurations for ChatGPT, Claude,
+
+    Microsoft 365 Copilot (Copilot Studio) and custom MCP clients.
+
+
+    ## Authentication
+
+
+    `/api/v1/distribution` takes an Identity access token (`Authorization: Bearer`). Read
+
+    operations need `distribution.channels.read` (viewer). Changes need
+
+    `distribution.channels.manage` or `distribution.credentials.manage` (admin). The audit trail
+
+    needs `distribution.audit.read` (admin). All of them need the `distribution` entitlement.
+
+
+    `/mcp/v1` takes either an Identity access token with `distribution.mcp.use`, or a local test
+
+    credential (`aosmcp_...`) as `Authorization: Bearer` or `X-API-Key`. Local test credentials are
+
+    tenant-scoped, optionally bound to one channel, expire, can be revoked, and are stored only as
+
+    SHA-256 hashes. They are not a production authorization integration.
+
+
+    ## Exposure and approval
+
+
+    A version is visible over MCP only while it has an active channel and registry reports it as
+
+    `published`. If the tenant''s Core setting requires approval for `agent.distribute`
+
+    (`GET {identity}/internal/v1/tenants/{tenant_id}/approval-requirements`), distribution calls
+
+    `POST {governance}/internal/v1/decisions` with the version digest. It does so when a channel is
+
+    configured or re-enabled and on every MCP discovery and invocation, with scope `mcp`. It does
+
+    so again before an external connection test or a publication record, with the channel type as
+
+    scope (`chatgpt`, `claude`, `copilot`, `mcp`). Denials are `403 forbidden` with
+
+    `details[].issue` set to governance''s reason (for example `approval_missing`). Any failure to
+
+    reach identity or governance is `503 dependency_unavailable`, but only for tenants with the
+
+    rule.
+
+
+    ## Setup status
+
+
+    Status moves `configured → locally_verified → externally_verified → published`, and only on
+
+    recorded evidence. External calls are off by default. `published` records an administrator''s
+
+    attestation of a listing URL; distribution never submits to a store.
+
+    '
+  x-owner: distribution
+servers:
+- url: http://distribution:8000
+  description: In-network address. The gateway forwards `/api/v1/distribution` and `/mcp/v1`.
+tags:
+- name: channels
+- name: credentials
+- name: audit
+- name: mcp
+paths:
+  /api/v1/distribution/endpoint:
+    get:
+      tags:
+      - channels
+      summary: Endpoint
+      operationId: getMcpEndpoint
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EndpointOut'
+        '401': &id001
+          $ref: '#/components/responses/Error'
+        '403': *id001
+        '503': *id001
+  /api/v1/distribution/channel-types:
+    get:
+      tags:
+      - channels
+      summary: Channel Types
+      operationId: listChannelTypes
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: '#/components/schemas/ChannelTypeOut'
+                type: array
+                title: Response Listchanneltypes
+        '401': *id001
+        '403': *id001
+        '503': *id001
+  /api/v1/distribution/channels:
+    get:
+      tags:
+      - channels
+      summary: List Channels
+      operationId: listChannels
+      parameters:
+      - name: agent_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Agent Id
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            maxLength: 1024
+          - type: 'null'
+          title: Cursor
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 100
+          minimum: 1
+          default: 50
+          title: Limit
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChannelPage'
+        '401': *id001
+        '403': *id001
+        '422': *id001
+        '503': *id001
+    post:
+      tags:
+      - channels
+      summary: Create Channel
+      operationId: createChannel
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChannelCreate'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChannelOut'
+        '401': *id001
+        '403': *id001
+        '404': *id001
+        '409': *id001
+        '422': *id001
+        '503': *id001
+  /api/v1/distribution/channels/{channel_id}:
+    get:
+      tags:
+      - channels
+      summary: Get Channel
+      operationId: getChannel
+      parameters:
+      - name: channel_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Channel Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChannelDetailOut'
+        '401': *id001
+        '403': *id001
+        '404': *id001
+        '422': *id001
+        '503': *id001
+    patch:
+      tags:
+      - channels
+      summary: Update Channel
+      operationId: updateChannel
+      parameters:
+      - name: channel_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Channel Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChannelUpdate'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChannelOut'
+        '401': *id001
+        '403': *id001
+        '404': *id001
+        '409': *id001
+        '422': *id001
+        '503': *id001
+  /api/v1/distribution/channels/{channel_id}/tests:
+    post:
+      tags:
+      - channels
+      summary: Test Channel
+      operationId: testChannel
+      parameters:
+      - name: channel_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Channel Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConnectionTestRequest'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChannelEvidenceOut'
+        '401': *id001
+        '403': *id001
+        '404': *id001
+        '409': *id001
+        '412': *id001
+        '422': *id001
+        '503': *id001
+  /api/v1/distribution/channels/{channel_id}/publication:
+    post:
+      tags:
+      - channels
+      summary: Record Publication
+      operationId: recordChannelPublication
+      parameters:
+      - name: channel_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Channel Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PublicationRequest'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChannelEvidenceOut'
+        '401': *id001
+        '403': *id001
+        '404': *id001
+        '409': *id001
+        '412': *id001
+        '422': *id001
+        '503': *id001
+  /api/v1/distribution/channels/{channel_id}/disable:
+    post:
+      tags:
+      - channels
+      summary: Disable Channel
+      operationId: disableChannel
+      parameters:
+      - name: channel_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Channel Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChannelOut'
+        '401': *id001
+        '403': *id001
+        '404': *id001
+        '409': *id001
+        '422': *id001
+        '503': *id001
+  /api/v1/distribution/channels/{channel_id}/enable:
+    post:
+      tags:
+      - channels
+      summary: Enable Channel
+      operationId: enableChannel
+      parameters:
+      - name: channel_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Channel Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChannelOut'
+        '401': *id001
+        '403': *id001
+        '404': *id001
+        '409': *id001
+        '422': *id001
+        '503': *id001
+  /api/v1/distribution/channels/{channel_id}/revoke:
+    post:
+      tags:
+      - channels
+      summary: Revoke Channel
+      operationId: revokeChannel
+      parameters:
+      - name: channel_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Channel Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChannelOut'
+        '401': *id001
+        '403': *id001
+        '404': *id001
+        '409': *id001
+        '422': *id001
+        '503': *id001
+  /api/v1/distribution/credentials:
+    get:
+      tags:
+      - credentials
+      summary: List Credentials
+      operationId: listCredentials
+      parameters:
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            maxLength: 1024
+          - type: 'null'
+          title: Cursor
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 100
+          minimum: 1
+          default: 50
+          title: Limit
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CredentialPage'
+        '401': *id001
+        '403': *id001
+        '422': *id001
+        '503': *id001
+    post:
+      tags:
+      - credentials
+      summary: Issue Credential
+      operationId: issueCredential
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CredentialCreate'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IssuedCredentialOut'
+        '401': *id001
+        '403': *id001
+        '404': *id001
+        '409': *id001
+        '412': *id001
+        '422': *id001
+        '503': *id001
+  /api/v1/distribution/credentials/{credential_id}/revoke:
+    post:
+      tags:
+      - credentials
+      summary: Revoke Credential
+      operationId: revokeCredential
+      parameters:
+      - name: credential_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Credential Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CredentialOut'
+        '401': *id001
+        '403': *id001
+        '404': *id001
+        '422': *id001
+        '503': *id001
+  /api/v1/distribution/audit:
+    get:
+      tags:
+      - audit
+      summary: Audit Trail
+      operationId: listAuditEvents
+      parameters:
+      - name: action
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            maxLength: 60
+          - type: 'null'
+          title: Action
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            maxLength: 1024
+          - type: 'null'
+          title: Cursor
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 100
+          minimum: 1
+          default: 50
+          title: Limit
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditPage'
+        '401': *id001
+        '403': *id001
+        '422': *id001
+        '503': *id001
+  /mcp/v1:
+    post:
+      tags:
+      - mcp
+      operationId: callMcp
+      summary: MCP over Streamable HTTP
+      description: 'Stateless Streamable HTTP endpoint of the official MCP SDK with JSON responses. Tools:
+        list_agents, invoke_agent, get_run_status. Every request needs `Authorization: Bearer <access
+        token or local credential>` or `X-API-Key`.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: A JSON-RPC 2.0 message.
+      responses:
+        '200':
+          description: JSON-RPC response.
+          content:
+            application/json:
+              schema:
+                type: object
+        '202':
+          description: Notification or response accepted.
+        '400':
+          description: Malformed JSON-RPC message (MCP SDK error body).
+        '401': *id001
+        '403': *id001
+        '421':
+          description: Host header not in AGENTOS_DISTRIBUTION_ALLOWED_HOSTS.
+        '503': *id001
+components:
+  responses:
+    Error:
+      description: Common error envelope.
+      content:
+        application/json:
+          schema:
+            $ref: ../../common/v1/components.yaml#/components/schemas/Error
+  schemas:
+    AuditOut:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        occurred_at:
+          type: string
+          format: date-time
+          title: Occurred At
+        actor_type:
+          type: string
+          title: Actor Type
+        actor_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Actor Id
+        action:
+          type: string
+          title: Action
+        outcome:
+          type: string
+          title: Outcome
+        reason:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Reason
+        agent_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Agent Id
+        agent_version:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Agent Version
+        channel_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Channel Id
+        credential_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Credential Id
+        run_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Run Id
+        correlation_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Correlation Id
+        duration_ms:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Duration Ms
+        input_bytes:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Input Bytes
+        output_bytes:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Output Bytes
+        result_count:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Result Count
+      type: object
+      required:
+      - id
+      - occurred_at
+      - actor_type
+      - actor_id
+      - action
+      - outcome
+      - reason
+      - agent_id
+      - agent_version
+      - channel_id
+      - credential_id
+      - run_id
+      - correlation_id
+      - duration_ms
+      - input_bytes
+      - output_bytes
+      - result_count
+      title: AuditOut
+    AuditPage:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/AuditOut'
+          type: array
+          title: Items
+        next_cursor:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Next Cursor
+      type: object
+      required:
+      - items
+      - next_cursor
+      title: AuditPage
+    ChannelCreate:
+      properties:
+        type:
+          $ref: '#/components/schemas/ChannelType'
+        agent_id:
+          type: string
+          format: uuid
+          title: Agent Id
+        agent_version:
+          type: integer
+          minimum: 1.0
+          title: Agent Version
+        display_name:
+          type: string
+          maxLength: 120
+          minLength: 1
+          title: Display Name
+        public_mcp_url:
+          anyOf:
+          - type: string
+            maxLength: 2048
+          - type: 'null'
+          title: Public Mcp Url
+      additionalProperties: false
+      type: object
+      required:
+      - type
+      - agent_id
+      - agent_version
+      - display_name
+      title: ChannelCreate
+    ChannelDetailOut:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        type:
+          $ref: '#/components/schemas/ChannelType'
+        agent_id:
+          type: string
+          format: uuid
+          title: Agent Id
+        agent_version:
+          type: integer
+          title: Agent Version
+        display_name:
+          type: string
+          title: Display Name
+        public_mcp_url:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Public Mcp Url
+        setup_status:
+          $ref: '#/components/schemas/SetupStatus'
+        state:
+          $ref: '#/components/schemas/ChannelState'
+        state_reason:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: State Reason
+        created_at:
+          type: string
+          format: date-time
+          title: Created At
+        updated_at:
+          type: string
+          format: date-time
+          title: Updated At
+        profile:
+          $ref: '#/components/schemas/ChannelTypeOut'
+        evidence:
+          items:
+            $ref: '#/components/schemas/EvidenceOut'
+          type: array
+          title: Evidence
+      type: object
+      required:
+      - id
+      - type
+      - agent_id
+      - agent_version
+      - display_name
+      - public_mcp_url
+      - setup_status
+      - state
+      - state_reason
+      - created_at
+      - updated_at
+      - profile
+      - evidence
+      title: ChannelDetailOut
+    ChannelEvidenceOut:
+      properties:
+        channel:
+          $ref: '#/components/schemas/ChannelOut'
+        evidence:
+          $ref: '#/components/schemas/EvidenceOut'
+      type: object
+      required:
+      - channel
+      - evidence
+      title: ChannelEvidenceOut
+    ChannelOut:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        type:
+          $ref: '#/components/schemas/ChannelType'
+        agent_id:
+          type: string
+          format: uuid
+          title: Agent Id
+        agent_version:
+          type: integer
+          title: Agent Version
+        display_name:
+          type: string
+          title: Display Name
+        public_mcp_url:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Public Mcp Url
+        setup_status:
+          $ref: '#/components/schemas/SetupStatus'
+        state:
+          $ref: '#/components/schemas/ChannelState'
+        state_reason:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: State Reason
+        created_at:
+          type: string
+          format: date-time
+          title: Created At
+        updated_at:
+          type: string
+          format: date-time
+          title: Updated At
+      type: object
+      required:
+      - id
+      - type
+      - agent_id
+      - agent_version
+      - display_name
+      - public_mcp_url
+      - setup_status
+      - state
+      - state_reason
+      - created_at
+      - updated_at
+      title: ChannelOut
+    ChannelPage:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/ChannelOut'
+          type: array
+          title: Items
+        next_cursor:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Next Cursor
+      type: object
+      required:
+      - items
+      - next_cursor
+      title: ChannelPage
+    ChannelState:
+      type: string
+      enum:
+      - active
+      - disabled
+      - revoked
+      title: ChannelState
+    ChannelType:
+      type: string
+      enum:
+      - chatgpt
+      - claude
+      - copilot
+      - mcp
+      title: ChannelType
+    ChannelTypeOut:
+      properties:
+        type:
+          $ref: '#/components/schemas/ChannelType'
+        label:
+          type: string
+          title: Label
+        guide:
+          type: string
+          title: Guide
+        transport:
+          type: string
+          title: Transport
+        platform_auth:
+          items:
+            type: string
+          type: array
+          title: Platform Auth
+        accepts_local_credential:
+          type: boolean
+          title: Accepts Local Credential
+        publication:
+          type: string
+          title: Publication
+        prerequisites:
+          items:
+            type: string
+          type: array
+          title: Prerequisites
+        sources:
+          items:
+            type: string
+          type: array
+          title: Sources
+      type: object
+      required:
+      - type
+      - label
+      - guide
+      - transport
+      - platform_auth
+      - accepts_local_credential
+      - publication
+      - prerequisites
+      - sources
+      title: ChannelTypeOut
+    ChannelUpdate:
+      properties:
+        display_name:
+          anyOf:
+          - type: string
+            maxLength: 120
+            minLength: 1
+          - type: 'null'
+          title: Display Name
+        public_mcp_url:
+          anyOf:
+          - type: string
+            maxLength: 2048
+          - type: 'null'
+          title: Public Mcp Url
+      additionalProperties: false
+      type: object
+      title: ChannelUpdate
+    ConnectionTestRequest:
+      properties:
+        target:
+          type: string
+          enum:
+          - local
+          - external
+          title: Target
+          default: local
+      additionalProperties: false
+      type: object
+      title: ConnectionTestRequest
+    CredentialCreate:
+      properties:
+        name:
+          type: string
+          maxLength: 120
+          minLength: 1
+          title: Name
+        channel_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Channel Id
+        ttl_days:
+          anyOf:
+          - type: integer
+            maximum: 90.0
+            minimum: 1.0
+          - type: 'null'
+          title: Ttl Days
+      additionalProperties: false
+      type: object
+      required:
+      - name
+      title: CredentialCreate
+    CredentialOut:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        name:
+          type: string
+          title: Name
+        display_prefix:
+          type: string
+          title: Display Prefix
+        channel_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Channel Id
+        status:
+          type: string
+          enum:
+          - active
+          - revoked
+          - expired
+          title: Status
+        created_at:
+          type: string
+          format: date-time
+          title: Created At
+        expires_at:
+          type: string
+          format: date-time
+          title: Expires At
+        revoked_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Revoked At
+        last_used_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Last Used At
+      type: object
+      required:
+      - id
+      - name
+      - display_prefix
+      - channel_id
+      - status
+      - created_at
+      - expires_at
+      - revoked_at
+      - last_used_at
+      title: CredentialOut
+    CredentialPage:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/CredentialOut'
+          type: array
+          title: Items
+        next_cursor:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Next Cursor
+      type: object
+      required:
+      - items
+      - next_cursor
+      title: CredentialPage
+    EndpointOut:
+      properties:
+        mcp_path:
+          type: string
+          title: Mcp Path
+        gateway_mcp_url:
+          type: string
+          title: Gateway Mcp Url
+        transport:
+          type: string
+          const: streamable_http
+          title: Transport
+          default: streamable_http
+        credential_headers:
+          items:
+            type: string
+          type: array
+          title: Credential Headers
+        tools:
+          items:
+            type: string
+          type: array
+          title: Tools
+        local_credentials:
+          type: boolean
+          title: Local Credentials
+        external_calls:
+          type: boolean
+          title: External Calls
+      type: object
+      required:
+      - mcp_path
+      - gateway_mcp_url
+      - credential_headers
+      - tools
+      - local_credentials
+      - external_calls
+      title: EndpointOut
+    EvidenceKind:
+      type: string
+      enum:
+      - local_connection_test
+      - external_connection_test
+      - publication_record
+      title: EvidenceKind
+    EvidenceOut:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        kind:
+          $ref: '#/components/schemas/EvidenceKind'
+        passed:
+          type: boolean
+          title: Passed
+        reason:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Reason
+        status_before:
+          $ref: '#/components/schemas/SetupStatus'
+        status_after:
+          $ref: '#/components/schemas/SetupStatus'
+        recorded_by:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Recorded By
+        recorded_at:
+          type: string
+          format: date-time
+          title: Recorded At
+        details:
+          additionalProperties: true
+          type: object
+          title: Details
+      type: object
+      required:
+      - id
+      - kind
+      - passed
+      - reason
+      - status_before
+      - status_after
+      - recorded_by
+      - recorded_at
+      - details
+      title: EvidenceOut
+    IssuedCredentialOut:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        name:
+          type: string
+          title: Name
+        display_prefix:
+          type: string
+          title: Display Prefix
+        channel_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Channel Id
+        status:
+          type: string
+          enum:
+          - active
+          - revoked
+          - expired
+          title: Status
+        created_at:
+          type: string
+          format: date-time
+          title: Created At
+        expires_at:
+          type: string
+          format: date-time
+          title: Expires At
+        revoked_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Revoked At
+        last_used_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Last Used At
+        token:
+          type: string
+          title: Token
+          description: Shown once. Agent OS stores only its SHA-256 hash.
+      type: object
+      required:
+      - id
+      - name
+      - display_prefix
+      - channel_id
+      - status
+      - created_at
+      - expires_at
+      - revoked_at
+      - last_used_at
+      - token
+      title: IssuedCredentialOut
+    PublicationRequest:
+      properties:
+        reference_url:
+          type: string
+          maxLength: 2048
+          minLength: 1
+          title: Reference Url
+      additionalProperties: false
+      type: object
+      required:
+      - reference_url
+      title: PublicationRequest
+    SetupStatus:
+      type: string
+      enum:
+      - configured
+      - locally_verified
+      - externally_verified
+      - published
+      title: SetupStatus
