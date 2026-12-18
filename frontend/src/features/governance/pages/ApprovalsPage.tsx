@@ -252,7 +252,7 @@ function ApprovalCard({
             label: "Digest",
             value: (
               <span className="code text-xs break-all">
-                {a.digest ?? "Bound when the version is published"}
+                {a.digest ?? (a.status === "pending" ? "Bound when decided" : "Not recorded")}
               </span>
             ),
           },
@@ -267,8 +267,10 @@ function ApprovalCard({
                 </StatusPill>
                 <span className="text-xs text-muted">{formatRelative(ev.occurred_at)}</span>
               </span>
+            ) : a.status === "pending" ? (
+              <span className="text-fg-2">Checked when decided, if the policy requires one</span>
             ) : (
-              <StatusPill tone="warn">No evaluation of this version</StatusPill>
+              <span className="text-fg-2">Not required by the applied policy</span>
             ),
           },
           {
