@@ -9,6 +9,7 @@ include:
   - identity/compose.yaml
   - licensing/compose.yaml
   - api-gateway/compose.yaml
+  - frontend/compose.yaml
   - registry/compose.yaml
   - marketplace/compose.yaml
   - governance/compose.yaml
