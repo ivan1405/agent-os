@@ -1,3 +1,4 @@
+import copy
 import os
 import shutil
 import socket
@@ -13,6 +14,7 @@ from uuid import UUID
 import httpx
 import jwt
 import pytest
+import yaml
 from agentos_auth import (
     Auth,
     EntitlementClient,
@@ -23,12 +25,13 @@ from agentos_auth import (
 from agentos_messaging import EventEnvelope
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from fastapi import FastAPI
+from jsonschema import Draft202012Validator
 from jwt.algorithms import OKPAlgorithm
 from sqlalchemy import create_engine, make_url, text
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from agentos_finops.adapters.cursor import CursorCodec
-from agentos_finops.adapters.exports import ExportPage, SourceUnavailableError
+from agentos_finops.adapters.exports import ExportPage, SourceUnavailableError, parse_page
 from agentos_finops.adapters.licensing import EntitlementGate
 from agentos_finops.adapters.tables import metadata
 from agentos_finops.api.container import Container
@@ -44,6 +47,9 @@ ADMIN_B = UUID("b1000000-0000-4000-8000-000000000001")
 AGENT_1 = UUID("7a1b2c3d-0000-4000-8000-00000000000a")
 AGENT_2 = UUID("7a1b2c3d-0000-4000-8000-00000000000b")
 NOW = datetime(2026, 12, 18, 12, 0, tzinfo=UTC)
+BILLABLE = ("input_uncached", "cache_read", "cache_write", "output")
+EXPORT_SOURCE_ID = UUID("5e000000-0000-4000-8000-000000000001")
+INGESTION_OPENAPI = ROOT.parent / "contracts" / "http" / "ingestion" / "v1" / "openapi.yaml"
 NATS_IMAGE = os.environ.get("AGENTOS_TEST_NATS_IMAGE", "nats:2.11-alpine")
 
 
@@ -51,22 +57,28 @@ def usage_data(
     usage_id: str = "native:run-0001:step-1",
     *,
     occurred_at: str = "2026-12-10T09:00:00Z",
-    input_uncached: int = 1000,
-    output: int = 250,
-    cache_read: int = 0,
-    cache_write: int = 0,
+    input_uncached: int | None = 1000,
+    output: int | None = 250,
+    cache_read: int | None = 0,
+    cache_write: int | None = 0,
     provider: str = "anthropic",
     model: str = "claude-sonnet-4",
     kind: str = "native",
     agent_id: UUID | None = AGENT_1,
     simulated: bool = False,
     provider_reported_cost: str | None = None,
+    provider_reported_currency: str = "USD",
 ) -> dict[str, Any]:
-    """Synthetic usage.recorded.v1 data; no prompts, outputs or paths."""
-    pricing: dict[str, Any] = {"status": "unpriced", "currency": "USD"}
-    if provider_reported_cost is not None:
-        pricing["provider_reported_cost"] = provider_reported_cost
-    return {
+    """Synthetic usage.recorded.v1 (1.1) data; no prompts, outputs or paths. A None token count
+    is a category the source did not report."""
+    tokens = {
+        "input_uncached": input_uncached,
+        "cache_read": cache_read,
+        "cache_write": cache_write,
+        "output": output,
+        "reasoning": None,
+    }
+    data: dict[str, Any] = {
         "usage_id": usage_id,
         "source": {
             "kind": kind,
@@ -79,15 +91,22 @@ def usage_data(
         "occurred_at": occurred_at,
         "provider": provider,
         "model": model,
-        "tokens": {
-            "input_uncached": input_uncached,
-            "cache_read": cache_read,
-            "cache_write": cache_write,
-            "output": output,
-            "reasoning": None,
+        "tokens": tokens,
+        "pricing": {
+            "status": "unpriced",
+            "currency": "USD",
+            "rate_version": None,
+            "estimated_cost": None,
         },
-        "pricing": pricing,
     }
+    if missing := [name for name in BILLABLE if tokens[name] is None]:
+        data["missing_categories"] = missing
+    if provider_reported_cost is not None:
+        data["provider_reported_cost"] = {
+            "amount": provider_reported_cost,
+            "currency": provider_reported_currency,
+        }
+    return data
 
 
 def usage_event(
@@ -119,8 +138,85 @@ class FakeLicensing:
         return httpx.Response(200, json={"status": self.statuses.get(UUID(tenant), "none")})
 
 
+def usage_page_schema(*, allow_native: bool = False) -> dict[str, Any]:
+    """`UsagePage` from the ingestion export contract (operationId exportUsageForService).
+
+    Runtime exposes the same path and shape for native runs, so with `allow_native` the record
+    `source.kind` also accepts `native` and `source.session_id` may be null (a contract request
+    until runtime publishes its OpenAPI)."""
+    components = copy.deepcopy(yaml.safe_load(INGESTION_OPENAPI.read_text())["components"])
+    if allow_native:
+        schemas = components["schemas"]
+        schemas["ToolKind"]["enum"].append("native")
+        record_source = schemas["UsageRecord"]["properties"]["source"]["properties"]
+        record_source["session_id"]["type"] = ["string", "null"]
+    return {"$ref": "#/components/schemas/UsagePage", "components": components}
+
+
+def export_record(data: dict[str, Any], sequence: int) -> dict[str, Any]:
+    """usage.recorded.v1 data as the export contract's `UsageRecord` (same usage_id)."""
+    source = data["source"]
+    missing = [name for name in BILLABLE if data["tokens"][name] is None]
+    return {
+        "usage_id": data["usage_id"],
+        "sequence": sequence,
+        "source": {
+            "kind": source["kind"],
+            "session_id": source["session_id"],
+            "agent_id": source["agent_id"],
+            "simulated": source["simulated"],
+        },
+        "occurred_at": data["occurred_at"],
+        "recorded_at": "2026-12-18T11:00:00Z",
+        "provider": data["provider"],
+        "model": data["model"],
+        "invocation_id": None,
+        "tokens": data["tokens"],
+        "missing_categories": missing,
+        "confirmed": not missing,
+        "reconciliation": "per_call",
+        "pricing": {
+            "status": "unpriced",
+            "currency": "USD",
+            "rate_version": None,
+            "estimated_cost": None,
+        },
+        "project_key": None,
+        "source_id": str(EXPORT_SOURCE_ID),
+    }
+
+
+def usage_page(
+    items: list[dict[str, Any]],
+    *,
+    boundary: int,
+    next_cursor: str | None = None,
+    complete: bool = True,
+) -> dict[str, Any]:
+    return {
+        "items": items,
+        "next_cursor": next_cursor,
+        "snapshot": {"boundary": str(boundary), "as_of": "2026-12-18T12:00:00Z"},
+        "coverage": {
+            "complete": complete,
+            "sources": [
+                {
+                    "source_id": str(EXPORT_SOURCE_ID),
+                    "kind": "claude_code",
+                    "state": "idle" if complete else "failed",
+                    "last_sync_at": "2026-12-18T11:00:00Z",
+                    "reason": None if complete else "last_import_failed",
+                }
+            ],
+        },
+    }
+
+
 class FakeExport:
-    """A source service's usage export (assumed contract), keyed by tenant."""
+    """A source service's usage export per the exportUsageForService contract, keyed by tenant.
+
+    Records get per-tenant sequences in list order. Every served page is validated against the
+    contract's `UsagePage` schema and parsed by the production parser."""
 
     def __init__(
         self,
@@ -128,29 +224,45 @@ class FakeExport:
         records: dict[UUID, list[dict[str, Any]]] | None = None,
         *,
         page_size: int = 2,
-        available_from: datetime | None = None,
+        complete: bool = True,
         fail: str | None = None,
     ) -> None:
         self.name = name
         self.records = records or {}
         self.page_size = page_size
-        self.available_from = available_from
+        self.complete = complete
         self.fail = fail
-        self.requests: list[tuple[UUID, datetime, datetime]] = []
+        self.requests: list[tuple[UUID, datetime, datetime, str | None]] = []
+        self._validator = Draft202012Validator(usage_page_schema(allow_native=True))
 
     async def pages(
-        self, tenant_id: UUID, from_at: datetime, until_at: datetime
+        self,
+        tenant_id: UUID,
+        from_at: datetime,
+        until_at: datetime,
+        since_boundary: str | None = None,
     ) -> AsyncIterator[ExportPage]:
-        self.requests.append((tenant_id, from_at, until_at))
+        self.requests.append((tenant_id, from_at, until_at, since_boundary))
         if self.fail:
             raise SourceUnavailableError(self.fail)
-        items = self.records.get(tenant_id, [])
-        for start in range(0, max(len(items), 1), self.page_size):
-            yield ExportPage(
-                items=items[start : start + self.page_size],
-                snapshot_at=NOW,
-                available_from=self.available_from,
+        records = self.records.get(tenant_id, [])
+        after = int(since_boundary) if since_boundary is not None else 0
+        items = [
+            export_record(data, sequence)
+            for sequence, data in enumerate(records, start=1)
+            if sequence > after
+            and from_at <= datetime.fromisoformat(data["occurred_at"]) < until_at
+        ]
+        starts = list(range(0, max(len(items), 1), self.page_size))
+        for number, start in enumerate(starts, start=1):
+            page = usage_page(
+                items[start : start + self.page_size],
+                boundary=len(records),
+                next_cursor=f"cursor-{number + 1}" if number < len(starts) else None,
+                complete=self.complete,
             )
+            self._validator.validate(page)
+            yield parse_page(page)
 
 
 @pytest.fixture

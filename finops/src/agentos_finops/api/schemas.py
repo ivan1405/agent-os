@@ -80,6 +80,7 @@ class CostGroupOut(_Out):
     estimated_records: int
     provider_reported_records: int
     missing_rate_records: int
+    missing_token_records: int
     costs: list[CurrencyCost]
     tokens: TokenTotals
 
@@ -99,7 +100,13 @@ class BreakdownOut(_Out):
     notice: str
 
 
-class LineTokens(TokenTotals):
+class LineTokens(_Out):
+    """Null: the source did not report the category (usage.recorded.v1 1.1); never zero."""
+
+    input_uncached: int | None
+    cache_read: int | None
+    cache_write: int | None
+    output: int | None
     reasoning: int | None
 
 
@@ -122,7 +129,12 @@ class CostLineOut(_Out):
     rate_version: str | None = Field(description="Applied price table version label")
     price_version_id: UUID | None
     components: dict[str, AmountText]
-    unpriced_reason: str | None
+    unpriced_reason: str | None = Field(
+        description="missing_tokens:<categories>, no_price_version or no_rate:<category>"
+    )
+    missing_categories: list[str] = Field(
+        description="Token categories the source did not report (null, not zero)"
+    )
     provider_reported_cost: AmountText | None
     producer_rate_version: str | None
     producer_estimated_cost: AmountText | None
@@ -239,6 +251,7 @@ class BudgetStatusOut(_Out):
     utilization_percent: AmountText
     crossed_thresholds: list[int]
     missing_rate_records: int
+    missing_token_records: int
     other_currency_records: int
     warnings: list[BudgetWarningOut]
 
@@ -326,11 +339,19 @@ class RepricingChangePage(_Out):
     next_cursor: str | None
 
 
+BackfillMode = Literal["incremental", "full"]
+
+
 class BackfillIn(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
 
     from_: AwareDatetime = Field(alias="from")
     until: AwareDatetime
+    mode: BackfillMode = Field(
+        default="incremental",
+        description="incremental resumes after the last complete export of a window that "
+        "contains this one (since_boundary); full re-reads the whole window",
+    )
 
 
 class BackfillSourceOut(_Out):
@@ -342,8 +363,20 @@ class BackfillSourceOut(_Out):
     duplicates: int
     rejected: int
     outside_window: int
-    snapshot_at: datetime | None
-    available_from: datetime | None
+    since_boundary: str | None = Field(
+        default=None, description="Boundary of the previous export this incremental pull resumed"
+    )
+    boundary: str | None = Field(
+        default=None, description="Snapshot boundary of this export (highest sequence included)"
+    )
+    snapshot_at: datetime | None = Field(description="When the source fixed the snapshot")
+    coverage_complete: bool | None = None
+    coverage_reasons: list[str] = Field(
+        default_factory=list, description="Distinct reasons the source reported incomplete coverage"
+    )
+    available_from: datetime | None = Field(
+        default=None, description="Deprecated, always null: coverage reports gaps instead"
+    )
     error: str | None
 
 
@@ -352,6 +385,7 @@ class BackfillOut(_Out):
     status: Literal["queued", "running", "completed", "partial", "failed", "cancelled"]
     from_: datetime = Field(alias="from")
     until: datetime
+    mode: BackfillMode
     requested_by: UUID
     sources: list[BackfillSourceOut]
     inserted: int

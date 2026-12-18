@@ -5,7 +5,7 @@ from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import Row, func
+from sqlalchemy import Row, and_, func
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncConnection
 
@@ -47,7 +47,9 @@ def fact_columns(fact: UsageFact) -> dict[str, Any]:
         "cache_write": fact.cache_write,
         "output": fact.output,
         "reasoning": fact.reasoning,
+        "missing_categories": list(fact.missing_categories),
         "provider_reported_cost": fact.provider_reported_cost,
+        "provider_reported_currency": fact.provider_reported_currency,
         "producer_rate_version": fact.producer_rate_version,
         "producer_estimated_cost": fact.producer_estimated_cost,
     }
@@ -75,32 +77,64 @@ def fact_from_row(row: Row[Any]) -> UsageFact:
         cache_write=data["cache_write"],
         output=data["output"],
         reasoning=data["reasoning"],
+        missing_categories=tuple(data["missing_categories"]),
         provider_reported_cost=Decimal(reported) if reported is not None else None,
+        provider_reported_currency=data["provider_reported_currency"],
         producer_rate_version=data["producer_rate_version"],
         producer_estimated_cost=Decimal(estimated) if estimated is not None else None,
     )
 
 
+# A later delivery of the same usage key replaces the stored line only when it reports a
+# strict subset of the missing token categories (a more complete record of the same call).
+UPGRADE_COLUMNS = (
+    "input_uncached",
+    "cache_read",
+    "cache_write",
+    "output",
+    "reasoning",
+    "missing_categories",
+    "provider_reported_cost",
+    "provider_reported_currency",
+    "producer_rate_version",
+    "producer_estimated_cost",
+    "basis",
+    "amount",
+    "currency",
+    "price_version_id",
+    "rate_version",
+    "components",
+    "unpriced_reason",
+    "priced_at",
+)
+
+
 async def store_usage(conn: AsyncConnection, fact: UsageFact, via: str, now: datetime) -> bool:
-    """Insert one priced cost line. False when the usage key already exists (replay, reimport,
-    overlapping backfill): the first stored line wins and totals never double count."""
+    """Insert one priced cost line. False when the usage key already exists with the same or
+    more complete token counts (replay, reimport, overlapping backfill): the stored line wins
+    and totals never double count. True for a new line or a completeness upgrade."""
     version = await applicable_price(
         conn, fact.tenant_id, fact.provider, fact.model, fact.occurred_at
     )
     cost = price_usage(fact, version)
-    statement = (
-        pg_insert(cost_lines)
-        .values(
-            **fact_columns(fact),
-            **cost_columns(cost),
-            ingested_via=via,
-            received_at=now,
-            priced_at=now,
-        )
-        .on_conflict_do_nothing(index_elements=["tenant_id", "usage_id"])
-        .returning(cost_lines.c.usage_id)
+    statement = pg_insert(cost_lines).values(
+        **fact_columns(fact),
+        **cost_columns(cost),
+        ingested_via=via,
+        received_at=now,
+        priced_at=now,
     )
-    return (await conn.execute(statement)).first() is not None
+    excluded = statement.excluded
+    statement = statement.on_conflict_do_update(
+        index_elements=["tenant_id", "usage_id"],
+        set_={**{name: excluded[name] for name in UPGRADE_COLUMNS}, "repricing_id": None},
+        where=and_(
+            cost_lines.c.missing_categories.contains(excluded.missing_categories),
+            func.cardinality(cost_lines.c.missing_categories)
+            > func.cardinality(excluded.missing_categories),
+        ),
+    )
+    return (await conn.execute(statement.returning(cost_lines.c.usage_id))).first() is not None
 
 
 async def record_skip(
