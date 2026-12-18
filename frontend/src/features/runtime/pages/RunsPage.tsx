@@ -1,7 +1,6 @@
 import { X } from "lucide-react";
 import { Link } from "react-router";
 import { PageFrame } from "@/app/shell/PageFrame";
-import { CostValue } from "@/components/domain/Cost";
 import { SimulatedTag, StatusPill } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { FilterSelect } from "@/components/ui/Form";
@@ -11,49 +10,48 @@ import { Panel } from "@/components/ui/Panel";
 import { QueryView } from "@/components/ui/QueryView";
 import { EmptyState, LoadingState } from "@/components/ui/States";
 import { Table, TD, TH, TR } from "@/components/ui/Table";
-import { formatCount, formatDateTime, formatDuration } from "@/lib/format";
+import { useAgentNames } from "@/features/registry/api";
+import { formatDateTime, formatDuration } from "@/lib/format";
 import { useCursor, useSearchState } from "@/lib/hooks/useSearchState";
-import { MODE_LABEL, RUN_STATUS_LABEL, RUN_STATUS_TONE, useRuns, type RunStatus } from "../api";
+import {
+  RUN_MODE_LABEL,
+  RUN_STATUS_LABEL,
+  RUN_STATUS_TONE,
+  executionLabel,
+  useRuns,
+  type RunStatus,
+} from "../api";
 
-const DEFAULTS: Record<"agent" | "status" | "mode" | "channel", string> = {
+const DEFAULTS: Record<"agent" | "version" | "status", string> = {
   agent: "",
+  version: "",
   status: "",
-  mode: "",
-  channel: "",
 };
-const CHANNELS = [
-  "Playground",
-  "API",
-  "MCP",
-  "Teams",
-  "Copilot",
-  "ChatGPT",
-  "Claude",
-  "Slack",
-  "Custom webhook",
-];
 
 export function RunsPage() {
   const [s, set] = useSearchState(DEFAULTS);
   const { cursor, hasPrevious, next, previous } = useCursor();
-  const runs = useRuns({ ...s, cursor });
-  const agentName = runs.data?.items.find((r) => r.agent_id === s.agent)?.agent_name ?? s.agent;
-  const filtered = Boolean(s.agent || s.status || s.mode || s.channel);
+  const names = useAgentNames();
+  const version = s.version ? Number(s.version) : null;
+  const runs = useRuns({ agentId: s.agent, agentVersion: version, status: s.status, cursor });
+  const name = (id: string) => names.data?.get(id) ?? `Agent ${id.slice(0, 8)}`;
+  const filtered = Boolean(s.agent || s.status);
 
   return (
     <PageFrame title="Runs">
       <PageHeader
         title="Runs"
-        description="Every execution of a native or registered agent, with the exact version that ran."
+        description="Every execution of a native agent, with the exact version, model and mode that ran."
       />
       <div role="search" aria-label="Filter runs" className="flex flex-wrap items-center gap-2">
         {s.agent ? (
           <span className="inline-flex h-[34px] items-center gap-1 rounded-md border border-accent bg-accent-soft pr-1 pl-2.5 text-sm">
-            Agent: <strong className="font-medium">{agentName}</strong>
+            Agent: <strong className="font-medium">{name(s.agent)}</strong>
+            {version ? <span className="code text-xs">v{version}</span> : null}
             <button
               type="button"
               aria-label="Remove agent filter"
-              onClick={() => set({ agent: "" })}
+              onClick={() => set({ agent: "", version: "" })}
               className="grid size-6 place-items-center rounded-sm hover:bg-surface"
             >
               <X aria-hidden="true" className="size-3.5" />
@@ -69,21 +67,6 @@ export function RunsPage() {
             label: RUN_STATUS_LABEL[v],
           }))}
         />
-        <FilterSelect
-          label="Mode"
-          value={s.mode}
-          onChange={(mode) => set({ mode })}
-          options={[
-            { value: "live", label: "Live inference" },
-            { value: "deterministic", label: "Deterministic" },
-          ]}
-        />
-        <FilterSelect
-          label="Channel"
-          value={s.channel}
-          onChange={(channel) => set({ channel })}
-          options={CHANNELS.map((c) => ({ value: c, label: c }))}
-        />
       </div>
       <Panel aria-busy={runs.isFetching || undefined}>
         <QueryView
@@ -96,14 +79,15 @@ export function RunsPage() {
               <EmptyState
                 title="No runs match these filters"
                 action={
-                  <Button onClick={() => set({ agent: "", status: "", mode: "", channel: "" })}>
+                  <Button onClick={() => set({ agent: "", version: "", status: "" })}>
                     Clear filters
                   </Button>
                 }
               />
             ) : (
               <EmptyState title="No runs yet">
-                Runs appear here when an agent is called from a channel, the API or the playground.
+                Runs appear here when an agent is called from the playground, the API, an MCP client
+                or an evaluation.
               </EmptyState>
             )
           }
@@ -116,16 +100,10 @@ export function RunsPage() {
                     <TH>Run</TH>
                     <TH>Agent</TH>
                     <TH>Version</TH>
-                    <TH className="hidden lg:table-cell">Channel</TH>
                     <TH className="hidden md:table-cell">Mode</TH>
+                    <TH className="hidden lg:table-cell">Model</TH>
                     <TH>Status</TH>
-                    <TH align="right">Duration</TH>
-                    <TH align="right" className="hidden lg:table-cell">
-                      Tokens in / out
-                    </TH>
-                    <TH align="right" className="hidden md:table-cell">
-                      Est. cost
-                    </TH>
+                    <TH align="right">Latency</TH>
                     <TH className="hidden xl:table-cell">Started (UTC)</TH>
                   </tr>
                 </thead>
@@ -137,22 +115,21 @@ export function RunsPage() {
                           to={`/runs/${r.id}`}
                           className="code text-xs font-medium hover:underline"
                         >
-                          {r.id}
+                          {r.id.slice(0, 12)}
                         </Link>
                       </TD>
                       <TD>
                         <Link to={`/registry/${r.agent_id}`} className="hover:underline">
-                          {r.agent_name}
+                          {name(r.agent_id)}
                         </Link>
                       </TD>
-                      <TD className="code text-xs">{r.version_label}</TD>
-                      <TD className="hidden lg:table-cell">{r.channel}</TD>
-                      <TD className="hidden md:table-cell">
-                        {r.mode === "deterministic" ? (
-                          <SimulatedTag>Deterministic</SimulatedTag>
-                        ) : (
-                          MODE_LABEL[r.mode]
-                        )}
+                      <TD className="code text-xs">v{r.agent_version}</TD>
+                      <TD className="hidden md:table-cell">{RUN_MODE_LABEL[r.mode]}</TD>
+                      <TD className="hidden lg:table-cell">
+                        <span className="inline-flex items-center gap-1.5">
+                          <span className="code text-xs">{executionLabel(r.execution)}</span>
+                          {r.execution.simulated ? <SimulatedTag /> : null}
+                        </span>
                       </TD>
                       <TD>
                         <StatusPill tone={RUN_STATUS_TONE[r.status]}>
@@ -160,32 +137,15 @@ export function RunsPage() {
                         </StatusPill>
                       </TD>
                       <TD align="right" className="num">
-                        {formatDuration(r.duration_ms)}
+                        {formatDuration(r.latency_ms ?? null)}
                       </TD>
-                      <TD align="right" className="num hidden lg:table-cell">
-                        {r.input_tokens || r.output_tokens
-                          ? `${formatCount(r.input_tokens)} / ${formatCount(r.output_tokens)}`
-                          : "—"}
-                      </TD>
-                      <TD align="right" className="hidden md:table-cell">
-                        <CostValue
-                          cost={r.cost}
-                          status={r.pricing_status}
-                          precise
-                          unmeteredLabel="—"
-                        />
-                      </TD>
-                      <TD className="hidden xl:table-cell">{formatDateTime(r.started_at)}</TD>
+                      <TD className="hidden xl:table-cell">{formatDateTime(r.created_at)}</TD>
                     </TR>
                   ))}
                 </tbody>
               </Table>
               <Pagination
-                summary={
-                  data.total !== undefined
-                    ? `${formatCount(data.total)} runs · newest first`
-                    : "Newest first"
-                }
+                summary="Newest first · open a run for its tokens and estimated cost"
                 hasPrevious={hasPrevious}
                 nextCursor={data.next_cursor}
                 onPrevious={previous}
