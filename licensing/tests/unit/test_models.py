@@ -126,9 +126,14 @@ def test_limits_keep_decimal_scale_and_reject_bad_values() -> None:
         {"budget": "ten"},
         {"budget": True},
         {"budget": 1.5},
+        {"budget": "1E+1000000"},
+        {"budget": "1000000000000000000"},
+        {"budget": "0.00000000001"},
     ):
         with pytest.raises(InvalidLicenseError):
             parse_limits(bad)
+    widest = parse_limits({"budget": "999999999999999999.9999999999"})
+    assert render_limits(widest) == {"budget": "999999999999999999.9999999999"}
     with pytest.raises(InvalidLicenseError, match="at most 32"):
         parse_limits({f"limit_{index}": "1" for index in range(33)})
 

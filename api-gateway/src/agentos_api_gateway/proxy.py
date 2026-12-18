@@ -1,5 +1,7 @@
 import logging
 from collections.abc import AsyncIterator
+from http.cookiejar import Cookie, CookieJar, DefaultCookiePolicy
+from urllib.request import Request as CookieRequest
 
 import httpx
 from agentos_service_kit import ApiError, current_correlation_id
@@ -10,6 +12,42 @@ from agentos_api_gateway.headers import downstream_response_headers, upstream_re
 
 _log = logging.getLogger("agentos.gateway")
 _CLIENT_DEFAULTS = ("accept", "accept-encoding", "user-agent")
+
+
+class _KeepNoCookies(DefaultCookiePolicy):
+    def set_ok(self, cookie: Cookie, request: CookieRequest) -> bool:
+        return False
+
+    def return_ok(self, cookie: Cookie, request: CookieRequest) -> bool:
+        return False
+
+
+def upstream_client() -> httpx.AsyncClient:
+    """Shared by every caller, so it never keeps a cookie an upstream sets."""
+    return httpx.AsyncClient(
+        trust_env=False,
+        follow_redirects=False,
+        cookies=CookieJar(policy=_KeepNoCookies()),
+        limits=httpx.Limits(max_connections=500, max_keepalive_connections=100),
+    )
+
+
+def internal_client() -> httpx.AsyncClient:
+    return httpx.AsyncClient(trust_env=False, cookies=CookieJar(policy=_KeepNoCookies()))
+
+
+def public_location(headers: list[tuple[bytes, bytes]], base: str) -> list[tuple[bytes, bytes]]:
+    """A redirect the upstream built from its own address points back through the gateway."""
+    origin = base.lower()
+    rewritten = []
+    for name, value in headers:
+        if name == b"location":
+            location = value.decode("latin-1")
+            rest = location[len(origin) :]
+            if location.lower().startswith(origin) and rest[:1] in ("/", "?", ""):
+                value = (rest if rest.startswith("/") else "/" + rest).encode("latin-1")
+        rewritten.append((name, value))
+    return rewritten
 
 
 class Proxy:
@@ -61,7 +99,9 @@ class Proxy:
                 502, "dependency_unavailable", f"The {name} module answered unexpectedly."
             ) from exc
         response = StreamingResponse(self._relay(upstream, name), status_code=upstream.status_code)
-        response.raw_headers = downstream_response_headers(upstream.headers.raw)
+        response.raw_headers = public_location(
+            downstream_response_headers(upstream.headers.raw), base
+        )
         return response
 
     async def _relay(self, upstream: httpx.Response, name: str) -> AsyncIterator[bytes]:

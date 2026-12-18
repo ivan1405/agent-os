@@ -288,6 +288,25 @@ async def test_repeated_set_cookie_headers_reach_the_browser(client: httpx.Async
     ]
 
 
+async def test_cookies_a_module_sets_never_reach_another_caller(
+    client: httpx.AsyncClient,
+) -> None:
+    await client.get("/api/v1/auth/cookies")
+    client.cookies.clear()
+    echo = await client.get("/api/v1/auth/echo")
+    assert "cookie" not in echo.json()["headers"]
+
+
+async def test_module_redirects_point_back_through_the_gateway(client: httpx.AsyncClient) -> None:
+    moved = await client.get("/api/v1/auth/moved")
+    elsewhere = await client.get("/api/v1/auth/elsewhere")
+    assert (moved.status_code, moved.headers["location"]) == (
+        307,
+        "/api/v1/auth/cookies?next=1",
+    )
+    assert elsewhere.headers["location"] == "https://login.example/api/v1/auth/cookies"
+
+
 async def test_readiness_reflects_identity_and_licensing(
     client: httpx.AsyncClient, stack: Stack
 ) -> None:

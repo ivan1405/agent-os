@@ -1,4 +1,5 @@
 from agentos_api_gateway.headers import downstream_response_headers, upstream_request_headers
+from agentos_api_gateway.proxy import public_location
 
 
 def test_spoofable_and_hop_by_hop_headers_never_reach_a_module() -> None:
@@ -53,3 +54,19 @@ def test_response_headers_keep_repeated_cookies_and_drop_hop_by_hop() -> None:
         (b"set-cookie", b"agentos_at=a; HttpOnly"),
         (b"set-cookie", b"agentos_rt=r; HttpOnly; Path=/api/v1/auth"),
     ]
+
+
+def test_only_redirects_to_the_upstream_itself_are_rewritten() -> None:
+    headers = [
+        (b"location", b"http://identity:8000?next=1"),
+        (b"x-other", b"http://identity:8000/"),
+    ]
+    assert public_location(headers, "http://identity:8000") == [
+        (b"location", b"/?next=1"),
+        (b"x-other", b"http://identity:8000/"),
+    ]
+    assert public_location([(b"location", b"http://identity:80001/x")], "http://identity:8000") == [
+        (b"location", b"http://identity:80001/x")
+    ]
+    unicode_host = [(b"location", b"https://login.example/"), (b"content-type", b"text/html")]
+    assert public_location(unicode_host, "http://\u4f8b\u3048.jp") == unicode_host
