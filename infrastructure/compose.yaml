@@ -1,0 +1,88 @@
+# Shared infrastructure. Each module's compose.yaml adds its own services; see AGENTS.md.
+x-bootstrap: &bootstrap
+  image: agentos/bootstrap:${AGENTOS_TAG:-dev}
+  build:
+    context: ..
+    dockerfile: infrastructure/bootstrap/Dockerfile
+  restart: "no"
+
+services:
+  secrets-init:
+    <<: *bootstrap
+    command: ["agentos-bootstrap", "secrets", "--dir", "/secrets"]
+    user: "0:0"
+    network_mode: none
+    volumes:
+      - secrets:/secrets
+
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD_FILE: /run/agentos/password
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - type: volume
+        source: secrets
+        target: /run/agentos
+        read_only: true
+        volume: {subpath: postgres}
+    depends_on:
+      secrets-init: {condition: service_completed_successfully}
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-d", "postgres"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+
+  postgres-provision:
+    <<: *bootstrap
+    command: ["agentos-bootstrap", "postgres", "--secrets-dir", "/secrets"]
+    environment:
+      AGENTOS_DATABASE_HOST: postgres
+    volumes:
+      - type: volume
+        source: secrets
+        target: /secrets
+        read_only: true
+    depends_on:
+      postgres: {condition: service_healthy}
+
+  nats:
+    image: nats:2.11-alpine
+    command: ["nats-server", "--config", "/etc/nats/nats.json"]
+    volumes:
+      - nats-data:/data
+      - type: volume
+        source: secrets
+        target: /etc/nats
+        read_only: true
+        volume: {subpath: nats}
+    depends_on:
+      secrets-init: {condition: service_completed_successfully}
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8222/healthz?js-enabled-only=true"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+
+  nats-provision:
+    <<: *bootstrap
+    command: ["agentos-bootstrap", "nats", "--secrets-dir", "/run/agentos"]
+    environment:
+      AGENTOS_NATS_URL: nats://nats:4222
+    volumes:
+      - type: volume
+        source: secrets
+        target: /run/agentos
+        read_only: true
+        volume: {subpath: nats}
+    depends_on:
+      nats: {condition: service_healthy}
+
+volumes:
+  secrets: {}
+  postgres-data: {}
+  nats-data: {}

@@ -16,13 +16,29 @@ jobs:
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
       - name: Validate module manifests
         run: uv run infrastructure/scripts/catalog.py --check
+      - name: Catalog is up to date
+        if: github.event_name == 'push'
+        run: uv run infrastructure/scripts/catalog.py --check-catalog
 
-  packages:
+  discover:
+    runs-on: ubuntu-latest
+    outputs:
+      projects: ${{ steps.list.outputs.projects }}
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+      - id: list
+        run: |
+          projects=$(ls -d */pyproject.toml packages/*/pyproject.toml infrastructure/*/pyproject.toml 2>/dev/null \
+            | xargs -n1 dirname | jq -R . | jq -cs .)
+          echo "projects=$projects" >> "$GITHUB_OUTPUT"
+
+  python:
+    needs: discover
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        package: [service-kit, auth, messaging]
+        project: ${{ fromJSON(needs.discover.outputs.projects) }}
     services:
       postgres:
         image: postgres:17-alpine
@@ -35,12 +51,29 @@ jobs:
       AGENTOS_TEST_DATABASE_URL: postgresql+psycopg://postgres:test@127.0.0.1:5432/postgres
     defaults:
       run:
-        working-directory: packages/${{ matrix.package }}
+        working-directory: ${{ matrix.project }}
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
       - run: uv sync --frozen
       - run: uv run ruff format --check .
       - run: uv run ruff check .
-      - run: uv run mypy src tests
+      - run: uv run mypy src
       - run: uv run pytest -q
+
+  compose:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+      - name: Core configuration
+        run: docker compose config --quiet
+      - name: All profiles configuration
+        run: docker compose --profile "*" config --quiet
+      - name: Boot Core
+        run: docker compose up -d --build --wait --wait-timeout 300
+      - name: Diagnostics
+        if: failure()
+        run: docker compose --profile "*" ps -a && docker compose --profile "*" logs --no-color | tail -200
+      - name: Tear down
+        if: always()
+        run: docker compose --profile "*" down -v
