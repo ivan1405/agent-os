@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 
 from agentos_finops.adapters.tables import budget_warnings, budgets, cost_lines, team_allocations
 from agentos_finops.domain.budgets import crossed_thresholds, month_bounds, utilization_percent
+from agentos_finops.domain.pricing import MISSING_TOKENS
 
 
 @dataclass(frozen=True, slots=True)
@@ -30,6 +31,7 @@ class BudgetStatus:
     utilization_percent: Decimal
     crossed_thresholds: list[int]
     missing_rate_records: int
+    missing_token_records: int
     other_currency_records: int
     warnings: list[BudgetWarning]
 
@@ -54,8 +56,9 @@ def scope_condition(tenant_id: UUID, scope: str, scope_value: str | None) -> Col
 
 async def month_spend(
     conn: AsyncConnection, budget: Row[Any], month: str
-) -> tuple[Decimal, int, int]:
-    """(spend in the budget currency, unpriced records, records priced in another currency)."""
+) -> tuple[Decimal, int, int, int]:
+    """(spend in the budget currency, records unpriced for a missing rate, records unpriced for
+    missing token categories, records priced in another currency)."""
     start, end = month_bounds(month)
     row = (
         await conn.execute(
@@ -64,7 +67,11 @@ async def month_spend(
                     func.sum(cost_lines.c.amount).filter(cost_lines.c.currency == budget.currency),
                     0,
                 ),
-                func.count().filter(cost_lines.c.basis == "unpriced"),
+                func.count().filter(
+                    cost_lines.c.basis == "unpriced",
+                    ~func.coalesce(cost_lines.c.unpriced_reason.startswith(MISSING_TOKENS), False),
+                ),
+                func.count().filter(cost_lines.c.unpriced_reason.startswith(MISSING_TOKENS)),
                 func.count().filter(
                     and_(
                         cost_lines.c.currency.is_not(None),
@@ -79,7 +86,7 @@ async def month_spend(
             )
         )
     ).one()
-    return Decimal(row[0]), int(row[1]), int(row[2])
+    return Decimal(row[0]), int(row[1]), int(row[2]), int(row[3])
 
 
 async def _record_warnings(
@@ -120,7 +127,7 @@ async def evaluate_budgets(
     ).all()
     created: dict[UUID, list[int]] = {}
     for budget in rows:
-        spend, _, _ = await month_spend(conn, budget, month)
+        spend, *_ = await month_spend(conn, budget, month)
         if crossed := await _record_warnings(conn, budget, month, spend, now):
             created[budget.id] = crossed
     return created
@@ -129,7 +136,7 @@ async def evaluate_budgets(
 async def budget_status(
     conn: AsyncConnection, budget: Row[Any], month: str, now: datetime
 ) -> BudgetStatus:
-    spend, unpriced, other_currency = await month_spend(conn, budget, month)
+    spend, unpriced, missing_tokens, other_currency = await month_spend(conn, budget, month)
     if budget.status == "active":
         await _record_warnings(conn, budget, month, spend, now)
     warnings = [
@@ -152,6 +159,7 @@ async def budget_status(
         utilization_percent=utilization_percent(limit, spend),
         crossed_thresholds=crossed_thresholds(limit, spend, budget.thresholds),
         missing_rate_records=unpriced,
+        missing_token_records=missing_tokens,
         other_currency_records=other_currency,
         warnings=warnings,
     )

@@ -67,6 +67,7 @@ class Filters:
     status: str | None = None
     run_id: str | None = None
     session_id: str | None = None
+    telemetry: str | None = None
 
     def fingerprint(self) -> dict[str, str | None]:
         return {
@@ -79,6 +80,7 @@ class Filters:
             "status": self.status,
             "run_id": self.run_id,
             "session_id": self.session_id,
+            "telemetry": self.telemetry,
         }
 
 
@@ -104,6 +106,7 @@ class RunMetrics:
 class UsageTotals:
     records: int = 0
     simulated_records: int = 0
+    incomplete_records: int = 0
     tokens: dict[str, int] = field(default_factory=lambda: dict.fromkeys(TOKEN_FIELDS, 0))
 
 
@@ -215,6 +218,8 @@ def usage_where(
         where.append(c.run_id == f.run_id)
     if f.session_id is not None:
         where.append(c.session_id == f.session_id)
+    if f.telemetry is not None:
+        where.append(c.incomplete.is_(f.telemetry == "incomplete"))
     if f.status is not None:
         where.append(
             exists(
@@ -290,6 +295,7 @@ def _usage_columns() -> list[Any]:
     return [
         func.count().label("records"),
         func.count().filter(c.simulated.is_(True)).label("simulated_records"),
+        func.count().filter(c.incomplete.is_(True)).label("incomplete_records"),
         *(func.coalesce(func.sum(c[name]), 0).label(name) for name in TOKEN_FIELDS),
     ]
 
@@ -299,6 +305,7 @@ def _usage_totals(row: Any) -> UsageTotals:
     return UsageTotals(
         records=m["records"],
         simulated_records=m["simulated_records"],
+        incomplete_records=m["incomplete_records"],
         tokens={name: int(m[name]) for name in TOKEN_FIELDS},
     )
 

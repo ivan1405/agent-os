@@ -142,3 +142,54 @@ def test_amount_parsing_and_formatting() -> None:
     assert format_decimal(Decimal("0E-12")) == "0"
     with pytest.raises(ValueError, match="amount must be"):
         parse_amount("-0.5")
+
+
+def test_unreported_categories_are_never_priced_as_zero() -> None:
+    fact = _fact(cache_read=None, cache_write=None)
+    assert fact.missing_categories == ("cache_read", "cache_write")
+    assert (fact.input_uncached, fact.cache_read, fact.cache_write, fact.output) == (
+        1000,
+        None,
+        None,
+        250,
+    )
+    cost = price_usage(fact, _version(STANDARD))
+    assert (cost.basis, cost.amount, cost.currency, cost.price_version_id, cost.rate_version) == (
+        "unpriced",
+        None,
+        None,
+        None,
+        None,
+    )
+    assert cost.unpriced_reason == "missing_tokens:cache_read,cache_write"
+
+
+def test_missing_tokens_take_precedence_over_a_missing_price_version() -> None:
+    cost = price_usage(_fact(input_uncached=None, output=None), None)
+    assert cost.unpriced_reason == "missing_tokens:input_uncached,output"
+
+
+def test_a_declared_missing_category_is_not_priced_even_with_a_count() -> None:
+    payload = UsageRecordedV1.model_validate({**usage_data(), "missing_categories": ["output"]})
+    fact = UsageFact.from_payload(TENANT_A, "ingestion", payload)
+    assert (fact.output, fact.missing_categories) == (None, ("output",))
+    assert price_usage(fact, _version(STANDARD)).unpriced_reason == "missing_tokens:output"
+
+
+def test_missing_reasoning_alone_keeps_the_line_priced() -> None:
+    payload = UsageRecordedV1.model_validate({**usage_data(), "missing_categories": ["reasoning"]})
+    fact = UsageFact.from_payload(TENANT_A, "ingestion", payload)
+    assert fact.missing_categories == ("reasoning",)
+    cost = price_usage(fact, _version(STANDARD))
+    assert (cost.basis, cost.amount, cost.unpriced_reason) == ("estimated", Decimal("0.004"), None)
+
+
+def test_provider_reported_cost_keeps_its_currency_even_with_missing_tokens() -> None:
+    fact = _fact(output=None, provider_reported_cost="0.0123", provider_reported_currency="EUR")
+    cost = price_usage(fact, _version(STANDARD))
+    assert (cost.basis, cost.amount, cost.currency, cost.unpriced_reason) == (
+        "provider_reported",
+        Decimal("0.0123"),
+        "EUR",
+        None,
+    )
