@@ -1,7 +1,7 @@
 """Explicit, authorized backfill from the source services' usage exports.
 
-An incremental backfill passes `since_boundary` from the latest complete export of a window that
-contains the requested one, so only usage recorded after that snapshot is read again.
+An incremental backfill passes `since_boundary` from the highest boundary of a complete export
+of a window that contains the requested one, so only usage recorded after it is read again.
 
 Backfilled usage goes through the same `store_usage` as live events, so overlapping live
 delivery, replays and repeated backfills converge on one cost line per usage key.
