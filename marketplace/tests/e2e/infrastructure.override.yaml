@@ -1,0 +1,12 @@
+# Provision secrets, databases and NATS users from the e2e catalog (registry + marketplace) instead
+# of the committed one, so the lead-owned contracts/modules/catalog.json is never touched.
+x-catalog: &catalog
+  environment:
+    AGENTOS_CATALOG: /e2e/catalog.json
+  volumes:
+    - ${E2E_DIR:?run ./run.sh}/catalog.json:/e2e/catalog.json:ro
+
+services:
+  secrets-init: *catalog
+  postgres-provision: *catalog
+  nats-provision: *catalog

@@ -1,0 +1,312 @@
+openapi: 3.1.0
+info:
+  title: Agent OS Marketplace
+  version: 1.0.0
+  description: |
+    Private marketplace of approved agent versions for one tenant: listings, search and filters,
+    version detail and an authorized launch hand-off.
+
+    * Every route takes the caller's access token (cookie `agentos_at` or `Authorization: Bearer`);
+      the tenant is the token's active tenant and every action needs an active `marketplace`
+      entitlement. Another tenant's ids answer `404`.
+    * Discovery reads a projection of the registry kept current by an initial catalog sync, the
+      registry events (`agent.registered.v1`, `agent.updated.v1`, `agent.version.published.v1`,
+      `agent.version.withdrawn.v1`) and a periodic resync, so a late deployment sees agents that
+      already exist.
+    * Visibility follows the registry: a listing is shown only when the agent is visible to the
+      caller, its lifecycle is `active` or `deprecated` and the offered version is `published`.
+    * Publish, withdraw and launch ask the registry (`POST /internal/v1/access-checks`) at request
+      time, so a stale projection never exposes a withdrawn or restricted version. Registry
+      unavailable answers `503` (fail closed).
+    * Private instructions never reach the marketplace.
+    * Tenants whose Core setting requires approval for `agent.list` can only list a version that
+      governance approved (see `publishListing`).
+    * Errors use `Error` from `contracts/http/common/v1/components.yaml`.
+servers:
+  - url: http://marketplace:8000
+security:
+  - accessToken: []
+paths:
+  /api/v1/marketplace/listings:
+    get:
+      operationId: searchListings
+      summary: Search listings the caller can see.
+      parameters:
+        - {name: q, in: query, schema: {type: string, maxLength: 120}, description: "Case-insensitive match on agent name, description and capabilities."}
+        - {name: team, in: query, schema: {type: string, maxLength: 80}, description: Case-insensitive exact team.}
+        - {name: category, in: query, schema: {$ref: "#/components/schemas/Category"}}
+        - {name: provider, in: query, schema: {type: string, maxLength: 120}, description: Case-insensitive exact provider.}
+        - {name: kind, in: query, schema: {type: string, enum: [native, external, partner]}}
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: Ordered by agent name.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ListingPage"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+    post:
+      operationId: publishListing
+      summary: List an agent the caller manages in the registry (or re-publish its listing).
+      description: |
+        One listing per agent. `version` pins a published version; null offers the latest
+        published version. Re-publishing a withdrawn listing keeps its id and answers `200`.
+
+        Approval gate (`agent.list`, see `contracts/http/governance/v1/openapi.yaml`): the
+        marketplace reads the tenant's Core setting
+        (`GET {identity}/internal/v1/tenants/{tenant_id}/approval-requirements`). When it lists
+        `agent.list`, it asks governance `POST /internal/v1/decisions` for the exact version and
+        digest; `allowed: false` answers `403` and governance or Core unreachable answers `503`, both
+        with the reason in `details[0].issue` (field `approval`). An approved listing is pinned to
+        the approved version. Tenants without the rule never call governance.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/PublishListingRequest"}
+      responses:
+        "201":
+          description: Listed.
+          headers:
+            Location: {schema: {type: string}}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ListingDetail"}
+        "200":
+          description: Existing listing updated and published.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ListingDetail"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+        "422": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+  /api/v1/marketplace/listings/{listing_id}:
+    get:
+      operationId: getListing
+      summary: Listing detail with the versions it offers.
+      description: Withdrawn or currently unavailable listings are visible only to agent managers.
+      parameters: [{$ref: "#/components/parameters/ListingId"}]
+      responses:
+        "200":
+          description: Listing.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ListingDetail"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+  /api/v1/marketplace/listings/{listing_id}/withdraw:
+    post:
+      operationId: withdrawListing
+      summary: Remove a listing from discovery. Idempotent.
+      parameters: [{$ref: "#/components/parameters/ListingId"}]
+      responses:
+        "200":
+          description: Withdrawn listing.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ListingDetail"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+  /api/v1/marketplace/listings/{listing_id}/versions/{version}:
+    get:
+      operationId: getListingVersion
+      summary: Inspect a published version offered by a listing.
+      parameters:
+        - $ref: "#/components/parameters/ListingId"
+        - {name: version, in: path, required: true, schema: {type: integer, minimum: 1}}
+      responses:
+        "200":
+          description: Version summary (no private instructions).
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Version"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+  /api/v1/marketplace/listings/{listing_id}/launch:
+    post:
+      operationId: launchListing
+      summary: Authorize a launch and return the hand-off for the runtime or external endpoint.
+      description: |
+        Re-checks the registry for `launch`. A denial for a hidden agent answers `404`; any other
+        denial answers `409` with the registry reason in `details[0].issue` (for example
+        `version_withdrawn`, `no_published_version`, `agent_retired`). The hand-off authorizes,
+        it does not run anything.
+      parameters: [{$ref: "#/components/parameters/ListingId"}]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/LaunchRequest"}
+      responses:
+        "200":
+          description: Authorized.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/LaunchHandoff"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+        "422": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+  /api/v1/marketplace/agents:
+    get:
+      operationId: listListableAgents
+      summary: Registry agents the caller can view, with their listing status.
+      parameters:
+        - {name: q, in: query, schema: {type: string, maxLength: 120}, description: Case-insensitive match on name and capabilities.}
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: Ordered by name.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ListableAgentPage"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+components:
+  securitySchemes:
+    accessToken:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Identity access token, also accepted from the `agentos_at` cookie.
+  parameters:
+    ListingId: {name: listing_id, in: path, required: true, schema: {type: string, format: uuid}}
+    Limit: {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 100, default: 25}}
+    Cursor: {name: cursor, in: query, schema: {type: string, maxLength: 512}, description: Opaque signed cursor bound to the tenant and user; a tampered or foreign cursor answers 400.}
+  responses:
+    Error:
+      description: Error envelope.
+      content:
+        application/json:
+          schema: {$ref: "../../common/v1/components.yaml#/components/schemas/Error"}
+  schemas:
+    Category: {type: string, enum: [productivity, finance, engineering, sales, support, legal, operations, data, other]}
+    ListingStatus: {type: string, enum: [published, withdrawn]}
+    PublishListingRequest:
+      type: object
+      additionalProperties: false
+      required: [agent_id, category]
+      properties:
+        agent_id: {type: string, format: uuid}
+        category: {$ref: "#/components/schemas/Category"}
+        version: {type: [integer, "null"], minimum: 1, description: Pin a published version; null offers the latest.}
+    LaunchRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        version: {type: [integer, "null"], minimum: 1, description: "Defaults to the listing pin, else the latest published version."}
+    AgentSummary:
+      type: object
+      required: [id, kind, name, description, owner_id, team, tags, capabilities, provider, protocol, lifecycle, untrusted_fields]
+      properties:
+        id: {type: string, format: uuid}
+        kind: {type: string, enum: [native, external, partner]}
+        name: {type: string}
+        description: {type: string}
+        owner_id: {type: string, format: uuid}
+        team: {type: [string, "null"]}
+        tags: {type: array, items: {type: string}}
+        capabilities: {type: array, items: {type: string}}
+        provider: {type: [string, "null"]}
+        protocol: {type: [string, "null"]}
+        lifecycle: {type: string, enum: [draft, active, deprecated, retired]}
+        untrusted_fields: {type: array, items: {type: string}, description: Fields whose text came from an external Agent Card; render as plain text.}
+    Version:
+      type: object
+      required: [version, status, digest, source, published_at, model, tools, capabilities]
+      properties:
+        version: {type: integer, minimum: 1}
+        status: {type: string, enum: [published, withdrawn]}
+        digest: {type: string, pattern: "^sha256:[0-9a-f]{64}$"}
+        source: {type: [string, "null"], enum: [studio, manual, a2a_card, null]}
+        published_at: {type: string, format: date-time}
+        model: {type: [object, "null"], description: Registry ModelRef.}
+        tools: {type: array, items: {type: string}}
+        capabilities: {type: array, items: {type: string}}
+    Listing:
+      type: object
+      required: [id, tenant_id, agent_id, status, category, pinned_version, version, available, offered_version, agent, published_by, published_at, withdrawn_at]
+      properties:
+        id: {type: string, format: uuid}
+        tenant_id: {type: string, format: uuid}
+        agent_id: {type: string, format: uuid}
+        status: {$ref: "#/components/schemas/ListingStatus"}
+        category: {$ref: "#/components/schemas/Category"}
+        pinned_version: {type: [integer, "null"]}
+        version: {type: [integer, "null"], description: "Number of the version offered to this caller right now (the pinned or latest published one); null when none is launchable."}
+        available: {type: boolean, description: Shown in discovery to this caller right now.}
+        offered_version: {oneOf: [{$ref: "#/components/schemas/Version"}, {type: "null"}]}
+        agent: {$ref: "#/components/schemas/AgentSummary"}
+        published_by: {type: string, format: uuid}
+        published_at: {type: string, format: date-time}
+        withdrawn_at: {type: [string, "null"], format: date-time}
+    ListingDetail:
+      allOf:
+        - $ref: "#/components/schemas/Listing"
+        - type: object
+          required: [versions, can_manage]
+          properties:
+            versions: {type: array, items: {$ref: "#/components/schemas/Version"}, description: "Published versions this listing offers, newest first."}
+            can_manage: {type: boolean}
+    ListingPage:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items: {type: array, items: {$ref: "#/components/schemas/Listing"}}
+        next_cursor: {type: [string, "null"]}
+    ListableAgent:
+      allOf:
+        - $ref: "#/components/schemas/AgentSummary"
+        - type: object
+          required: [latest_version, listing]
+          properties:
+            latest_version: {type: [integer, "null"]}
+            listing:
+              oneOf:
+                - type: "null"
+                - type: object
+                  required: [id, status, category]
+                  properties:
+                    id: {type: string, format: uuid}
+                    status: {$ref: "#/components/schemas/ListingStatus"}
+                    category: {$ref: "#/components/schemas/Category"}
+    ListableAgentPage:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items: {type: array, items: {$ref: "#/components/schemas/ListableAgent"}}
+        next_cursor: {type: [string, "null"]}
+    LaunchHandoff:
+      type: object
+      required: [listing_id, tenant_id, agent_id, version, digest, kind, target, authorized_at]
+      properties:
+        listing_id: {type: string, format: uuid}
+        tenant_id: {type: string, format: uuid}
+        agent_id: {type: string, format: uuid}
+        version: {type: integer, minimum: 1}
+        digest: {type: string, description: Digest of the authorized version; the runtime must run exactly this snapshot.}
+        kind: {type: string, enum: [native, external, partner]}
+        target:
+          type: object
+          required: [mode, module, endpoint_url, protocol]
+          properties:
+            mode: {type: string, enum: [hosted, external]}
+            module: {type: [string, "null"], description: "`runtime` for native agents."}
+            endpoint_url: {type: [string, "null"], description: Declared endpoint of an external or partner agent. Not verified.}
+            protocol: {type: [string, "null"]}
+        authorized_at: {type: string, format: date-time}

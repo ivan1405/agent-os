@@ -1,0 +1,46 @@
+schema_version: 1
+id: registry
+name: Registry
+kind: core
+profile: null
+version: 0.1.0
+description: Canonical catalog of native, external and partner agents with owners, visibility, access grants, A2A imports and immutable published versions.
+service:
+  host: registry
+  port: 8000
+  health: /health/ready
+  database: true
+  worker: false
+routes:
+  - prefix: /api/v1/registry
+dependencies:
+  required: []
+  optional: []
+entitlement: null
+actions:
+  - id: registry.agents.read
+    description: List and inspect agents, versions and grants the caller can view.
+    min_role: viewer
+  - id: registry.agents.register
+    description: Manually register an external or partner agent.
+    min_role: builder
+  - id: registry.agents.manage
+    description: Change agent metadata, owner, visibility, lifecycle and access grants (owner, manage grantee or admin).
+    min_role: builder
+  - id: registry.versions.publish
+    description: Publish or withdraw an immutable version of an agent the caller manages.
+    min_role: builder
+  - id: registry.imports.manage
+    description: Upload, review, approve and reject A2A Agent Card imports.
+    min_role: builder
+events:
+  publishes:
+    - agent.registered.v1
+    - agent.updated.v1
+    - agent.version.published.v1
+    - agent.version.withdrawn.v1
+  consumes: []
+ui:
+  feature: registry
+  label: Registry
+  group: Discover

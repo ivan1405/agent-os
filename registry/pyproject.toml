@@ -1,0 +1,65 @@
+[project]
+name = "agentos-registry"
+version = "0.1.0"
+description = "Canonical agent catalog: native, external and partner agents, owners, visibility, access grants, A2A imports and immutable versions."
+requires-python = ">=3.13"
+dependencies = [
+    "agentos-auth",
+    "agentos-messaging[sqlalchemy]",
+    "agentos-service-kit",
+    "alembic>=1.14,<2",
+    "fastapi>=0.115,<1",
+    "httpx>=0.28,<1",
+    "psycopg[binary]>=3.2,<4",
+    "pydantic>=2.9,<3",
+    "python-multipart>=0.0.20,<1",
+    "sqlalchemy[asyncio]>=2.0.36,<3",
+    "uvicorn>=0.32,<1",
+]
+
+[project.scripts]
+agentos-registry = "agentos_registry.cli:main"
+
+[tool.uv.sources]
+agentos-auth = { path = "../packages/auth" }
+agentos-messaging = { path = "../packages/messaging" }
+agentos-service-kit = { path = "../packages/service-kit" }
+
+[build-system]
+requires = ["uv_build>=0.13,<0.14"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "jsonschema>=4.23,<5",
+    "mypy>=1.13",
+    "pytest>=8.3",
+    "pytest-asyncio>=0.25",
+    "ruff>=0.8",
+    "types-jsonschema>=4.23",
+    "types-pyyaml>=6",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "S", "ASYNC", "RUF"]
+ignore = ["S101", "E501", "B008"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S105", "S106", "S603", "S607"]
+
+[tool.mypy]
+strict = true
+python_version = "3.13"
+
+[[tool.mypy.overrides]]
+module = ["nats.*"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+markers = ["integration: needs Docker or AGENTOS_TEST_DATABASE_URL"]
