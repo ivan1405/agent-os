@@ -1,0 +1,23 @@
+# Throwaway dependencies for distribution's integration tests (non-default host ports).
+name: agentos-distribution-test
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: distribution
+      POSTGRES_PASSWORD: distribution-test
+      POSTGRES_DB: distribution
+    ports: ["127.0.0.1:55437:5432"]
+    tmpfs: [/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "distribution"]
+      interval: 1s
+      timeout: 3s
+      retries: 30
+
+  nats:
+    image: nats:2.11-alpine
+    command: ["-js", "-sd", "/data"]
+    ports: ["127.0.0.1:54227:4222"]
+    tmpfs: [/data]

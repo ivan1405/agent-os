@@ -1,0 +1,62 @@
+# Optional module: started with `make up PROFILES=distribution`. The lead adds this file to the
+# root compose.yaml include list. External calls stay off unless explicitly enabled.
+x-distribution: &distribution
+  image: agentos/distribution:${AGENTOS_TAG:-dev}
+  build:
+    context: ..
+    dockerfile: distribution/Dockerfile
+  profiles: [distribution]
+  environment: &environment
+    AGENTOS_ENV: ${AGENTOS_ENV:-development}
+    AGENTOS_MODULE_ID: distribution
+    AGENTOS_SECRETS_DIR: /run/agentos
+    AGENTOS_DATABASE_HOST: postgres
+    AGENTOS_DATABASE_PORT: "5432"
+    AGENTOS_DATABASE_NAME: distribution
+    AGENTOS_DATABASE_USER: distribution
+    AGENTOS_NATS_URL: nats://nats:4222
+    AGENTOS_IDENTITY_URL: http://identity:8000
+    AGENTOS_LICENSING_URL: http://licensing:8000
+    AGENTOS_REGISTRY_URL: http://registry:8000
+    AGENTOS_GOVERNANCE_URL: http://governance:8000
+    AGENTOS_RUNTIME_URL: http://runtime:8000
+    AGENTOS_LOG_LEVEL: ${AGENTOS_LOG_LEVEL:-INFO}
+    AGENTOS_DISTRIBUTION_EXTERNAL_CALLS: ${AGENTOS_DISTRIBUTION_EXTERNAL_CALLS:-false}
+    AGENTOS_DISTRIBUTION_PUBLIC_MCP_URL: ${AGENTOS_DISTRIBUTION_PUBLIC_MCP_URL:-http://localhost:8080/mcp/v1}
+    AGENTOS_DISTRIBUTION_ALLOWED_HOSTS: ${AGENTOS_DISTRIBUTION_ALLOWED_HOSTS:-}
+    AGENTOS_DISTRIBUTION_LOCAL_CREDENTIALS: ${AGENTOS_DISTRIBUTION_LOCAL_CREDENTIALS:-}
+  volumes:
+    - type: volume
+      source: secrets
+      target: /run/agentos
+      read_only: true
+      volume: {subpath: distribution}
+
+services:
+  distribution-migrate:
+    <<: *distribution
+    command: ["agentos-distribution", "migrate"]
+    restart: "no"
+    depends_on:
+      postgres-provision: {condition: service_completed_successfully}
+
+  distribution:
+    <<: *distribution
+    command: ["agentos-distribution", "api"]
+    depends_on:
+      distribution-migrate: {condition: service_completed_successfully}
+      nats-provision: {condition: service_completed_successfully}
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=2)"
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 10s
+    restart: unless-stopped
+
+volumes:
+  secrets: {}
