@@ -63,7 +63,8 @@
           "registry"
         ],
         "optional": [
-          "governance"
+          "governance",
+          "runtime"
         ]
       },
       "entitlement": "distribution",
@@ -136,7 +137,9 @@
           "identity",
           "licensing"
         ],
-        "optional": []
+        "optional": [
+          "runtime"
+        ]
       },
       "entitlement": "evaluations",
       "actions": [
@@ -212,7 +215,8 @@
           "licensing"
         ],
         "optional": [
-          "ingestion"
+          "ingestion",
+          "runtime"
         ]
       },
       "actions": [
@@ -652,6 +656,37 @@
     },
     {
       "schema_version": 1,
+      "id": "model-gateway",
+      "name": "Model Gateway",
+      "kind": "optional",
+      "profile": "model-gateway",
+      "entitlement": "model-gateway",
+      "version": "0.1.0",
+      "description": "Provider-neutral inference for runtime with a deterministic local provider by default and optional OpenAI and Anthropic adapters. Only reachable through runtime (live providers). Never publishes usage; runtime records it.",
+      "service": {
+        "host": "model-gateway",
+        "port": 8000,
+        "health": "/health/ready",
+        "database": false,
+        "worker": false
+      },
+      "routes": [],
+      "dependencies": {
+        "required": [
+          "identity",
+          "licensing"
+        ],
+        "optional": []
+      },
+      "actions": [],
+      "events": {
+        "publishes": [],
+        "consumes": []
+      },
+      "ui": null
+    },
+    {
+      "schema_version": 1,
       "id": "observability",
       "name": "Observability",
       "kind": "optional",
@@ -677,7 +712,8 @@
           "licensing"
         ],
         "optional": [
-          "ingestion"
+          "ingestion",
+          "runtime"
         ]
       },
       "actions": [
@@ -775,6 +811,136 @@
         "feature": "registry",
         "label": "Registry",
         "group": "Discover"
+      }
+    },
+    {
+      "schema_version": 1,
+      "id": "runtime",
+      "name": "Runtime",
+      "kind": "optional",
+      "profile": "runtime",
+      "entitlement": "runtime",
+      "version": "0.1.0",
+      "description": "Executes exact published agent versions after registry access and governance approval checks, persists run state, and owns native model usage (run.completed.v1, usage.recorded.v1 and the tenant-scoped usage export). Calls model-gateway for model requests.",
+      "service": {
+        "host": "runtime",
+        "port": 8000,
+        "health": "/health/ready",
+        "database": true,
+        "worker": true
+      },
+      "routes": [
+        {
+          "prefix": "/api/v1/runtime"
+        }
+      ],
+      "dependencies": {
+        "required": [
+          "identity",
+          "licensing",
+          "registry"
+        ],
+        "optional": [
+          "governance",
+          "model-gateway"
+        ]
+      },
+      "actions": [
+        {
+          "id": "runtime.run.create",
+          "min_role": "viewer",
+          "licensed": true,
+          "description": "Start a run of an exact published agent version the caller may access."
+        },
+        {
+          "id": "runtime.run.read",
+          "min_role": "viewer",
+          "licensed": true,
+          "description": "Read runs (viewers see their own), live status and built-in tools."
+        },
+        {
+          "id": "runtime.run.cancel",
+          "min_role": "viewer",
+          "licensed": true,
+          "description": "Cancel a run (viewers only their own)."
+        },
+        {
+          "id": "runtime.usage.read",
+          "min_role": "admin",
+          "licensed": true,
+          "description": "Export native usage records of the active tenant."
+        }
+      ],
+      "events": {
+        "publishes": [
+          "run.completed.v1",
+          "usage.recorded.v1"
+        ],
+        "consumes": []
+      },
+      "ui": {
+        "feature": "runs",
+        "label": "Runs",
+        "group": "Operate"
+      }
+    },
+    {
+      "schema_version": 1,
+      "id": "studio",
+      "name": "Studio",
+      "kind": "optional",
+      "profile": "studio",
+      "entitlement": "studio",
+      "version": "0.1.0",
+      "description": "Authoring of native agents: drafts (name, instructions, model, approved tools, input schema and test inputs) with validation and ETag/If-Match concurrency, publishing immutable snapshots to the registry, and reverting by publishing an earlier snapshot as a new version.",
+      "service": {
+        "host": "studio",
+        "port": 8000,
+        "health": "/health/ready",
+        "database": true,
+        "worker": false
+      },
+      "routes": [
+        {
+          "prefix": "/api/v1/studio"
+        }
+      ],
+      "dependencies": {
+        "required": [
+          "identity",
+          "licensing",
+          "registry"
+        ],
+        "optional": []
+      },
+      "actions": [
+        {
+          "id": "studio.draft.read",
+          "min_role": "builder",
+          "licensed": true,
+          "description": "List and read drafts, their validation problems and published versions."
+        },
+        {
+          "id": "studio.draft.write",
+          "min_role": "builder",
+          "licensed": true,
+          "description": "Create drafts and edit them (If-Match required)."
+        },
+        {
+          "id": "studio.draft.publish",
+          "min_role": "builder",
+          "licensed": true,
+          "description": "Publish a draft, or revert to an earlier version by publishing it again."
+        }
+      ],
+      "events": {
+        "publishes": [],
+        "consumes": []
+      },
+      "ui": {
+        "feature": "studio",
+        "label": "Studio",
+        "group": "Build"
       }
     }
   ]

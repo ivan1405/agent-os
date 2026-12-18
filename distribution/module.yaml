@@ -21,7 +21,7 @@ routes:
     public: true
 dependencies:
   required: [identity, licensing, registry]
-  optional: [governance]
+  optional: [governance, runtime]
 entitlement: distribution
 actions:
   - id: distribution.channels.read

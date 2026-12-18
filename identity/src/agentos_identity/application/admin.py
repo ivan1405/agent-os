@@ -7,7 +7,7 @@ from agentos_auth import Principal
 from agentos_service_kit import ApiError
 
 from agentos_identity.adapters.cursors import Cursors
-from agentos_identity.adapters.store import IdentityStore
+from agentos_identity.adapters.store import IdentityStore, IdentityTx
 from agentos_identity.domain.models import Member, Role, TenantSummary
 from agentos_identity.domain.rules import LastAdminError, check_role_change
 
@@ -22,6 +22,13 @@ def _tenant(principal: Principal) -> UUID:
     if principal.tenant_id is None:
         raise ApiError(403, "forbidden", "Select a tenant first.")
     return principal.tenant_id
+
+
+async def _require_current_admin(tx: IdentityTx, tenant_id: UUID, principal: Principal) -> None:
+    """Admin writes re-check the stored membership, so a demotion applies before tokens expire."""
+    actor = await tx.member_for_update(tenant_id, principal.user_id)
+    if actor is None or actor.role != "admin":
+        raise ApiError(403, "forbidden", "Only tenant admins can do this.")
 
 
 class Administration:
@@ -52,6 +59,7 @@ class Administration:
         tenant_id = _tenant(principal)
         async with self._store.transaction() as tx:
             remaining = await tx.other_admins(tenant_id, user_id)
+            await _require_current_admin(tx, tenant_id, principal)
             member = await tx.member_for_update(tenant_id, user_id)
             if member is None:
                 raise ApiError(404, "not_found", "Member not found.")
@@ -83,6 +91,7 @@ class Administration:
         tenant_id = _tenant(principal)
         canonical = sorted(set(actions))
         async with self._store.transaction() as tx:
+            await _require_current_admin(tx, tenant_id, principal)
             await tx.set_approval_requirements(
                 tenant_id, canonical, principal.user_id, datetime.now(UTC)
             )

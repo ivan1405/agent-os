@@ -1,0 +1,229 @@
+openapi: 3.1.0
+info:
+  title: Agent OS Model Gateway API
+  version: 1.0.0
+  x-owner: model-gateway
+  description: |
+    Internal only. Model Gateway turns one provider-neutral completion request into one provider
+    call. Only `runtime` may call it (service token), which is why the module uses runtime's
+    Compose profile and `runtime` entitlement; the gateway never exposes these routes.
+
+    - The default provider `local` is deterministic, needs no keys or network, and labels every
+      response `simulated: true`.
+    - Live providers (`openai` via the Responses API, `anthropic` via the Messages API) are opt-in;
+      keys are read only from secret files.
+    - The gateway never retries and never publishes events. It returns usage to runtime, which
+      records it (`usage.recorded.v1`).
+    - Errors carry `details` that tell runtime whether the provider may have processed the
+      request: `provider.outcome` is `not_processed` (safe to start a new run) or `unknown`
+      (must not be retried blindly). Provider messages are never forwarded: they can echo input.
+servers:
+  - url: http://model-gateway:8000
+security:
+  - serviceToken: []
+paths:
+  /internal/v1/completions:
+    post:
+      tags: [internal]
+      operationId: complete
+      summary: One completion from one provider. Service token from `runtime` only.
+      description: |
+        Checks that the tenant holds an active `runtime` license first; any licensing error
+        denies with `provider.outcome = not_processed`. `request_id` is a caller-chosen
+        correlation key (runtime uses `<run_id>:<step>`) logged with metadata only.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CompletionRequest'}
+            example:
+              tenant_id: 0b7d1c3e-5a40-4c5e-9a43-1f0a7c2e9b01
+              request_id: 'run_01J0000000000000000000000:1'
+              provider: local
+              model: sim-small
+              instructions: Answer briefly.
+              messages: [{role: user, text: List hardware.}]
+      responses:
+        '200':
+          description: Completed.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Completion'}
+              example:
+                provider: local
+                model: sim-small
+                simulated: true
+                output:
+                  text: 'Simulated sim-small response; no model was called. Instructions e68562472088, input bf43e9a1bcfc.'
+                  tool_calls: []
+                stop_reason: end
+                usage: {input_uncached: 8, cache_read: 0, cache_write: 0, output: 25, reasoning: null}
+                provider_request_id: null
+                latency_ms: 1
+        '401': {$ref: '#/components/responses/Error'}
+        '403':
+          description: Caller is not runtime (`forbidden`) or the tenant has no active runtime license (`module_not_licensed`).
+          content:
+            application/json:
+              schema: {$ref: '../../common/v1/components.yaml#/components/schemas/Error'}
+        '422':
+          description: Invalid request, or the provider/model is not configured (`provider.error = not_configured`).
+          content:
+            application/json:
+              schema: {$ref: '../../common/v1/components.yaml#/components/schemas/Error'}
+        '502':
+          description: |
+            The provider failed. `code` is `dependency_unavailable`; `details` holds
+            `provider.error` (see ProviderErrorKind), `provider.outcome`, `provider.retryable`,
+            and when known `provider.status`, `provider.request_id`, `provider.provider_code`.
+            `Retry-After` is forwarded when the provider sent it.
+          headers:
+            Retry-After: {schema: {type: integer}}
+          content:
+            application/json:
+              schema: {$ref: '../../common/v1/components.yaml#/components/schemas/Error'}
+              example:
+                error:
+                  code: dependency_unavailable
+                  message: The model provider did not complete the request.
+                  correlation_id: 4f6a0c0e2d3b4a1f9e8d7c6b5a493827
+                  details:
+                    - {field: provider.error, issue: overloaded}
+                    - {field: provider.outcome, issue: not_processed}
+                    - {field: provider.retryable, issue: 'true'}
+                    - {field: provider.status, issue: '503'}
+        '503':
+          description: Licensing or identity unavailable (`dependency_unavailable`, `provider.outcome = not_processed`).
+          content:
+            application/json:
+              schema: {$ref: '../../common/v1/components.yaml#/components/schemas/Error'}
+  /internal/v1/providers:
+    get:
+      tags: [internal]
+      operationId: listProviders
+      summary: Configured providers. Service token from `runtime` only.
+      responses:
+        '200':
+          description: Providers, sorted by name.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: false
+                      required: [name, simulated]
+                      properties:
+                        name: {type: string, examples: [local]}
+                        simulated: {type: boolean}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+components:
+  securitySchemes:
+    serviceToken: {type: http, scheme: bearer, bearerFormat: JWT}
+  responses:
+    Error:
+      description: Error envelope.
+      content:
+        application/json:
+          schema: {$ref: '../../common/v1/components.yaml#/components/schemas/Error'}
+  schemas:
+    ToolName: {type: string, pattern: '^[A-Za-z0-9_-]{1,64}$'}
+    ToolCall:
+      type: object
+      additionalProperties: false
+      required: [call_id, name, arguments]
+      properties:
+        call_id: {type: string, minLength: 1, maxLength: 128}
+        name: {$ref: '#/components/schemas/ToolName'}
+        arguments: {type: object}
+    Message:
+      type: object
+      additionalProperties: false
+      description: |
+        `user`: text only. `assistant`: text and/or tool_calls. `tool`: the result (`text`) of
+        the call named by `tool_call_id`; `is_error` marks a failed tool.
+      required: [role]
+      properties:
+        role: {type: string, enum: [user, assistant, tool]}
+        text: {type: [string, 'null'], maxLength: 200000}
+        tool_calls: {type: array, maxItems: 16, items: {$ref: '#/components/schemas/ToolCall'}}
+        tool_call_id: {type: [string, 'null'], minLength: 1, maxLength: 128}
+        is_error: {type: boolean, default: false}
+    CompletionRequest:
+      type: object
+      additionalProperties: false
+      required: [tenant_id, request_id, provider, model, instructions, messages]
+      properties:
+        tenant_id: {type: string, format: uuid}
+        request_id: {type: string, pattern: '^[A-Za-z0-9._:-]{1,200}$'}
+        provider: {type: string, pattern: '^[a-z][a-z0-9-]{0,31}$', examples: [local, openai, anthropic]}
+        model:
+          type: string
+          pattern: '^[A-Za-z0-9._:/-]{1,100}$'
+          description: '`local` serves `sim-small` and `sim-large`.'
+        instructions: {type: string, maxLength: 100000}
+        messages: {type: array, minItems: 1, maxItems: 64, items: {$ref: '#/components/schemas/Message'}}
+        tools:
+          type: array
+          maxItems: 16
+          items:
+            type: object
+            additionalProperties: false
+            required: [name, description, input_schema]
+            properties:
+              name: {$ref: '#/components/schemas/ToolName'}
+              description: {type: string, maxLength: 1024}
+              input_schema: {type: object, description: JSON Schema of the tool arguments.}
+        max_output_tokens: {type: integer, minimum: 1, maximum: 32768, default: 1024}
+        timeout_ms: {type: integer, minimum: 100, maximum: 600000, default: 60000}
+    Usage:
+      type: object
+      additionalProperties: false
+      description: |
+        Token categories of `usage.recorded.v1` (1.1); `reasoning` is a subset of `output`. null
+        means the provider did not report the category; it is never sent as 0.
+      required: [input_uncached, cache_read, cache_write, output, reasoning]
+      properties:
+        input_uncached: {type: [integer, 'null'], minimum: 0}
+        cache_read: {type: [integer, 'null'], minimum: 0}
+        cache_write: {type: [integer, 'null'], minimum: 0}
+        output: {type: [integer, 'null'], minimum: 0}
+        reasoning: {type: [integer, 'null'], minimum: 0}
+    Completion:
+      type: object
+      additionalProperties: false
+      required: [provider, model, simulated, output, stop_reason, usage, provider_request_id, latency_ms]
+      properties:
+        provider: {type: string}
+        model: {type: string, description: Model the provider reports having served.}
+        simulated: {type: boolean, description: True for the local provider; no model was called.}
+        output:
+          type: object
+          additionalProperties: false
+          required: [text, tool_calls]
+          properties:
+            text: {type: [string, 'null']}
+            tool_calls: {type: array, items: {$ref: '#/components/schemas/ToolCall'}}
+        stop_reason: {type: string, enum: [end, tool_use, max_tokens, refusal, other]}
+        usage:
+          oneOf:
+            - {$ref: '#/components/schemas/Usage'}
+            - {type: 'null'}
+          description: Null only when a live provider omitted usage; runtime then records it as unpriced.
+        provider_request_id: {type: [string, 'null']}
+        latency_ms: {type: integer, minimum: 0}
+    ProviderErrorKind:
+      type: string
+      enum: [not_configured, invalid_request, authentication, permission, billing, not_found, request_too_large, rate_limited, overloaded, server_error, timeout, connection, invalid_response]
+      description: |
+        `outcome` is `not_processed` for every 4xx, provider 429/503/529 and connection failures
+        before the request was sent; `unknown` for 5xx, timeouts after sending, dropped
+        connections and unusable success bodies. `retryable` is true only for not_processed
+        rate_limited, overloaded or connection errors (and never when Anthropic sends
+        `x-should-retry: false`).

@@ -23,19 +23,26 @@ def test_cursor_round_trip_and_scope_binding() -> None:
         cursors.decode("members:tenant-a", "%%%")
 
 
-def test_login_limiter_window() -> None:
+def test_login_limiter_budgets_attempts_before_the_password_check() -> None:
     now = [1000.0]
     limiter = LoginLimiter(3, 60, clock=lambda: now[0])
-    for _ in range(3):
-        assert limiter.retry_after("ada@northwind.example") is None
-        limiter.failed("ada@northwind.example")
-    assert limiter.retry_after("ada@northwind.example") == 61
-    assert limiter.retry_after("grace@northwind.example") is None
+    assert [limiter.acquire("ada@northwind.example") for _ in range(4)] == [None, None, None, 61]
+    assert limiter.acquire("grace@northwind.example") is None
     now[0] += 61
-    assert limiter.retry_after("ada@northwind.example") is None
-    limiter.failed("ada@northwind.example")
+    assert limiter.acquire("ada@northwind.example") is None
     limiter.succeeded("ada@northwind.example")
-    assert limiter.retry_after("ada@northwind.example") is None
+    assert [limiter.acquire("ada@northwind.example") for _ in range(3)] == [None, None, None]
+
+
+def test_login_limiter_forgets_accounts_outside_the_window() -> None:
+    now = [0.0]
+    limiter = LoginLimiter(3, 60, clock=lambda: now[0])
+    for index in range(1024):
+        limiter.acquire(f"user{index}@unknown.example")
+    assert len(limiter) == 1024
+    now[0] += 61
+    limiter.acquire("ada@northwind.example")
+    assert len(limiter) == 1
 
 
 async def test_passwords_hash_and_verify() -> None:

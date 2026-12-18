@@ -306,3 +306,46 @@ async def test_suspend_and_revoke_accept_an_empty_body(
         (suspended.status_code, suspended.json()["status"], suspended.json()["reason"]),
         (revoked.status_code, revoked.json()["status"], revoked.json()["reason"]),
     ] == [(200, "suspended", None), (200, "revoked", None)]
+
+
+async def test_limit_values_are_strict(client: httpx.AsyncClient, tokens: Tokens) -> None:
+    operator = bearer(tokens.operator())
+    issues = []
+    for value in (True, 2.0, "1E+1000000"):
+        response = await client.post(
+            "/api/v1/licensing/plans",
+            json={"id": "strict", "name": "Strict", "limits": {"max_agents": value}},
+            headers=operator,
+        )
+        issues.append(response.status_code)
+    listed = await client.get("/api/v1/licensing/plans", headers=operator)
+
+    assert issues == [422, 422, 422]
+    assert "strict" not in [plan["id"] for plan in listed.json()]
+
+
+async def test_a_plan_that_drops_a_module_keeps_its_grants_editable(
+    client: httpx.AsyncClient, tokens: Tokens
+) -> None:
+    operator = bearer(tokens.operator())
+    plan = {"id": "solo", "name": "Solo", "entitlements": ["finops"]}
+    assert (await client.post("/api/v1/licensing/plans", json=plan, headers=operator)).is_success
+    created = await grant(client, tokens, TENANT_A, "finops", plan_id="solo")
+    grant_path = f"/api/v1/licensing/grants/{created.json()['id']}"
+    dropped = await client.put(
+        "/api/v1/licensing/plans/solo",
+        json={"name": "Solo", "entitlements": []},
+        headers=operator,
+    )
+
+    limits_only = await client.patch(
+        grant_path, json={"limits": {"max_agents": "5"}}, headers=operator
+    )
+    same_plan = await client.patch(grant_path, json={"plan_id": "solo"}, headers=operator)
+
+    assert dropped.status_code == 200
+    assert (limits_only.status_code, limits_only.json()["limits"]) == (200, {"max_agents": "5"})
+    assert (same_plan.status_code, same_plan.json()["error"]["details"]) == (
+        422,
+        [{"field": "plan_id", "issue": "the plan does not include this module"}],
+    )

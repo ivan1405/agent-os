@@ -23,7 +23,7 @@ from agentos_api_gateway.capabilities import CapabilitiesService, LicensingClien
 from agentos_api_gateway.catalog import Catalog
 from agentos_api_gateway.config import Settings
 from agentos_api_gateway.gateway import CAPABILITIES_PATH, Gateway
-from agentos_api_gateway.proxy import Proxy
+from agentos_api_gateway.proxy import Proxy, internal_client, upstream_client
 from agentos_api_gateway.schemas import CapabilitiesOut, ErrorOut
 from agentos_api_gateway.security import SecurityHeadersMiddleware
 
@@ -135,12 +135,8 @@ def assemble(
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or Settings.from_env()
     catalog = Catalog.load(settings.catalog_path)
-    internal = httpx.AsyncClient(trust_env=False)
-    upstream = httpx.AsyncClient(
-        trust_env=False,
-        follow_redirects=False,
-        limits=httpx.Limits(max_connections=500, max_keepalive_connections=100),
-    )
+    internal = internal_client()
+    upstream = upstream_client()
     gateway, capabilities = assemble(settings, catalog, internal, upstream)
 
     @asynccontextmanager

@@ -85,7 +85,7 @@ class AuthService:
 
     async def login(self, email: str, password: str, tenant_id: UUID | None) -> IssuedTokens:
         email = normalize_email(email)
-        retry_after = self._limiter.retry_after(email)
+        retry_after = self._limiter.acquire(email)
         if retry_after is not None:
             raise ApiError(
                 429,
@@ -97,7 +97,6 @@ class AuthService:
             user = await tx.user_by_email(email)
         verified = await self._passwords.verify(user.password_hash if user else None, password)
         if user is None or not verified or user.disabled:
-            self._limiter.failed(email)
             _log.info("sign-in rejected")
             raise ApiError(401, "unauthenticated", "The email or password is incorrect.")
         self._limiter.succeeded(email)

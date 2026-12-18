@@ -18,7 +18,7 @@ dependencies:
   # Uses identity and licensing (required), ingestion and runtime (optional usage exports).
   # Listed here once their manifests are on integration; catalog.py rejects unknown ids.
   required: [identity, licensing]
-  optional: [ingestion]
+  optional: [ingestion, runtime]
 actions:
   - id: observability.read
     description: Read session, run and usage projections, trends, metrics, freshness and coverage.
