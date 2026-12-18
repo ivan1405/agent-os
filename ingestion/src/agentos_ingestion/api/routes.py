@@ -27,6 +27,11 @@ CursorParam = Annotated[str | None, Query(max_length=1024)]
 LimitParam = Annotated[int, Query(ge=1, le=100)]
 ExportLimit = Annotated[int, Query(ge=1, le=1000)]
 Boundary = Annotated[str | None, Query(pattern=r"^[0-9]{1,19}$")]
+# The batch body is read raw so the size limit applies before parsing; declare it here.
+BATCH_BODY = {
+    "required": True,
+    "content": {"application/json": {"schema": NormalizedBatch.model_json_schema()}},
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -319,7 +324,7 @@ def build_router(ctx: RouteContext) -> APIRouter:
             raise _not_found("project")
         return view
 
-    @router.post("/api/v1/ingestion/batches")
+    @router.post("/api/v1/ingestion/batches", openapi_extra={"requestBody": BATCH_BODY})
     async def submit_batch(
         request: Request, principal: Principal = submit_batches
     ) -> dict[str, Any]:
