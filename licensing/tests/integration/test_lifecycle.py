@@ -65,7 +65,7 @@ async def test_grant_suspend_revoke_expire_reactivate_for_tenant_a_only(
 
     grant = await act(
         "/api/v1/licensing/grants",
-        {"tenant_id": str(TENANT_A), "entitlement": "finops", "reason": "Synthetic trial"},
+        {"tenant_id": str(TENANT_A), "module": "finops", "reason": "Synthetic trial"},
     )
     grant_path = f"/api/v1/licensing/grants/{grant['id']}"
     assert (grant["status"], grant["created_by"]) == ("active", OPERATOR_ACTOR)
@@ -148,7 +148,7 @@ async def test_licensing_outage_fails_closed_with_503(
 ) -> None:
     created = await client.post(
         "/api/v1/licensing/grants",
-        json={"tenant_id": str(TENANT_A), "entitlement": "finops"},
+        json={"tenant_id": str(TENANT_A), "module": "finops"},
         headers=bearer(tokens.operator()),
     )
     assert created.status_code == 201

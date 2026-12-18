@@ -3,7 +3,7 @@
   "modules": [
     {"id": "api-gateway", "kind": "core", "entitlement": null,
      "service": {"host": "api-gateway", "port": 8000, "health": "/health/ready", "database": false, "worker": false},
-     "routes": [{"prefix": "/api/v1/me/capabilities"}], "actions": []},
+     "routes": [], "actions": []},
     {"id": "identity", "kind": "core", "entitlement": null,
      "service": {"host": "identity", "port": 8000, "health": "/health/ready", "database": true, "worker": false},
      "routes": [{"prefix": "/api/v1/auth", "public": true}, {"prefix": "/api/v1/me"}],

@@ -33,7 +33,9 @@ class PlanCreate(PlanBody):
 
 class GrantCreate(Request):
     tenant_id: UUID
-    entitlement: EntitlementName
+    module: EntitlementName = Field(
+        description="Licensable module, named by its catalog entitlement (the module id)."
+    )
     plan_id: PlanId | None = None
     valid_from: AwareDatetime | None = None
     valid_until: AwareDatetime | None = None

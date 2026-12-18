@@ -121,6 +121,7 @@ def build_router(auth: Auth) -> APIRouter:
 
     @router.post(
         "/api/v1/auth/login",
+        operation_id="signIn",
         tags=["auth"],
         summary="Sign in with email and password",
         responses=errors(401, 404, 422, 429),
@@ -132,6 +133,7 @@ def build_router(auth: Auth) -> APIRouter:
 
     @router.post(
         "/api/v1/auth/refresh",
+        operation_id="refreshSession",
         tags=["auth"],
         summary="Rotate the refresh cookie and issue a new access token",
         description="Presenting an already used refresh token revokes the whole session.",
@@ -154,6 +156,7 @@ def build_router(auth: Auth) -> APIRouter:
 
     @router.post(
         "/api/v1/auth/logout",
+        operation_id="signOut",
         tags=["auth"],
         summary="Revoke the current session and clear cookies",
         status_code=204,
@@ -174,6 +177,7 @@ def build_router(auth: Auth) -> APIRouter:
 
     @router.post(
         "/api/v1/auth/switch-tenant",
+        operation_id="switchTenant",
         tags=["auth"],
         summary="Activate another tenant the user belongs to",
         responses=errors(401, 403, 404, 422),
@@ -190,6 +194,7 @@ def build_router(auth: Auth) -> APIRouter:
 
     @router.get(
         "/api/v1/me",
+        operation_id="getMe",
         tags=["me"],
         summary="The signed-in user, the active tenant and all memberships",
         responses=errors(401, 403),
@@ -207,6 +212,7 @@ def build_router(auth: Auth) -> APIRouter:
 
     @router.get(
         "/api/v1/identity/members",
+        operation_id="listMembers",
         tags=["members"],
         summary="Members of the active tenant",
         responses=errors(400, 401, 403),
@@ -221,6 +227,7 @@ def build_router(auth: Auth) -> APIRouter:
 
     @router.put(
         "/api/v1/identity/members/{user_id}",
+        operation_id="changeMemberRole",
         tags=["members"],
         summary="Change the role of a member of the active tenant",
         responses=errors(401, 403, 404, 409, 422),
@@ -232,6 +239,7 @@ def build_router(auth: Auth) -> APIRouter:
 
     @router.get(
         "/api/v1/identity/tenants",
+        operation_id="listTenants",
         tags=["tenants"],
         summary="Every tenant on the platform (platform operator)",
         responses=errors(400, 401, 403),
@@ -256,6 +264,7 @@ def build_router(auth: Auth) -> APIRouter:
 
     @router.get(
         "/internal/v1/jwks",
+        operation_id="getJwks",
         tags=["internal"],
         summary="Public signing keys for verifying access and service tokens",
     )
@@ -264,6 +273,7 @@ def build_router(auth: Auth) -> APIRouter:
 
     @router.post(
         "/internal/v1/service-tokens",
+        operation_id="issueServiceToken",
         tags=["internal"],
         summary="Exchange a module's service secret for a short-lived service token",
         responses=errors(401, 422, 503),
@@ -274,6 +284,7 @@ def build_router(auth: Auth) -> APIRouter:
 
     @router.get(
         "/api/v1/tenants/current/approval-requirements",
+        operation_id="getCurrentTenantApprovalRequirements",
         tags=["tenants"],
         summary="Actions that require a governance approval in the active tenant",
         responses=errors(401, 403),
@@ -288,6 +299,7 @@ def build_router(auth: Auth) -> APIRouter:
 
     @router.put(
         "/api/v1/tenants/current/approval-requirements",
+        operation_id="setCurrentTenantApprovalRequirements",
         tags=["tenants"],
         summary="Replace the actions that require a governance approval in the active tenant",
         responses=errors(401, 403, 422),
@@ -304,6 +316,7 @@ def build_router(auth: Auth) -> APIRouter:
 
     @router.get(
         "/internal/v1/tenants/{tenant_id}/approval-requirements",
+        operation_id="getTenantApprovalRequirements",
         tags=["internal"],
         summary="A tenant's approval requirements, for governance and the modules it gates",
         responses=errors(401, 403, 404),

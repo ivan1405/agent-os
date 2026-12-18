@@ -9,7 +9,7 @@ paths:
       tags:
       - auth
       summary: Sign in with email and password
-      operationId: login_api_v1_auth_login_post
+      operationId: signIn
       requestBody:
         content:
           application/json:
@@ -53,7 +53,7 @@ paths:
       - auth
       summary: Rotate the refresh cookie and issue a new access token
       description: Presenting an already used refresh token revokes the whole session.
-      operationId: refresh_api_v1_auth_refresh_post
+      operationId: refreshSession
       responses:
         '200':
           description: Successful Response
@@ -72,7 +72,7 @@ paths:
       tags:
       - auth
       summary: Revoke the current session and clear cookies
-      operationId: logout_api_v1_auth_logout_post
+      operationId: signOut
       responses:
         '204':
           description: Successful Response
@@ -81,7 +81,7 @@ paths:
       tags:
       - auth
       summary: Activate another tenant the user belongs to
-      operationId: switch_tenant_api_v1_auth_switch_tenant_post
+      operationId: switchTenant
       requestBody:
         content:
           application/json:
@@ -124,7 +124,7 @@ paths:
       tags:
       - me
       summary: The signed-in user, the active tenant and all memberships
-      operationId: me_api_v1_me_get
+      operationId: getMe
       responses:
         '200':
           description: Successful Response
@@ -149,7 +149,7 @@ paths:
       tags:
       - members
       summary: Members of the active tenant
-      operationId: members_api_v1_identity_members_get
+      operationId: listMembers
       parameters:
       - name: cursor
         in: query
@@ -207,7 +207,7 @@ paths:
       tags:
       - members
       summary: Change the role of a member of the active tenant
-      operationId: change_role_api_v1_identity_members__user_id__put
+      operationId: changeMemberRole
       parameters:
       - name: user_id
         in: path
@@ -264,7 +264,7 @@ paths:
       tags:
       - tenants
       summary: Every tenant on the platform (platform operator)
-      operationId: tenants_api_v1_identity_tenants_get
+      operationId: listTenants
       parameters:
       - name: cursor
         in: query
@@ -322,7 +322,7 @@ paths:
       tags:
       - internal
       summary: Public signing keys for verifying access and service tokens
-      operationId: jwks_internal_v1_jwks_get
+      operationId: getJwks
       responses:
         '200':
           description: Successful Response
@@ -335,7 +335,7 @@ paths:
       tags:
       - internal
       summary: Exchange a module's service secret for a short-lived service token
-      operationId: service_tokens_internal_v1_service_tokens_post
+      operationId: issueServiceToken
       requestBody:
         content:
           application/json:
@@ -372,7 +372,7 @@ paths:
       tags:
       - tenants
       summary: Actions that require a governance approval in the active tenant
-      operationId: read_approval_requirements_api_v1_tenants_current_approval_requirements_get
+      operationId: getCurrentTenantApprovalRequirements
       responses:
         '200':
           description: Successful Response
@@ -397,7 +397,7 @@ paths:
       - tenants
       summary: Replace the actions that require a governance approval in the active
         tenant
-      operationId: update_approval_requirements_api_v1_tenants_current_approval_requirements_put
+      operationId: setCurrentTenantApprovalRequirements
       requestBody:
         content:
           application/json:
@@ -435,7 +435,7 @@ paths:
       - internal
       summary: A tenant's approval requirements, for governance and the modules it
         gates
-      operationId: tenant_approval_requirements_internal_v1_tenants__tenant_id__approval_requirements_get
+      operationId: getTenantApprovalRequirements
       parameters:
       - name: tenant_id
         in: path

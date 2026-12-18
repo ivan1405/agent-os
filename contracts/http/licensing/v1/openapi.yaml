@@ -9,7 +9,7 @@ paths:
       tags:
       - tenant
       summary: The active tenant's module licenses (tenant admins, read-only)
-      operationId: tenant_licenses_api_v1_licensing_tenant_get
+      operationId: getTenantLicenses
       responses:
         '200':
           description: Successful Response
@@ -34,7 +34,7 @@ paths:
       tags:
       - operator
       summary: Licensable modules from the module catalog
-      operationId: licensable_modules_api_v1_licensing_modules_get
+      operationId: listLicensableModules
       responses:
         '200':
           description: Successful Response
@@ -44,7 +44,7 @@ paths:
                 items:
                   $ref: '#/components/schemas/ModuleOut'
                 type: array
-                title: Response Licensable Modules Api V1 Licensing Modules Get
+                title: Response Listlicensablemodules
         '401':
           description: Unauthorized
           content:
@@ -62,7 +62,7 @@ paths:
       tags:
       - operator
       summary: List Plans
-      operationId: list_plans_api_v1_licensing_plans_get
+      operationId: listPlans
       responses:
         '200':
           description: Successful Response
@@ -72,7 +72,7 @@ paths:
                 items:
                   $ref: '#/components/schemas/PlanOut'
                 type: array
-                title: Response List Plans Api V1 Licensing Plans Get
+                title: Response Listplans
         '401':
           description: Unauthorized
           content:
@@ -89,7 +89,7 @@ paths:
       tags:
       - operator
       summary: Create Plan
-      operationId: create_plan_api_v1_licensing_plans_post
+      operationId: createPlan
       requestBody:
         content:
           application/json:
@@ -132,7 +132,7 @@ paths:
       tags:
       - operator
       summary: Update Plan
-      operationId: update_plan_api_v1_licensing_plans__plan_id__put
+      operationId: updatePlan
       parameters:
       - name: plan_id
         in: path
@@ -183,7 +183,7 @@ paths:
       tags:
       - operator
       summary: List Grants
-      operationId: list_grants_api_v1_licensing_grants_get
+      operationId: listGrants
       parameters:
       - name: tenant_id
         in: query
@@ -249,7 +249,7 @@ paths:
       tags:
       - operator
       summary: Create Grant
-      operationId: create_grant_api_v1_licensing_grants_post
+      operationId: createGrant
       requestBody:
         required: true
         content:
@@ -292,7 +292,7 @@ paths:
       tags:
       - operator
       summary: Get Grant
-      operationId: get_grant_api_v1_licensing_grants__grant_id__get
+      operationId: getGrant
       parameters:
       - name: grant_id
         in: path
@@ -336,7 +336,7 @@ paths:
       tags:
       - operator
       summary: Change validity, limits or plan of an active or pending grant
-      operationId: update_grant_api_v1_licensing_grants__grant_id__patch
+      operationId: updateGrant
       parameters:
       - name: grant_id
         in: path
@@ -393,7 +393,7 @@ paths:
       tags:
       - operator
       summary: Suspend Grant
-      operationId: suspend_grant_api_v1_licensing_grants__grant_id__suspend_post
+      operationId: suspendGrant
       parameters:
       - name: grant_id
         in: path
@@ -403,11 +403,13 @@ paths:
           format: uuid
           title: Grant Id
       requestBody:
-        required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/StatusChange'
+              anyOf:
+              - $ref: '#/components/schemas/StatusChange'
+              - type: 'null'
+              title: Body
       responses:
         '200':
           description: Successful Response
@@ -450,7 +452,7 @@ paths:
       tags:
       - operator
       summary: Revoke Grant
-      operationId: revoke_grant_api_v1_licensing_grants__grant_id__revoke_post
+      operationId: revokeGrant
       parameters:
       - name: grant_id
         in: path
@@ -460,11 +462,13 @@ paths:
           format: uuid
           title: Grant Id
       requestBody:
-        required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/StatusChange'
+              anyOf:
+              - $ref: '#/components/schemas/StatusChange'
+              - type: 'null'
+              title: Body
       responses:
         '200':
           description: Successful Response
@@ -507,7 +511,7 @@ paths:
       tags:
       - operator
       summary: Reactivate Grant
-      operationId: reactivate_grant_api_v1_licensing_grants__grant_id__reactivate_post
+      operationId: reactivateGrant
       parameters:
       - name: grant_id
         in: path
@@ -564,7 +568,7 @@ paths:
       tags:
       - operator
       summary: Append-only license audit, newest first
-      operationId: audit_api_v1_licensing_audit_get
+      operationId: listGrantAudit
       parameters:
       - name: tenant_id
         in: query
@@ -640,7 +644,7 @@ paths:
       tags:
       - internal
       summary: Entitlement decision for one tenant and module (service tokens only)
-      operationId: entitlement_decision_internal_v1_entitlements__tenant_id___entitlement__get
+      operationId: getEntitlementDecision
       parameters:
       - name: tenant_id
         in: path
@@ -686,7 +690,7 @@ paths:
       tags:
       - internal
       summary: Entitlement decisions for every licensable module of one tenant
-      operationId: tenant_decisions_internal_v1_entitlements__tenant_id__get
+      operationId: getTenantEntitlements
       parameters:
       - name: tenant_id
         in: path
@@ -891,10 +895,12 @@ components:
           type: string
           format: uuid
           title: Tenant Id
-        entitlement:
+        module:
           type: string
           pattern: ^[a-z][a-z0-9-]{0,62}$
-          title: Entitlement
+          title: Module
+          description: Licensable module, named by its catalog entitlement (the module
+            id).
         plan_id:
           anyOf:
           - type: string
@@ -933,7 +939,7 @@ components:
       type: object
       required:
       - tenant_id
-      - entitlement
+      - module
       title: GrantCreate
     GrantOut:
       properties:

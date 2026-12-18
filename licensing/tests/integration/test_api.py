@@ -19,7 +19,7 @@ async def grant(
 ) -> httpx.Response:
     return await client.post(
         GRANTS,
-        json={"tenant_id": str(tenant), "entitlement": entitlement, **extra},
+        json={"tenant_id": str(tenant), "module": entitlement, **extra},
         headers=bearer(tokens.operator()),
     )
 
@@ -91,7 +91,7 @@ async def test_tenant_admin_view_ignores_spoofed_headers(
 async def test_grant_management_is_operator_only(client: httpx.AsyncClient, tokens: Tokens) -> None:
     admin = {**bearer(tokens.user()), "X-Principal-Operator": "true"}
     created = await client.post(
-        GRANTS, json={"tenant_id": str(TENANT_A), "entitlement": "finops"}, headers=admin
+        GRANTS, json={"tenant_id": str(TENANT_A), "module": "finops"}, headers=admin
     )
     assert created.status_code == 403
     for path in (GRANTS, "/api/v1/licensing/plans", "/api/v1/licensing/audit"):
@@ -292,3 +292,17 @@ async def test_database_outage_answers_500_not_a_decision(
         )
         assert (response.status_code, response.json()["error"]["code"]) == (500, "internal_error")
         assert (await client.get("/health/ready")).status_code == 503
+
+
+async def test_suspend_and_revoke_accept_an_empty_body(
+    client: httpx.AsyncClient, tokens: Tokens
+) -> None:
+    operator = bearer(tokens.operator())
+    created = (await grant(client, tokens, TENANT_B, "finops")).json()
+    path = f"{GRANTS}/{created['id']}"
+    suspended = await client.post(f"{path}/suspend", headers=operator)
+    revoked = await client.post(f"{path}/revoke", headers=operator)
+    assert [
+        (suspended.status_code, suspended.json()["status"], suspended.json()["reason"]),
+        (revoked.status_code, revoked.json()["status"], revoked.json()["reason"]),
+    ] == [(200, "suspended", None), (200, "revoked", None)]

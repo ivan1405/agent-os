@@ -11,8 +11,7 @@ service:
   health: /health/ready
   database: false
   worker: false
-routes:
-  - prefix: /api/v1/me/capabilities
+routes: []
 dependencies:
   required: [identity, licensing]
   optional: []

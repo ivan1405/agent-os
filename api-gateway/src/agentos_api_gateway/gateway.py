@@ -9,6 +9,9 @@ from agentos_api_gateway.config import Settings
 from agentos_api_gateway.proxy import Proxy
 from agentos_api_gateway.security import check_csrf, check_path, is_internal, read_body
 
+# Served by the gateway itself, so not a manifest route (identity owns the /api/v1/me prefix).
+CAPABILITIES_PATH = "/api/v1/me/capabilities"
+
 
 @dataclass(frozen=True, slots=True)
 class Target:
@@ -38,10 +41,10 @@ class Gateway:
     def resolve(self, path: str) -> Target:
         if is_internal(path):
             raise ApiError(404, "not_found", "Not found.")
+        if matches(path, CAPABILITIES_PATH):
+            raise ApiError(405, "bad_request", "Method not allowed.")
         route = self.catalog.route(path)
         if route is not None:
-            if route.module.id == self.settings.module_id:
-                raise ApiError(405, "bad_request", "Method not allowed.")
             return Target(route.module.id, route.module.upstream, route.public, route.module)
         if matches(path, "/mcp"):
             distribution = self.catalog.module("distribution")

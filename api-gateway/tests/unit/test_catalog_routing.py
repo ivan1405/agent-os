@@ -35,7 +35,7 @@ def test_routes_match_whole_segments_and_prefer_the_longest_prefix(catalog: Cata
         resolved.append((route.module.id, route.public) if route else None)
     assert resolved == [
         ("identity", False),
-        ("api-gateway", False),
+        ("identity", False),
         None,
         ("registry", False),
         None,

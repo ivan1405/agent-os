@@ -15,7 +15,7 @@ paths:
         or an active grant) and the caller's effective `actions`, plus a reason code.
         The UI uses this only to show or hide features; services enforce every action
         themselves.
-      operationId: read_capabilities_api_v1_me_capabilities_get
+      operationId: getCapabilities
       responses:
         '200':
           description: Successful Response

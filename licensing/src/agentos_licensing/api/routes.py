@@ -132,6 +132,7 @@ def build_router(auth: Auth, catalog: Catalog) -> APIRouter:
 
     @router.get(
         "/api/v1/licensing/tenant",
+        operation_id="getTenantLicenses",
         response_model=TenantLicenseOut,
         tags=["tenant"],
         responses=errors(401, 403),
@@ -162,6 +163,7 @@ def build_router(auth: Auth, catalog: Catalog) -> APIRouter:
 
     @router.get(
         "/api/v1/licensing/modules",
+        operation_id="listLicensableModules",
         response_model=list[ModuleOut],
         tags=["operator"],
         responses=errors(401, 403),
@@ -182,6 +184,7 @@ def build_router(auth: Auth, catalog: Catalog) -> APIRouter:
 
     @router.get(
         "/api/v1/licensing/plans",
+        operation_id="listPlans",
         response_model=list[PlanOut],
         tags=["operator"],
         responses=errors(401, 403),
@@ -193,6 +196,7 @@ def build_router(auth: Auth, catalog: Catalog) -> APIRouter:
 
     @router.post(
         "/api/v1/licensing/plans",
+        operation_id="createPlan",
         response_model=PlanOut,
         status_code=201,
         tags=["operator"],
@@ -207,6 +211,7 @@ def build_router(auth: Auth, catalog: Catalog) -> APIRouter:
 
     @router.put(
         "/api/v1/licensing/plans/{plan_id}",
+        operation_id="updatePlan",
         response_model=PlanOut,
         tags=["operator"],
         responses=errors(401, 403, 404, 422),
@@ -221,6 +226,7 @@ def build_router(auth: Auth, catalog: Catalog) -> APIRouter:
 
     @router.get(
         "/api/v1/licensing/grants",
+        operation_id="listGrants",
         response_model=GrantPage,
         tags=["operator"],
         responses=errors(400, 401, 403),
@@ -240,6 +246,7 @@ def build_router(auth: Auth, catalog: Catalog) -> APIRouter:
 
     @router.post(
         "/api/v1/licensing/grants",
+        operation_id="createGrant",
         response_model=GrantOut,
         status_code=201,
         tags=["operator"],
@@ -254,7 +261,7 @@ def build_router(auth: Auth, catalog: Catalog) -> APIRouter:
             actor(principal),
             GrantDraft(
                 tenant_id=body.tenant_id,
-                entitlement=body.entitlement,
+                entitlement=body.module,
                 plan_id=body.plan_id,
                 valid_from=body.valid_from,
                 valid_until=body.valid_until,
@@ -266,6 +273,7 @@ def build_router(auth: Auth, catalog: Catalog) -> APIRouter:
 
     @router.get(
         "/api/v1/licensing/grants/{grant_id}",
+        operation_id="getGrant",
         response_model=GrantOut,
         tags=["operator"],
         responses=errors(401, 403, 404),
@@ -277,6 +285,7 @@ def build_router(auth: Auth, catalog: Catalog) -> APIRouter:
 
     @router.patch(
         "/api/v1/licensing/grants/{grant_id}",
+        operation_id="updateGrant",
         response_model=GrantOut,
         tags=["operator"],
         responses=errors(401, 403, 404, 409, 422),
@@ -300,36 +309,43 @@ def build_router(auth: Auth, catalog: Catalog) -> APIRouter:
 
     @router.post(
         "/api/v1/licensing/grants/{grant_id}/suspend",
+        operation_id="suspendGrant",
         response_model=GrantOut,
         tags=["operator"],
         responses=errors(401, 403, 404, 409),
     )
     async def suspend_grant(
         grant_id: UUID,
-        body: StatusChange,
         service: ServiceDep,
         principal: Annotated[Principal, Depends(grants_manage)],
+        body: StatusChange | None = None,
     ) -> GrantOut:
-        grant = await service.change_status(actor(principal), grant_id, "suspend", body.reason)
+        grant = await service.change_status(
+            actor(principal), grant_id, "suspend", body.reason if body else None
+        )
         return grant_out(grant, service)
 
     @router.post(
         "/api/v1/licensing/grants/{grant_id}/revoke",
+        operation_id="revokeGrant",
         response_model=GrantOut,
         tags=["operator"],
         responses=errors(401, 403, 404, 409),
     )
     async def revoke_grant(
         grant_id: UUID,
-        body: StatusChange,
         service: ServiceDep,
         principal: Annotated[Principal, Depends(grants_manage)],
+        body: StatusChange | None = None,
     ) -> GrantOut:
-        grant = await service.change_status(actor(principal), grant_id, "revoke", body.reason)
+        grant = await service.change_status(
+            actor(principal), grant_id, "revoke", body.reason if body else None
+        )
         return grant_out(grant, service)
 
     @router.post(
         "/api/v1/licensing/grants/{grant_id}/reactivate",
+        operation_id="reactivateGrant",
         response_model=GrantOut,
         tags=["operator"],
         responses=errors(401, 403, 404, 409, 422),
@@ -347,6 +363,7 @@ def build_router(auth: Auth, catalog: Catalog) -> APIRouter:
 
     @router.get(
         "/api/v1/licensing/audit",
+        operation_id="listGrantAudit",
         response_model=AuditPage,
         tags=["operator"],
         responses=errors(400, 401, 403),
@@ -384,6 +401,7 @@ def build_router(auth: Auth, catalog: Catalog) -> APIRouter:
 
     @router.get(
         "/internal/v1/entitlements/{tenant_id}/{entitlement}",
+        operation_id="getEntitlementDecision",
         response_model=EntitlementDecisionOut,
         tags=["internal"],
         responses=errors(401, 403, 422),
@@ -399,6 +417,7 @@ def build_router(auth: Auth, catalog: Catalog) -> APIRouter:
 
     @router.get(
         "/internal/v1/entitlements/{tenant_id}",
+        operation_id="getTenantEntitlements",
         response_model=TenantDecisionsOut,
         tags=["internal"],
         responses=errors(401, 403),

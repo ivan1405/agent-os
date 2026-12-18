@@ -22,7 +22,7 @@ from fastapi import APIRouter, FastAPI, Request, Response
 from agentos_api_gateway.capabilities import CapabilitiesService, LicensingClient, ReadinessProbe
 from agentos_api_gateway.catalog import Catalog
 from agentos_api_gateway.config import Settings
-from agentos_api_gateway.gateway import Gateway
+from agentos_api_gateway.gateway import CAPABILITIES_PATH, Gateway
 from agentos_api_gateway.proxy import Proxy
 from agentos_api_gateway.schemas import CapabilitiesOut, ErrorOut
 from agentos_api_gateway.security import SecurityHeadersMiddleware
@@ -41,7 +41,8 @@ def build_router(gateway: Gateway, capabilities: CapabilitiesService) -> APIRout
     router = APIRouter()
 
     @router.get(
-        "/api/v1/me/capabilities",
+        CAPABILITIES_PATH,
+        operation_id="getCapabilities",
         tags=["capabilities"],
         summary="What the signed-in user can see and do in the active tenant",
         description=(

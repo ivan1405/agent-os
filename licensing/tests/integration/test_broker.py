@@ -68,7 +68,7 @@ async def test_grant_change_is_published_once_through_the_outbox(
             assert (await api.get("/health/ready")).status_code == 200
             created = await api.post(
                 "/api/v1/licensing/grants",
-                json={"tenant_id": str(TENANT_A), "entitlement": "finops", "reason": "Synthetic"},
+                json={"tenant_id": str(TENANT_A), "module": "finops", "reason": "Synthetic"},
                 headers={**bearer(tokens.operator()), "X-Correlation-Id": "corr-licensing-1"},
             )
             assert created.status_code == 201

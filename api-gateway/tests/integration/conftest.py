@@ -236,7 +236,7 @@ async def stack(
     catalog = Catalog.from_dict(
         {
             "modules": [
-                entry("api-gateway", ports["gateway"], [{"prefix": "/api/v1/me/capabilities"}]),
+                entry("api-gateway", ports["gateway"], []),
                 entry(
                     "identity",
                     ports["identity"],
