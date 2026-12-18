@@ -176,6 +176,7 @@ async def test_overview_reports_rates_and_p95_with_denominators_and_freshness(
     assert body["usage"] == {
         "records": 3,
         "simulated_records": 0,
+        "incomplete_records": 0,
         "tokens": tokens(3400, 5000, 650),
     }
     assert body["sessions"] == {"sessions": 1, "messages": 14}
@@ -438,7 +439,12 @@ async def test_details_report_incomplete_telemetry_and_newest_session_revision(
         "tool_call_count": 0,
         "error_code": None,
         "usage_records_declared": 1,
-        "usage": {"records": 1, "simulated_records": 0, "tokens": tokens(1000, 0, 250)},
+        "usage": {
+            "records": 1,
+            "simulated_records": 0,
+            "incomplete_records": 0,
+            "tokens": tokens(1000, 0, 250),
+        },
         "usage_ids": ["native:run-1:step-1"],
         "missing_usage_ids": [],
         "telemetry": "complete",
@@ -461,7 +467,12 @@ async def test_details_report_incomplete_telemetry_and_newest_session_revision(
         "message_count": 14,
         "usage_record_count": 1,
         "models": ["claude-sonnet-4"],
-        "usage": {"records": 1, "simulated_records": 0, "tokens": tokens(2000, 5000, 300)},
+        "usage": {
+            "records": 1,
+            "simulated_records": 0,
+            "incomplete_records": 0,
+            "tokens": tokens(2000, 5000, 300),
+        },
         "telemetry": "complete",
     }
     assert await projector.handle(session_event(revision=3, usage_record_count=3)) == "stored"
@@ -703,3 +714,129 @@ async def test_backfill_requests_are_validated(
         f"{BASE}/backfills/00000000-0000-4000-8000-000000000000", headers=headers()
     )
     assert missing.status_code == 404
+
+
+async def test_usage_with_unreported_token_categories_is_incomplete_telemetry(
+    api: httpx.AsyncClient, projector: Projector, headers: Callable[..., dict[str, str]]
+) -> None:
+    assert await projector.handle(run_event()) == "stored"
+    partial: dict[str, Any] = {"usage_id": "native:run-1:step-1", "run_id": "run-1", "output": None}
+    assert await projector.handle(usage_event(**partial)) == "stored"
+    assert await projector.handle(usage_event(**partial)) == "duplicate_record"
+    [record] = (await get(api, "/usage-records", headers(), **WINDOW))["items"]
+    assert (record["telemetry"], record["missing_categories"], record["tokens"]) == (
+        "incomplete",
+        ["output"],
+        {
+            "input_uncached": 1000,
+            "cache_read": 0,
+            "cache_write": 0,
+            "output": None,
+            "reasoning": None,
+        },
+    )
+    usage = (await get(api, "/overview", headers(), **WINDOW))["usage"]
+    assert (usage["records"], usage["incomplete_records"], usage["tokens"]["output"]) == (1, 1, 0)
+    run = await get(api, "/runs/run-1", headers())
+    assert (run["missing_usage_ids"], run["usage"]["incomplete_records"], run["telemetry"]) == (
+        [],
+        1,
+        "incomplete",
+    )
+
+    reasoning_only = EventEnvelope.new(
+        "usage.recorded.v1",
+        producer="runtime",
+        tenant_id=TENANT_A,
+        data={**usage_data("native:run-9:step-1"), "missing_categories": ["reasoning"]},
+    )
+    assert await projector.handle(reasoning_only) == "stored"
+    incomplete = await get(api, "/usage-records", headers(), telemetry="incomplete", **WINDOW)
+    complete = await get(api, "/usage-records", headers(), telemetry="complete", **WINDOW)
+    assert [item["usage_id"] for item in incomplete["items"]] == ["native:run-1:step-1"]
+    assert [(i["usage_id"], i["missing_categories"]) for i in complete["items"]] == [
+        ("native:run-9:step-1", ["reasoning"])
+    ]
+
+    # A complete record of the same call upgrades it; a less complete one never downgrades it.
+    assert await projector.handle(usage_event(usage_id="native:run-1:step-1", run_id="run-1")) == (
+        "stored"
+    )
+    assert await projector.handle(usage_event(**{**partial, "cache_read": None})) == (
+        "duplicate_record"
+    )
+    run = await get(api, "/runs/run-1", headers())
+    assert (
+        run["usage"]["incomplete_records"],
+        run["usage"]["tokens"]["output"],
+        run["telemetry"],
+    ) == (
+        0,
+        250,
+        "complete",
+    )
+
+
+async def test_incremental_backfill_resumes_after_the_last_export_boundary(
+    api: httpx.AsyncClient,
+    engine: AsyncEngine,
+    gate: EntitlementGate,
+    headers: Callable[..., dict[str, str]],
+    licensing: FakeLicensing,
+    clock: list[datetime],
+) -> None:
+    licensing.statuses[TENANT_A] = "active"
+    window = {"from": "2026-12-01T00:00:00Z", "until": "2026-12-18T00:00:00Z"}
+    codex: dict[str, Any] = {
+        "kind": "codex",
+        "session_id": "codex:sess-1",
+        "agent_id": None,
+        "provider": "openai",
+        "model": "gpt-5",
+    }
+    ingestion = FakeExport(
+        "ingestion", {TENANT_A: [usage_data("codex:sess-1:m-1", output=None, **codex)]}
+    )
+    runner = BackfillRunner(engine, gate, [ingestion], lambda: clock[0])
+
+    async def backfill(body: dict[str, str]) -> dict[str, Any]:
+        created = await api.post(f"{BASE}/backfills", headers=headers(), json=body)
+        assert created.status_code == 201, created.text
+        assert await runner.run_pending() == 1
+        return await get(api, f"/backfills/{created.json()['id']}", headers())
+
+    def sources(job: dict[str, Any]) -> list[tuple[Any, ...]]:
+        return [
+            (
+                s["source"],
+                s["status"],
+                s["since_boundary"],
+                s["boundary"],
+                s["records"],
+                s["inserted"],
+            )
+            for s in job["sources"]
+        ]
+
+    first = await backfill(window)
+    assert (first["mode"], first["status"]) == ("incremental", "completed")
+    assert sources(first) == [("ingestion", "completed", None, "1", 1, 1)]
+    ingestion.records[TENANT_A].append(
+        usage_data("codex:sess-1:m-2", occurred_at="2026-12-11T09:00:00Z", **codex)
+    )
+    second = await backfill(window)
+    assert sources(second) == [("ingestion", "completed", "1", "2", 1, 1)]
+    full = await backfill({**window, "mode": "full"})
+    assert (full["mode"], sources(full)) == ("full", [("ingestion", "completed", None, "2", 2, 0)])
+    assert [request[3] for request in ingestion.requests] == [None, "1", None]
+    usage = (await get(api, "/overview", headers(), **window))["usage"]
+    assert (usage["records"], usage["incomplete_records"]) == (2, 1)
+
+    ingestion.complete = False
+    gap = await backfill(window)
+    assert (gap["status"], gap["error_code"], sources(gap)) == (
+        "partial",
+        "incomplete_coverage",
+        [("ingestion", "incomplete", "2", "2", 0, 0)],
+    )
+    assert gap["sources"][0]["coverage_reasons"] == ["last_import_failed"]

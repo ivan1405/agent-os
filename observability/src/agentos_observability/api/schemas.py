@@ -79,6 +79,10 @@ class TokenTotals(_Out):
 class UsageTotalsOut(_Out):
     records: int
     simulated_records: int
+    incomplete_records: int = Field(
+        description="Records missing at least one token category (null, not zero); token "
+        "totals sum reported counts only."
+    )
     tokens: TokenTotals
 
 
@@ -166,7 +170,10 @@ class RunDetail(RunOut):
     missing_usage_ids: list[str] = Field(
         description="Usage ids the run reported that this module has not received."
     )
-    telemetry: Literal["complete", "incomplete"]
+    telemetry: Literal["complete", "incomplete"] = Field(
+        description="incomplete while reported usage is missing or a linked usage record lacks "
+        "token categories."
+    )
 
 
 class SessionOut(_Out):
@@ -190,15 +197,18 @@ class SessionPage(_Out):
 class SessionDetail(SessionOut):
     usage: UsageTotalsOut
     telemetry: Literal["complete", "incomplete"] = Field(
-        description="incomplete while fewer usage records arrived than the import reported."
+        description="incomplete while fewer usage records arrived than the import reported or "
+        "a linked usage record lacks token categories."
     )
 
 
 class RecordTokens(_Out):
-    input_uncached: int
-    cache_read: int
-    cache_write: int
-    output: int
+    """Null: the source did not report the category (usage.recorded.v1 1.1); never zero."""
+
+    input_uncached: int | None
+    cache_read: int | None
+    cache_write: int | None
+    output: int | None
     reasoning: int | None
 
 
@@ -215,6 +225,10 @@ class UsageRecordOut(_Out):
     session_id: str | None
     simulated: bool
     tokens: RecordTokens
+    missing_categories: list[str]
+    telemetry: Literal["complete", "incomplete"] = Field(
+        description="incomplete when a billable token category was not reported."
+    )
     pricing_status: str
     ingested_via: Literal["live", "backfill"]
 
@@ -233,15 +247,24 @@ class SkippedDayOut(_Out):
     recovered_by: UUID | None
 
 
+BackfillMode = Literal["incremental", "full"]
+
+
 class BackfillIn(_Out):
     from_: AwareDatetime = Field(alias="from")
     until: AwareDatetime
+    mode: BackfillMode = Field(
+        default="incremental",
+        description="incremental resumes after the last complete export of a window that "
+        "contains this one (since_boundary); full re-reads the whole window",
+    )
 
 
 class BackfillOut(_Out):
     id: UUID
     status: str
     window: Window
+    mode: BackfillMode
     requested_by: UUID
     inserted: int
     duplicates: int
