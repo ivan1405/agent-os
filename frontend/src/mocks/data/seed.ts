@@ -166,7 +166,9 @@ function seedPriceVersions(createdBy: string): PriceVersion[] {
   const decimal = (v: number | null) => (v === null ? null : String(v));
   return RATES.filter((r) => r.rates).map((r, i) => {
     const [input, cacheRead, cacheWrite, output] = r.rates!;
-    const effective = r.version?.startsWith("2026-12") ? "2026-12-01T00:00:00Z" : "2026-11-15T00:00:00Z";
+    const effective = r.version?.startsWith("2026-12")
+      ? "2026-12-01T00:00:00Z"
+      : "2026-11-15T00:00:00Z";
     return {
       id: `00000000-0000-4000-8000-${String(i + 1).padStart(12, "0")}`,
       provider: r.provider,
@@ -1341,7 +1343,12 @@ export function seedTenant(slug: string): TenantData {
     usage_recorded: accepted,
     error,
   });
-  const quarantined = (sourceId: string, code: QuarantineEntry["code"], detail: string, i: number) => ({
+  const quarantined = (
+    sourceId: string,
+    code: QuarantineEntry["code"],
+    detail: string,
+    i: number,
+  ) => ({
     id: r.uuid(),
     source_id: sourceId,
     file_id: r.uuid(),
@@ -1364,11 +1371,28 @@ export function seedTenant(slug: string): TenantData {
   const claudeRun = importRun(claudeId, NOW - 3 * MIN, 12, null);
   const codexRun = importRun(codexId, NOW - (codexError ? 41 * MIN : 2 * DAY), 0, codexError);
   const quarantine: QuarantineEntry[] = [
-    quarantined(claudeId, "unsupported_shape", "Transcript uses a format this parser cannot read yet.", 0),
-    quarantined(claudeId, "invalid_json", "Line is not valid JSON; the file may still be written.", 1),
+    quarantined(
+      claudeId,
+      "unsupported_shape",
+      "Transcript uses a format this parser cannot read yet.",
+      0,
+    ),
+    quarantined(
+      claudeId,
+      "invalid_json",
+      "Line is not valid JSON; the file may still be written.",
+      1,
+    ),
     quarantined(claudeId, "invalid_timestamp", "Timestamp is not ISO 8601.", 2),
     ...(codexError
-      ? [quarantined(codexId, "invalid_json", "Line is not valid JSON; the file may still be written.", 3)]
+      ? [
+          quarantined(
+            codexId,
+            "invalid_json",
+            "Line is not valid JSON; the file may still be written.",
+            3,
+          ),
+        ]
       : []),
   ];
   const sources: Source[] = [

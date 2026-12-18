@@ -80,7 +80,10 @@ function select(data: TenantData, url: URL) {
       (simulated === null || (u.pricing_status === "simulated") === (simulated === "true"))
     );
   });
-  return { records, window: { from: new Date(from).toISOString(), until: new Date(until).toISOString() } };
+  return {
+    records,
+    window: { from: new Date(from).toISOString(), until: new Date(until).toISOString() },
+  };
 }
 
 function group(key: string, records: MockUsageRecord[]): CostGroup {
@@ -115,6 +118,8 @@ function keyOf(data: TenantData, u: MockUsageRecord, dimension: (typeof DIMENSIO
       return u.agent?.id ?? "";
     case "date":
       return u.occurred_at.slice(0, 10);
+    case "model":
+      return `${u.provider}/${u.model}`;
     default:
       return u[dimension];
   }
@@ -268,8 +273,7 @@ export const finopsHandlers = [
     items.sort((a, b) =>
       dimension === "date"
         ? a.key.localeCompare(b.key)
-        : Number(b.costs[0]?.total ?? 0) - Number(a.costs[0]?.total ?? 0) ||
-          b.records - a.records,
+        : Number(b.costs[0]?.total ?? 0) - Number(a.costs[0]?.total ?? 0) || b.records - a.records,
     );
     return HttpResponse.json({
       dimension,
@@ -361,7 +365,8 @@ export const finopsHandlers = [
     if (ctx instanceof Response) return ctx;
     const body = (await request.json()) as BudgetInput;
     const details = budgetErrors(body, true);
-    if (details.length) return errorResponse(422, "validation_failed", "Check the budget.", details);
+    if (details.length)
+      return errorResponse(422, "validation_failed", "Check the budget.", details);
     if (ctx.data.budgets.some((b) => b.name === body.name.trim() && b.status === "active"))
       return errorResponse(409, "conflict", "A budget with this name already exists.");
     const now = new Date().toISOString();
@@ -404,7 +409,8 @@ export const finopsHandlers = [
       },
       false,
     );
-    if (details.length) return errorResponse(422, "validation_failed", "Check the budget.", details);
+    if (details.length)
+      return errorResponse(422, "validation_failed", "Check the budget.", details);
     if (body.name) budget.name = body.name.trim();
     if (body.monthly_limit) budget.monthly_limit = body.monthly_limit;
     if (body.thresholds) budget.thresholds = body.thresholds;

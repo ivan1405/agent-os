@@ -102,7 +102,11 @@ function BudgetsTab() {
     <div className="flex flex-col gap-3">
       {canWrite ? (
         <div className="flex justify-end">
-          <Button variant="primary" icon={<Plus aria-hidden="true" />} onClick={() => setEditing("new")}>
+          <Button
+            variant="primary"
+            icon={<Plus aria-hidden="true" />}
+            onClick={() => setEditing("new")}
+          >
             New budget
           </Button>
         </div>
@@ -193,9 +197,8 @@ function BudgetsTab() {
                 </tbody>
               </Table>
               <PanelFooter>
-                Spend for {data.month} is estimated from usage in{" "}
-                {data.items[0]?.currency ?? "USD"}; not an invoice. Budgets warn; they don't stop
-                runs.
+                Spend for {data.month} is estimated from usage in {data.items[0]?.currency ?? "USD"}
+                ; not an invoice. Budgets warn; they don't stop runs.
               </PanelFooter>
             </>
           )}
@@ -426,7 +429,11 @@ function PriceVersionsTab() {
     <div className="flex flex-col gap-3">
       {canWrite ? (
         <div className="flex justify-end">
-          <Button variant="primary" icon={<Plus aria-hidden="true" />} onClick={() => setCreating(true)}>
+          <Button
+            variant="primary"
+            icon={<Plus aria-hidden="true" />}
+            onClick={() => setCreating(true)}
+          >
             New price version
           </Button>
         </div>
@@ -436,7 +443,11 @@ function PriceVersionsTab() {
           query={versions}
           moduleName="FinOps"
           isEmpty={(d) => d.items.length === 0}
-          empty={<EmptyState title="No price versions">Usage stays unpriced until one exists.</EmptyState>}
+          empty={
+            <EmptyState title="No price versions">
+              Usage stays unpriced until one exists.
+            </EmptyState>
+          }
         >
           {(data) => (
             <>
@@ -449,7 +460,11 @@ function PriceVersionsTab() {
                       <TH
                         key={c.key}
                         align="right"
-                        className={c.key === "cache_read" || c.key === "cache_write" ? "hidden lg:table-cell" : undefined}
+                        className={
+                          c.key === "cache_read" || c.key === "cache_write"
+                            ? "hidden lg:table-cell"
+                            : undefined
+                        }
                       >
                         {c.label}
                       </TH>
@@ -467,7 +482,11 @@ function PriceVersionsTab() {
                         <TD
                           key={c.key}
                           align="right"
-                          className={c.key === "cache_read" || c.key === "cache_write" ? "hidden lg:table-cell" : undefined}
+                          className={
+                            c.key === "cache_read" || c.key === "cache_write"
+                              ? "hidden lg:table-cell"
+                              : undefined
+                          }
                         >
                           {fmt(v.rates[c.key])}
                         </TD>

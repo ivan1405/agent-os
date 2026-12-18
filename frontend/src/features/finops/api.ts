@@ -137,9 +137,25 @@ export function primaryCost(costs: CurrencyCost[]): {
     : { amount: null, currency: "USD", others: 0 };
 }
 
-export function groupPricing(group: Pick<CostGroup, "records" | "missing_rate_records">): PricingStatus {
-  if (group.records > 0 && group.missing_rate_records >= group.records) return "unpriced";
-  return group.missing_rate_records > 0 ? "mixed" : "priced";
+/** Records without a rate or without token counts carry no estimate; they are counted, not guessed. */
+export function groupPricing(
+  group: Pick<
+    CostGroup,
+    "records" | "estimated_records" | "provider_reported_records" | "missing_rate_records"
+  > & { missing_token_records?: number },
+): PricingStatus {
+  const priced = group.estimated_records + group.provider_reported_records;
+  const unpriced = group.missing_rate_records + (group.missing_token_records ?? 0);
+  if (group.records > 0 && priced === 0) return "unpriced";
+  return unpriced > 0 ? "mixed" : "priced";
+}
+
+/** Model breakdown keys are `provider/model`; filters take the two parts separately. */
+export function splitModelKey(key: string): { provider: string | null; model: string } {
+  const at = key.indexOf("/");
+  return at < 0
+    ? { provider: null, model: key }
+    : { provider: key.slice(0, at), model: key.slice(at + 1) };
 }
 
 export function linePricing(line: Pick<CostLine, "basis" | "simulated">): PricingStatus {
@@ -179,7 +195,14 @@ export function useCostFacet(range: string, dimension: "provider" | "model") {
   return useQuery({
     queryKey: key("finops", "breakdown", query),
     queryFn: ({ signal }) => api<CostBreakdown>("/api/v1/finops/breakdown", { query, signal }),
-    select: (data) => data.items.map((item) => item.key).sort(),
+    select: (data) =>
+      [
+        ...new Set(
+          data.items.map((item) =>
+            dimension === "model" ? splitModelKey(item.key).model : item.key,
+          ),
+        ),
+      ].sort(),
   });
 }
 
@@ -238,7 +261,11 @@ export function useCostLines(f: UsageFilters, drill: CostDrill, cursor: string |
   const key = useTenantKey();
   const query: Record<string, string | number | null> = { ...filterQuery(f), cursor, limit: 10 };
   if (drill.day) Object.assign(query, dayWindow(drill.day));
-  if (drill.group && drill.key !== null) query[DRILL_PARAM[drill.group]] = drill.key;
+  if (drill.group === "model" && drill.key !== null) {
+    const { provider, model } = splitModelKey(drill.key);
+    query.model = model;
+    if (provider) query.provider = provider;
+  } else if (drill.group && drill.key !== null) query[DRILL_PARAM[drill.group]] = drill.key;
   return useQuery({
     queryKey: key("finops", "cost-lines", query),
     queryFn: ({ signal }) => api<CostLinePage>("/api/v1/finops/cost-lines", { query, signal }),

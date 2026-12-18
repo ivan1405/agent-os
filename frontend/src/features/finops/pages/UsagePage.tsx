@@ -191,12 +191,12 @@ function ImportButton() {
   const items = sources.data?.items ?? [];
   const busy = items.some(isBusy);
   const ready = items.filter((x) => x.enabled && x.kind !== "normalized_batch" && !isBusy(x));
+  if (!ready.length && !busy) return null;
   return (
     <Button
       variant="primary"
       icon={<RefreshCw aria-hidden="true" />}
       loading={start.isPending || busy}
-      disabled={!ready.length && !busy}
       onClick={async () => {
         try {
           for (const source of ready)
@@ -233,7 +233,9 @@ function UsageBody({
   const breakdown = useCostBreakdown(filters, filters.group);
   const t = data.totals;
   const cost = primaryCost(t.costs);
-  const pricedShare = t.records ? (t.estimated_records + t.provider_reported_records) / t.records : 1;
+  const pricedShare = t.records
+    ? (t.estimated_records + t.provider_reported_records) / t.records
+    : 1;
   const o = overview.data;
   const telemetry = overview.isError
     ? "Run telemetry unavailable"
@@ -266,9 +268,13 @@ function UsageBody({
           label="Estimated cost"
           value={cost.amount === null ? "—" : formatMoney(cost.amount, cost.currency)}
           unit={cost.currency}
-          detail={`${formatPercent(pricedShare, 0)} of records priced${
-            cost.others ? ` · +${cost.others} other currencies` : ""
-          } · not an invoice`}
+          detail={
+            t.records
+              ? `${formatPercent(pricedShare, 0)} of records priced${
+                  cost.others ? ` · +${cost.others} other currencies` : ""
+                } · not an invoice`
+              : "No usage in this period"
+          }
         />
         <Stat
           label="Tokens"
@@ -287,7 +293,9 @@ function UsageBody({
         <Stat
           label="Success rate"
           value={o?.runs.success_rate == null ? "—" : formatPercent(Number(o.runs.success_rate))}
-          detail={o ? `${formatCount(o.runs.success_rate_denominator)} finished native runs` : telemetry}
+          detail={
+            o ? `${formatCount(o.runs.success_rate_denominator)} finished native runs` : telemetry
+          }
         />
         <Stat
           label="p95 latency"
@@ -446,7 +454,10 @@ function BreakdownTable({
           const status = groupPricing(row);
           const cost = primaryCost(row.costs);
           return (
-            <TR key={row.key || "none"} aria-selected={(row.key && selected === row.key) || undefined}>
+            <TR
+              key={row.key || "none"}
+              aria-selected={(row.key && selected === row.key) || undefined}
+            >
               <TD>
                 {row.key ? (
                   <button
@@ -455,7 +466,11 @@ function BreakdownTable({
                     onClick={() => onSelect(row.key)}
                     aria-pressed={selected === row.key}
                   >
-                    {group === "model" ? <span className="code text-[12.5px]">{label}</span> : label}
+                    {group === "model" ? (
+                      <span className="code text-[12.5px]">{label}</span>
+                    ) : (
+                      label
+                    )}
                   </button>
                 ) : (
                   <span className="text-fg-2">{label}</span>
