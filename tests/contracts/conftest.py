@@ -14,4 +14,6 @@ def compose_model() -> dict[str, Any]:
         pytest.skip("needs the docker CLI with Compose 2.30+ to assemble compose.yaml")
     if not root_compose_file().is_file():
         pytest.skip("root compose.yaml is not on this branch (lead, integration@194f7bc)")
-    return ComposeProject("agentos-test-contracts").config(profiles=ALL_PROFILES)
+    # The reviewed root file only: compose.test.yaml is a test-runner overlay, not the shipped model.
+    project = ComposeProject("agentos-test-contracts", files=[root_compose_file()])
+    return project.config(profiles=ALL_PROFILES)

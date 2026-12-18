@@ -8,7 +8,7 @@ import pytest
 from agentos_tests import openapi
 from agentos_tests.compose import ComposeProject
 from agentos_tests.params import each
-from agentos_tests.repo import Module, load_modules, module_contract
+from agentos_tests.repo import Module, load_modules, module_contract, root_compose_file
 from agentos_tests.skips import missing_contracts
 
 PROJECT = os.environ.get("AGENTOS_TEST_PROJECT")
@@ -29,7 +29,7 @@ def test_live_openapi_matches_reviewed_contract(module: Module) -> None:
             "set AGENTOS_TEST_PROJECT to a running Compose project "
             '(for example `agentos` after `make up PROFILES="*"`) to compare live schemas'
         )
-    project = ComposeProject(PROJECT)
+    project = ComposeProject(PROJECT, files=[root_compose_file()])
     if module.id not in project.running():
         pytest.skip(f"{module.id} is not running in Compose project {PROJECT}")
     live = json.loads(project.exec(module.id, "python", "-c", FETCH).stdout)
