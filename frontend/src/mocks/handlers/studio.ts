@@ -5,7 +5,7 @@ import { errorResponse, guard, authorize, API } from "../http";
 
 export const studioHandlers = [
   http.get(`${API}/models`, async () => {
-    const ctx = await authorize("model-gateway.model.read");
+    const ctx = await authorize("studio.draft.read");
     if (ctx instanceof Response) return ctx;
     return HttpResponse.json({
       items: [

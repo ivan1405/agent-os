@@ -21,23 +21,32 @@ export const CATALOG: { id: string; kind: "core" | "optional" }[] = [
 ];
 
 /** Minimum role per action, mirroring how module manifests declare actions. */
-export const ACTIONS: Record<string, [string, Role][]> = {
+export const ACTIONS: Record<string, [string, Role | "operator"][]> = {
   identity: [
-    ["identity.me.read", "viewer"],
     ["identity.members.read", "admin"],
-    ["identity.members.write", "admin"],
+    ["identity.members.manage", "admin"],
+    ["identity.tenants.read", "operator"],
+    ["identity.approvals.read", "admin"],
+    ["identity.approvals.manage", "admin"],
   ],
   licensing: [
-    ["licensing.module.read", "viewer"],
-    ["licensing.grant.read", "admin"],
+    ["licensing.tenant.read", "admin"],
+    ["licensing.grants.read", "operator"],
+    ["licensing.grants.manage", "operator"],
+    ["licensing.plans.manage", "operator"],
+    ["licensing.audit.read", "operator"],
   ],
   registry: [
-    ["registry.agent.read", "viewer"],
-    ["registry.agent.write", "builder"],
+    ["registry.agents.read", "viewer"],
+    ["registry.agents.register", "builder"],
+    ["registry.agents.manage", "builder"],
+    ["registry.versions.publish", "builder"],
+    ["registry.imports.manage", "builder"],
   ],
   marketplace: [
-    ["marketplace.listing.read", "viewer"],
-    ["marketplace.listing.install", "builder"],
+    ["marketplace.listings.read", "viewer"],
+    ["marketplace.listings.manage", "builder"],
+    ["marketplace.listings.launch", "viewer"],
   ],
   studio: [
     ["studio.draft.read", "builder"],
@@ -45,14 +54,18 @@ export const ACTIONS: Record<string, [string, Role][]> = {
     ["studio.draft.publish", "builder"],
   ],
   runtime: [
+    ["runtime.run.create", "viewer"],
     ["runtime.run.read", "viewer"],
-    ["runtime.run.create", "builder"],
+    ["runtime.run.cancel", "viewer"],
+    ["runtime.usage.read", "admin"],
   ],
-  "model-gateway": [["model-gateway.model.read", "builder"]],
+  "model-gateway": [],
   distribution: [
-    ["distribution.channel.read", "viewer"],
-    ["distribution.publication.create", "builder"],
-    ["distribution.channel.write", "admin"],
+    ["distribution.channels.read", "viewer"],
+    ["distribution.channels.manage", "admin"],
+    ["distribution.credentials.manage", "admin"],
+    ["distribution.audit.read", "admin"],
+    ["distribution.mcp.use", "viewer"],
   ],
   ingestion: [
     ["ingestion.sources.read", "viewer"],
@@ -94,10 +107,6 @@ export const ACTIONS: Record<string, [string, Role][]> = {
   ],
 };
 
-const OPERATOR_ACTIONS: Record<string, string[]> = {
-  identity: ["identity.me.read", "identity.tenant.read"],
-  licensing: ["licensing.module.read", "licensing.grant.read", "licensing.grant.write"],
-};
 
 const RANK: Record<Role, number> = { viewer: 0, builder: 1, admin: 2 };
 
@@ -116,25 +125,25 @@ export function computeCapabilities(userId: string, tenantId: string | null): Ca
     const available = !db.unavailable.has(id);
     const licensed =
       kind === "core" || (tenantId !== null && activeGrant(db.grants, tenantId, id) !== null);
-    const granted = operator
-      ? (OPERATOR_ACTIONS[id] ?? [])
-      : role
-        ? (ACTIONS[id] ?? []).filter(([, min]) => RANK[role] >= RANK[min]).map(([action]) => action)
-        : [];
+    // Operator actions need a platform operator; the rest need a tenant role at or above the minimum.
+    const granted = (ACTIONS[id] ?? [])
+      .filter(([, min]) => (min === "operator" ? operator : role !== null && RANK[role] >= RANK[min]))
+      .map(([action]) => action);
     const usable = available && licensed;
     const reason = !available
-      ? "not_deployed"
+      ? "unavailable"
       : !licensed
-        ? "no_grant"
+        ? "unlicensed"
         : granted.length === 0
-          ? "role"
-          : null;
+          ? "forbidden"
+          : "available";
     return { id, kind, available, licensed, actions: usable ? granted : [], reason };
   });
   return {
     tenant_id: tenantId,
     principal: { user_id: userId, role, platform_operator: operator },
     generated_at: new Date().toISOString(),
+    partial: false,
     modules,
   };
 }

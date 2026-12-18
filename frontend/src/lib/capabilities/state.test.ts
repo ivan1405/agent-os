@@ -7,13 +7,14 @@ function caps(...modules: Partial<ModuleCapability>[]): Capabilities {
     tenant_id: "t1",
     principal: { user_id: "u1", role: "builder", platform_operator: false },
     generated_at: "2026-12-18T00:00:00Z",
+    partial: false,
     modules: (modules.length ? modules : [{}]).map((m) => ({
       id: "finops",
       kind: "optional",
       available: true,
       licensed: true,
       actions: ["finops.cost.read"],
-      reason: null,
+      reason: "available",
       ...m,
     })),
   };

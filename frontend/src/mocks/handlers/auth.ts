@@ -1,7 +1,7 @@
 import { http, HttpResponse } from "msw";
 import { DEV_TENANTS, DEV_USERS } from "@/features/identity/devAccounts";
 import type { Me } from "@/lib/auth/types";
-import { computeCapabilities, roleIn } from "../capabilities";
+import { computeCapabilities } from "../capabilities";
 import { DEV_PASSWORD } from "../data/accounts";
 import { db } from "../db";
 import { API, errorResponse, latency } from "../http";
@@ -13,13 +13,17 @@ function tenantRef(slug: string) {
 
 export function meFor(userId: string, tenantId: string | null): Me {
   const user = DEV_USERS.find((u) => u.id === userId)!;
-  const memberships = user.memberships.map((m) => ({ tenant: tenantRef(m.tenant), role: m.role }));
+  const memberships = user.memberships.map((m) => ({ ...tenantRef(m.tenant), role: m.role }));
   return {
-    user: { id: user.id, email: user.email, name: user.name },
-    platform_operator: Boolean(user.platform_operator),
-    active_tenant: memberships.find((m) => m.tenant.id === tenantId)?.tenant ?? null,
-    role: roleIn(userId, tenantId),
+    user: {
+      id: user.id,
+      email: user.email,
+      name: user.name,
+      platform_operator: Boolean(user.platform_operator),
+    },
+    tenant: memberships.find((m) => m.id === tenantId) ?? null,
     memberships,
+    session: { id: "mock-session", expires_at: new Date(Date.now() + 8 * 3_600_000).toISOString() },
   };
 }
 
@@ -50,7 +54,7 @@ export const authHandlers = [
     if (!db.session) return errorResponse(401, "unauthenticated", "Sign in to continue.");
     const { tenant_id } = (await request.json()) as { tenant_id: string };
     const me = meFor(db.session.userId, tenant_id);
-    if (!me.active_tenant)
+    if (!me.tenant)
       return errorResponse(403, "forbidden", "You are not a member of that tenant.");
     db.session = { ...db.session, tenantId: tenant_id };
     return HttpResponse.json(me);

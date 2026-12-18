@@ -3,14 +3,14 @@ import { errorResponse, guard, matches, paginate, API } from "../http";
 
 export const marketplaceHandlers = [
   http.get(`${API}/marketplace/categories`, async () => {
-    const ctx = await guard("marketplace.listing.read");
+    const ctx = await guard("marketplace.listings.read");
     if (ctx instanceof Response) return ctx;
     return HttpResponse.json({
       items: [...new Set(ctx.data.listings.map((l) => l.category))].sort(),
     });
   }),
   http.get(`${API}/marketplace/listings`, async ({ request }) => {
-    const ctx = await guard("marketplace.listing.read");
+    const ctx = await guard("marketplace.listings.read");
     if (ctx instanceof Response) return ctx;
     const url = new URL(request.url);
     const q = url.searchParams.get("q");
@@ -23,7 +23,7 @@ export const marketplaceHandlers = [
     return HttpResponse.json(paginate(items, url, 12));
   }),
   http.post(`${API}/marketplace/listings/:id/install`, async ({ params }) => {
-    const ctx = await guard("marketplace.listing.install");
+    const ctx = await guard("marketplace.listings.launch");
     if (ctx instanceof Response) return ctx;
     const listing = ctx.data.listings.find((l) => l.id === params.id);
     if (!listing) return errorResponse(404, "not_found", "Listing not found.");

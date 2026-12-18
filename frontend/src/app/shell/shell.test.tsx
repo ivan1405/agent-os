@@ -52,7 +52,7 @@ describe("capability gating", () => {
     signInAs("alan@northwind.example");
     renderApp("/admin/members");
     expect(await screen.findByText("You don't have access")).toBeInTheDocument();
-    expect(screen.getByRole("heading", { level: 1, name: "Members" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "Identity" })).toBeInTheDocument();
   });
 
   it("hides actions the role cannot perform", async () => {

@@ -4,7 +4,7 @@ import { errorResponse, guard, API } from "../http";
 
 export const distributionHandlers = [
   http.get(`${API}/channels`, async () => {
-    const ctx = await guard("distribution.channel.read");
+    const ctx = await guard("distribution.channels.read");
     if (ctx instanceof Response) return ctx;
     const items = ctx.data.channels.map(
       ({ setup: _s, publications_list: list, mcp: _m, ...c }) => ({
@@ -15,14 +15,14 @@ export const distributionHandlers = [
     return HttpResponse.json({ items });
   }),
   http.get(`${API}/channels/:id`, async ({ params }) => {
-    const ctx = await guard("distribution.channel.read");
+    const ctx = await guard("distribution.channels.read");
     if (ctx instanceof Response) return ctx;
     const channel = ctx.data.channels.find((c) => c.id === params.id);
     if (!channel) return errorResponse(404, "not_found", "Channel not found.");
     return HttpResponse.json({ ...channel, publications: channel.publications_list.length });
   }),
   http.post(`${API}/channels/:id/publications`, async ({ params, request }) => {
-    const ctx = await guard("distribution.publication.create");
+    const ctx = await guard("distribution.channels.manage");
     if (ctx instanceof Response) return ctx;
     const channel = ctx.data.channels.find((c) => c.id === params.id);
     if (!channel) return errorResponse(404, "not_found", "Channel not found.");

@@ -49,7 +49,7 @@ const SORTS: Record<string, (a: AgentDetail, b: AgentDetail) => number> = {
 
 export const registryHandlers = [
   http.get(`${API}/agents/facets`, async () => {
-    const ctx = await guard("registry.agent.read");
+    const ctx = await guard("registry.agents.read");
     if (ctx instanceof Response) return ctx;
     const agents = ctx.data.agents;
     return HttpResponse.json({
@@ -68,7 +68,7 @@ export const registryHandlers = [
     });
   }),
   http.get(`${API}/agents`, async ({ request }) => {
-    const ctx = await guard("registry.agent.read");
+    const ctx = await guard("registry.agents.read");
     if (ctx instanceof Response) return ctx;
     const url = new URL(request.url);
     const p = url.searchParams;
@@ -88,7 +88,7 @@ export const registryHandlers = [
     return HttpResponse.json({ ...page, total: items.length });
   }),
   http.post(`${API}/agents/card-preview`, async ({ request }) => {
-    const ctx = await guard("registry.agent.write");
+    const ctx = await guard("registry.agents.register");
     if (ctx instanceof Response) return ctx;
     const body = (await request.json().catch(() => ({}))) as { url?: string; card?: unknown };
     let card: Record<string, unknown>;
@@ -201,14 +201,14 @@ export const registryHandlers = [
     return HttpResponse.json(preview);
   }),
   http.get(`${API}/agents/:id`, async ({ params }) => {
-    const ctx = await guard("registry.agent.read");
+    const ctx = await guard("registry.agents.read");
     if (ctx instanceof Response) return ctx;
     const agent = ctx.data.agents.find((a) => a.id === params.id);
     if (!agent) return errorResponse(404, "not_found", "No agent with that id in this tenant.");
     return HttpResponse.json(agent);
   }),
   http.post(`${API}/agents`, async ({ request }) => {
-    const ctx = await guard("registry.agent.write");
+    const ctx = await guard("registry.agents.register");
     if (ctx instanceof Response) return ctx;
     const body = (await request.json()) as RegisterAgentRequest;
     const issues: { field: string; issue: string }[] = [];
