@@ -18,6 +18,18 @@ describe("Studio", () => {
     expect(await screen.findByText("Discard unsaved changes?")).toBeInTheDocument();
   });
 
+  it("asks before a tenant switch discards unsaved changes", async () => {
+    signInAs("linus@both.example", "northwind");
+    const draft = db.tenants[northwind.id]!.drafts[0]!;
+    const { user } = renderApp(`/studio/${draft.id}`);
+    await findPage(draft.name);
+    await user.type(await screen.findByLabelText("Instructions"), " Always cite the PO.");
+    await user.click(screen.getByRole("button", { name: /switch tenant/i }));
+    await user.click(await screen.findByRole("menuitem", { name: /Contoso Retail/ }));
+    expect(await screen.findByText("Discard unsaved changes?")).toBeInTheDocument();
+    expect(db.session?.tenantId).toBe(northwind.id);
+  });
+
   it("is not available to viewers", async () => {
     signInAs("alan@northwind.example");
     renderApp("/studio");
