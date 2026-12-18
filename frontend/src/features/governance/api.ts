@@ -1,6 +1,6 @@
 /** Governance API, typed from contracts/http/governance/v1/openapi.yaml. */
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api } from "@/lib/api/client";
+import { api, idempotencyKey } from "@/lib/api/client";
 import type { governance } from "@/lib/api/generated";
 import { useTenantKey } from "@/lib/api/queryKeys";
 
@@ -11,6 +11,7 @@ export type ApprovalStatus = Schemas["ApprovalStatus"];
 export type ApprovalInput = Schemas["ApprovalInput"];
 export type GovernedAction = Schemas["GovernedAction"];
 export type Policy = Schemas["Policy"];
+export type PolicyInput = Schemas["PolicyInput"];
 export type PolicyPage = Schemas["PolicyPage"];
 export type Requirements = Schemas["Requirements"];
 export type AuditEvent = Schemas["AuditEvent"];
@@ -75,6 +76,30 @@ export function useDecide() {
       void client.invalidateQueries({ queryKey: key("registry") });
       void client.invalidateQueries({ queryKey: key("distribution") });
     },
+  });
+}
+
+export function useRequestApproval() {
+  const key = useTenantKey();
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (body: ApprovalInput) =>
+      api<Approval>("/api/v1/governance/approvals", {
+        method: "POST",
+        body,
+        headers: { "Idempotency-Key": idempotencyKey() },
+      }),
+    onSuccess: () => client.invalidateQueries({ queryKey: key("governance") }),
+  });
+}
+
+export function useCreatePolicy() {
+  const key = useTenantKey();
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (body: PolicyInput) =>
+      api<Policy>("/api/v1/governance/policies", { method: "POST", body }),
+    onSuccess: () => client.invalidateQueries({ queryKey: key("governance") }),
   });
 }
 

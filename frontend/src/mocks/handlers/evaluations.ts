@@ -1,6 +1,13 @@
 /** AGENTOS_MOCK_LAYER — contracts/http/evaluations/v1/openapi.yaml. */
 import { http, HttpResponse } from "msw";
-import type { EvalCase, EvalRun, EvalRunInput } from "@/features/evaluations/api";
+import type {
+  CaseInput,
+  Dataset,
+  DatasetInput,
+  EvalCase,
+  EvalRun,
+  EvalRunInput,
+} from "@/features/evaluations/api";
 import { computeCapabilities } from "../capabilities";
 import { digestOf, newUuid, versionNumber } from "../data/governance";
 import { hash } from "../data/rng";
@@ -69,6 +76,65 @@ export const evaluationHandlers = [
     const agentId = url.searchParams.get("agent_id");
     const items = ctx.data.datasets.filter((d) => !agentId || d.agent_id === agentId);
     return HttpResponse.json(paginate(items, url, 50));
+  }),
+  http.post(`${API}/evaluations/datasets`, async ({ request }) => {
+    const ctx = await guard("evaluations.dataset.write");
+    if (ctx instanceof Response) return ctx;
+    const body = (await request.json()) as Partial<DatasetInput>;
+    const agent = ctx.data.agents.find((a) => a.id === body.agent_id);
+    const name = body.name?.trim();
+    if (!agent || !name)
+      return errorResponse(422, "validation_failed", "Choose an agent and name the dataset.", [
+        { field: agent ? "name" : "agent_id", issue: "Required." },
+      ]);
+    if (ctx.data.datasets.some((d) => d.agent_id === agent.id && d.name === name))
+      return errorResponse(409, "conflict", "This agent already has a dataset with that name.");
+    const at = new Date().toISOString();
+    const dataset: Dataset = {
+      id: newUuid(),
+      tenant_id: ctx.tenantId,
+      agent_id: agent.id,
+      name,
+      description: body.description ?? null,
+      revision: 1,
+      case_count: 0,
+      created_by: ctx.userId,
+      created_at: at,
+      updated_at: at,
+    };
+    ctx.data.datasets.unshift(dataset);
+    return HttpResponse.json(dataset, { status: 201 });
+  }),
+  http.post(`${API}/evaluations/datasets/:id/cases`, async ({ params, request }) => {
+    const ctx = await guard("evaluations.dataset.write");
+    if (ctx instanceof Response) return ctx;
+    const dataset = ctx.data.datasets.find((d) => d.id === params.id);
+    if (!dataset) return errorResponse(404, "not_found", "Dataset not found.");
+    const body = (await request.json()) as Partial<CaseInput>;
+    const name = body.name?.trim();
+    if (!name || body.input === undefined || !body.check)
+      return errorResponse(422, "validation_failed", "Each case needs a name, input and check.", [
+        { field: name ? "check" : "name", issue: "Required." },
+      ]);
+    if (ctx.data.cases.some((c) => c.dataset_id === dataset.id && !c.archived && c.name === name))
+      return errorResponse(409, "conflict", "The dataset already has a case with that name.");
+    const at = new Date().toISOString();
+    const created: EvalCase = {
+      id: newUuid(),
+      dataset_id: dataset.id,
+      name,
+      input: body.input,
+      check: body.check,
+      archived: false,
+      created_at: at,
+    };
+    ctx.data.cases.push(created);
+    Object.assign(dataset, {
+      case_count: dataset.case_count + 1,
+      revision: dataset.revision + 1,
+      updated_at: at,
+    });
+    return HttpResponse.json(created, { status: 201 });
   }),
   http.get(`${API}/evaluations/datasets/:id`, async ({ params }) => {
     const ctx = await guard("evaluations.dataset.read");

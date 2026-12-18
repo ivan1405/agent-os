@@ -1,11 +1,11 @@
-import { Check, Undo2, X } from "lucide-react";
+import { Check, Plus, Send, Undo2, X } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router";
 import { PageFrame } from "@/app/shell/PageFrame";
 import { StatusPill } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
-import { Field, TextArea } from "@/components/ui/Form";
+import { Checkbox, Field, Select, TextArea, TextInput } from "@/components/ui/Form";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Pagination } from "@/components/ui/Pagination";
 import { KeyValues, Panel, PanelHeader } from "@/components/ui/Panel";
@@ -15,7 +15,12 @@ import { EmptyState, InlineNotice, LoadingState } from "@/components/ui/States";
 import { Table, TD, TH, TR } from "@/components/ui/Table";
 import { TabPanel, Tabs } from "@/components/ui/Tabs";
 import { useToast } from "@/components/ui/Toast";
-import { usePeopleDirectory } from "@/features/identity/api";
+import { useDatasets } from "@/features/evaluations/api";
+import {
+  usePeopleDirectory,
+  useApprovalRequirements,
+  useSetApprovalRequirements,
+} from "@/features/identity/api";
 import { useAgentDirectory } from "@/features/registry/api";
 import { errorMessage, fieldErrors } from "@/lib/api/errors";
 import { useSession } from "@/lib/auth/session";
@@ -27,6 +32,8 @@ import {
   STATUS,
   scopeName,
   useApprovals,
+  useCreatePolicy,
+  useRequestApproval,
   useAudit,
   useDecide,
   usePolicies,
@@ -35,6 +42,7 @@ import {
   type Approval,
   type ApprovalStatus,
   type AuditEvent,
+  type GovernedAction,
   type Policy,
 } from "../api";
 
@@ -60,6 +68,8 @@ export function ApprovalsPage() {
   const canPolicies = useCan("governance.policy.read");
   const canAudit = useCan("governance.audit.read");
   const canDecide = useCan("governance.approval.decide");
+  const canRequest = useCan("governance.approval.request");
+  const [requesting, setRequesting] = useState(false);
   const tab =
     (s.tab === "policies" && canPolicies) || (s.tab === "audit" && canAudit) ? s.tab : "requests";
 
@@ -68,6 +78,17 @@ export function ApprovalsPage() {
       <PageHeader
         title="Approvals"
         description="Each exact agent version needs approval per action and channel before it is used there."
+        actions={
+          canRequest ? (
+            <Button
+              variant="primary"
+              icon={<Send aria-hidden="true" />}
+              onClick={() => setRequesting(true)}
+            >
+              Request approval
+            </Button>
+          ) : null
+        }
       />
       {!canDecide ? (
         <InlineNotice>You can review requests. Only tenant admins can decide them.</InlineNotice>
@@ -103,6 +124,7 @@ export function ApprovalsPage() {
           </TabPanel>
         ) : null}
       </Tabs>
+      {requesting ? <RequestApprovalDialog onClose={() => setRequesting(false)} /> : null}
     </PageFrame>
   );
 }
@@ -438,69 +460,83 @@ function Policies() {
   const policies = usePolicies();
   const requirements = useRequirements();
   const required = requirements.data?.required_actions ?? [];
+  const canWrite = useCan("governance.policy.write");
+  const canRequire = useCan("identity.approvals.manage");
+  const [creating, setCreating] = useState(false);
   return (
-    <Panel aria-labelledby="policies">
-      <PanelHeader
-        id="policies"
-        title="Policies"
-        subtitle={
-          requirements.data
-            ? required.length
-              ? `Approval required for: ${required.map((a) => ACTION_LABEL[a]).join(", ")}.`
-              : "No action requires approval in this tenant."
-            : undefined
-        }
-      />
-      <QueryView
-        query={policies}
-        moduleName="Governance"
-        compact
-        loading={<LoadingState label="Loading policies" rows={4} />}
-        isEmpty={(d) => d.items.length === 0}
-        empty={
-          <EmptyState title="No policies" compact>
-            Requests are decided without extra conditions.
-          </EmptyState>
-        }
-      >
-        {(data) => (
-          <Table label="Policies">
-            <thead>
-              <tr>
-                <TH>Policy</TH>
-                <TH>Action</TH>
-                <TH className="hidden md:table-cell">Scope</TH>
-                <TH>Needs passing evaluation</TH>
-                <TH>Status</TH>
-                <TH align="right" className="hidden md:table-cell">
-                  Revision
-                </TH>
-                <TH className="hidden lg:table-cell">Updated</TH>
-              </tr>
-            </thead>
-            <tbody>
-              {data.items.map((p) => (
-                <TR key={p.id}>
-                  <TD className="font-medium">{p.name}</TD>
-                  <TD>{ACTION_LABEL[p.action]}</TD>
-                  <TD className="hidden md:table-cell">{scopeName(p.scope)}</TD>
-                  <TD>{p.require_passing_evaluation ? "Yes" : "No"}</TD>
-                  <TD>
-                    <StatusPill tone={p.enabled ? "ok" : "neutral"}>
-                      {p.enabled ? "Enabled" : "Disabled"}
-                    </StatusPill>
-                  </TD>
-                  <TD align="right" className="num hidden md:table-cell">
-                    {p.revision}
-                  </TD>
-                  <TD className="hidden lg:table-cell">{formatRelative(p.updated_at)}</TD>
-                </TR>
-              ))}
-            </tbody>
-          </Table>
-        )}
-      </QueryView>
-    </Panel>
+    <div className="flex flex-col gap-4">
+      {canRequire ? <RequirementsEditor /> : null}
+      {canWrite ? (
+        <div className="flex justify-end">
+          <Button icon={<Plus aria-hidden="true" />} onClick={() => setCreating(true)}>
+            New policy
+          </Button>
+        </div>
+      ) : null}
+      {creating ? <NewPolicyDialog onClose={() => setCreating(false)} /> : null}
+      <Panel aria-labelledby="policies">
+        <PanelHeader
+          id="policies"
+          title="Policies"
+          subtitle={
+            requirements.data
+              ? required.length
+                ? `Approval required for: ${required.map((a) => ACTION_LABEL[a]).join(", ")}.`
+                : "No action requires approval in this tenant."
+              : undefined
+          }
+        />
+        <QueryView
+          query={policies}
+          moduleName="Governance"
+          compact
+          loading={<LoadingState label="Loading policies" rows={4} />}
+          isEmpty={(d) => d.items.length === 0}
+          empty={
+            <EmptyState title="No policies" compact>
+              Requests are decided without extra conditions.
+            </EmptyState>
+          }
+        >
+          {(data) => (
+            <Table label="Policies">
+              <thead>
+                <tr>
+                  <TH>Policy</TH>
+                  <TH>Action</TH>
+                  <TH className="hidden md:table-cell">Scope</TH>
+                  <TH>Needs passing evaluation</TH>
+                  <TH>Status</TH>
+                  <TH align="right" className="hidden md:table-cell">
+                    Revision
+                  </TH>
+                  <TH className="hidden lg:table-cell">Updated</TH>
+                </tr>
+              </thead>
+              <tbody>
+                {data.items.map((p) => (
+                  <TR key={p.id}>
+                    <TD className="font-medium">{p.name}</TD>
+                    <TD>{ACTION_LABEL[p.action]}</TD>
+                    <TD className="hidden md:table-cell">{scopeName(p.scope)}</TD>
+                    <TD>{p.require_passing_evaluation ? "Yes" : "No"}</TD>
+                    <TD>
+                      <StatusPill tone={p.enabled ? "ok" : "neutral"}>
+                        {p.enabled ? "Enabled" : "Disabled"}
+                      </StatusPill>
+                    </TD>
+                    <TD align="right" className="num hidden md:table-cell">
+                      {p.revision}
+                    </TD>
+                    <TD className="hidden lg:table-cell">{formatRelative(p.updated_at)}</TD>
+                  </TR>
+                ))}
+              </tbody>
+            </Table>
+          )}
+        </QueryView>
+      </Panel>
+    </div>
   );
 }
 
@@ -561,6 +597,353 @@ function AuditLog() {
               onNext={next}
             />
           </>
+        )}
+      </QueryView>
+    </Panel>
+  );
+}
+
+const GOVERNED: GovernedAction[] = ["agent.distribute", "agent.list", "agent.execute"];
+const CHANNEL_SCOPES = [
+  { value: "mcp", label: "MCP" },
+  { value: "chatgpt", label: "ChatGPT" },
+  { value: "claude", label: "Claude" },
+  { value: "copilot", label: "Copilot" },
+];
+
+function RequestApprovalDialog({ onClose }: { onClose: () => void }) {
+  const agents = useAgentDirectory();
+  const options = [...agents.values()]
+    .filter((a) => a.latest_version !== null)
+    .sort((a, b) => a.name.localeCompare(b.name));
+  const [agentId, setAgentId] = useState("");
+  const [version, setVersion] = useState("");
+  const [action, setAction] = useState<GovernedAction>("agent.distribute");
+  const [scope, setScope] = useState("mcp");
+  const [justification, setJustification] = useState("");
+  const request = useRequestApproval();
+  const toast = useToast();
+  const errors = fieldErrors(request.error);
+  const agent = agents.get(agentId);
+
+  const submit = () =>
+    request.mutate(
+      {
+        agent_id: agentId,
+        agent_version: Number(version),
+        action,
+        scope: action === "agent.distribute" ? scope : "general",
+        justification: justification.trim() || null,
+      },
+      {
+        onSuccess: (a) => {
+          const target = a.action === "agent.distribute" ? ` · ${scopeName(a.scope)}` : "";
+          toast.success(
+            `Requested approval of ${agent?.name ?? "the agent"} v${a.agent_version}: ${ACTION_LABEL[a.action]}${target}.`,
+          );
+          onClose();
+        },
+      },
+    );
+
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => !open && onClose()}
+      title="Request approval"
+      description="A tenant admin other than you decides. The approval covers this exact version only."
+      footer={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button
+            variant="primary"
+            loading={request.isPending}
+            disabled={!agentId || !version}
+            onClick={submit}
+          >
+            Request approval
+          </Button>
+        </>
+      }
+    >
+      <div className="flex flex-col gap-3">
+        {request.isError && !Object.keys(errors).length ? (
+          <InlineNotice tone="bad">{errorMessage(request.error)}</InlineNotice>
+        ) : null}
+        <div className="grid gap-3 sm:grid-cols-[1fr_120px]">
+          <Field label="Agent" required error={errors.agent_id}>
+            {(p) => (
+              <Select
+                {...p}
+                value={agentId}
+                onChange={(e) => {
+                  setAgentId(e.target.value);
+                  const latest = agents.get(e.target.value)?.latest_version;
+                  setVersion(latest ? String(latest) : "");
+                }}
+              >
+                <option value="">Choose an agent</option>
+                {options.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name}
+                  </option>
+                ))}
+              </Select>
+            )}
+          </Field>
+          <Field label="Version" required error={errors.agent_version}>
+            {(p) => (
+              <TextInput
+                {...p}
+                type="number"
+                min={1}
+                max={agent?.latest_version ?? undefined}
+                step={1}
+                inputMode="numeric"
+                value={version}
+                onChange={(e) => setVersion(e.target.value)}
+              />
+            )}
+          </Field>
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label="Action" required error={errors.action}>
+            {(p) => (
+              <Select
+                {...p}
+                value={action}
+                onChange={(e) => setAction(e.target.value as GovernedAction)}
+              >
+                {GOVERNED.map((a) => (
+                  <option key={a} value={a}>
+                    {ACTION_LABEL[a]}
+                  </option>
+                ))}
+              </Select>
+            )}
+          </Field>
+          {action === "agent.distribute" ? (
+            <Field label="Channel" required error={errors.scope}>
+              {(p) => (
+                <Select {...p} value={scope} onChange={(e) => setScope(e.target.value)}>
+                  {CHANNEL_SCOPES.map((c) => (
+                    <option key={c.value} value={c.value}>
+                      {c.label}
+                    </option>
+                  ))}
+                </Select>
+              )}
+            </Field>
+          ) : null}
+        </div>
+        <Field label="Justification" hint="Optional. Shown to reviewers only.">
+          {(p) => (
+            <TextArea
+              {...p}
+              className="min-h-20"
+              maxLength={2000}
+              value={justification}
+              onChange={(e) => setJustification(e.target.value)}
+            />
+          )}
+        </Field>
+      </div>
+    </Dialog>
+  );
+}
+
+function NewPolicyDialog({ onClose }: { onClose: () => void }) {
+  const [name, setName] = useState("");
+  const [action, setAction] = useState<GovernedAction>("agent.distribute");
+  const [scope, setScope] = useState("*");
+  const [needsEvaluation, setNeedsEvaluation] = useState(true);
+  const [suite, setSuite] = useState("");
+  const [enabled, setEnabled] = useState(true);
+  const datasets = useDatasets({});
+  const agents = useAgentDirectory();
+  const create = useCreatePolicy();
+  const toast = useToast();
+  const errors = fieldErrors(create.error);
+
+  const submit = () =>
+    create.mutate(
+      {
+        name: name.trim(),
+        action,
+        scope: action === "agent.distribute" ? scope : "*",
+        require_passing_evaluation: needsEvaluation,
+        evaluation_suite_id: needsEvaluation && suite ? suite : null,
+        enabled,
+      },
+      {
+        onSuccess: (policy) => {
+          toast.success(`Created policy ${policy.name}.`);
+          onClose();
+        },
+      },
+    );
+
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => !open && onClose()}
+      title="New policy"
+      description="Conditions an approval must meet for one action, and optionally one channel. The most specific enabled policy applies."
+      footer={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button
+            variant="primary"
+            loading={create.isPending}
+            disabled={!name.trim()}
+            onClick={submit}
+          >
+            Create policy
+          </Button>
+        </>
+      }
+    >
+      <div className="flex flex-col gap-3">
+        {create.isError && !Object.keys(errors).length ? (
+          <InlineNotice tone="bad">{errorMessage(create.error)}</InlineNotice>
+        ) : null}
+        <Field label="Name" required error={errors.name}>
+          {(p) => (
+            <TextInput
+              {...p}
+              maxLength={120}
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+            />
+          )}
+        </Field>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label="Action" required error={errors.action}>
+            {(p) => (
+              <Select
+                {...p}
+                value={action}
+                onChange={(e) => setAction(e.target.value as GovernedAction)}
+              >
+                {GOVERNED.map((a) => (
+                  <option key={a} value={a}>
+                    {ACTION_LABEL[a]}
+                  </option>
+                ))}
+              </Select>
+            )}
+          </Field>
+          {action === "agent.distribute" ? (
+            <Field label="Channel" error={errors.scope}>
+              {(p) => (
+                <Select {...p} value={scope} onChange={(e) => setScope(e.target.value)}>
+                  <option value="*">Every channel</option>
+                  {CHANNEL_SCOPES.map((c) => (
+                    <option key={c.value} value={c.value}>
+                      {c.label}
+                    </option>
+                  ))}
+                </Select>
+              )}
+            </Field>
+          ) : null}
+        </div>
+        <div className="flex items-center gap-2 text-sm">
+          <Checkbox
+            id="policy-needs-evaluation"
+            checked={needsEvaluation}
+            onChange={(e) => setNeedsEvaluation(e.target.checked)}
+          />
+          <label htmlFor="policy-needs-evaluation">Require a passing evaluation</label>
+        </div>
+        {needsEvaluation ? (
+          <Field
+            label="Evaluation dataset"
+            hint="With any dataset, the latest result of every dataset run against the version must pass, and at least one must exist."
+            error={errors.evaluation_suite_id}
+          >
+            {(p) => (
+              <Select {...p} value={suite} onChange={(e) => setSuite(e.target.value)}>
+                <option value="">Any dataset</option>
+                {(datasets.data?.items ?? []).map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.name} · {agents.get(d.agent_id)?.name ?? "Agent"}
+                  </option>
+                ))}
+              </Select>
+            )}
+          </Field>
+        ) : null}
+        <div className="flex items-center gap-2 text-sm">
+          <Checkbox
+            id="policy-enabled"
+            checked={enabled}
+            onChange={(e) => setEnabled(e.target.checked)}
+          />
+          <label htmlFor="policy-enabled">Enabled</label>
+        </div>
+      </div>
+    </Dialog>
+  );
+}
+
+function RequirementsEditor() {
+  const current = useApprovalRequirements();
+  const save = useSetApprovalRequirements();
+  const toast = useToast();
+  const [draft, setDraft] = useState<GovernedAction[] | null>(null);
+  const selected = draft ?? current.data?.required_actions ?? [];
+  const toggle = (action: GovernedAction, on: boolean) =>
+    setDraft(on ? [...new Set([...selected, action])] : selected.filter((a) => a !== action));
+  return (
+    <Panel aria-labelledby="requirements">
+      <PanelHeader
+        id="requirements"
+        title="Approval requirements"
+        subtitle="Actions that need an approved request for the exact version. Core denies them if Governance is unavailable."
+      />
+      <QueryView
+        query={current}
+        moduleName="Identity"
+        compact
+        loading={<LoadingState label="Loading approval requirements" rows={2} />}
+      >
+        {() => (
+          <div className="flex flex-col gap-3 p-4">
+            {save.isError ? (
+              <InlineNotice tone="bad">{errorMessage(save.error)}</InlineNotice>
+            ) : null}
+            <fieldset className="flex flex-wrap gap-x-6 gap-y-2">
+              <legend className="sr-only">Require approval before</legend>
+              {GOVERNED.map((action) => (
+                <div key={action} className="flex items-center gap-2 text-sm">
+                  <Checkbox
+                    id={`requires-${action}`}
+                    checked={selected.includes(action)}
+                    onChange={(e) => toggle(action, e.target.checked)}
+                  />
+                  <label htmlFor={`requires-${action}`}>{ACTION_LABEL[action]}</label>
+                </div>
+              ))}
+            </fieldset>
+            <div>
+              <Button
+                variant="primary"
+                loading={save.isPending}
+                disabled={draft === null}
+                onClick={() =>
+                  save.mutate(selected, {
+                    onSuccess: () => {
+                      setDraft(null);
+                      toast.success("Approval requirements saved.");
+                    },
+                  })
+                }
+              >
+                Save requirements
+              </Button>
+            </div>
+          </div>
         )}
       </QueryView>
     </Panel>

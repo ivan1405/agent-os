@@ -1,8 +1,9 @@
 /** AGENTOS_MOCK_LAYER — contracts/http/governance/v1/openapi.yaml. */
 import { http, HttpResponse } from "msw";
-import type { ApprovalInput } from "@/features/governance/api";
+import type { ApprovalInput, Policy, PolicyInput } from "@/features/governance/api";
 import {
   evidenceFor,
+  newUuid,
   policyFor,
   recordAudit,
   requestApproval,
@@ -21,6 +22,44 @@ export const governanceHandlers = [
     const ctx = await guard("governance.policy.read");
     if (ctx instanceof Response) return ctx;
     return HttpResponse.json(paginate(ctx.data.policies, new URL(request.url), 50));
+  }),
+  http.post(`${API}/governance/policies`, async ({ request }) => {
+    const ctx = await guard("governance.policy.write");
+    if (ctx instanceof Response) return ctx;
+    const body = (await request.json()) as Partial<PolicyInput>;
+    const name = body.name?.trim();
+    if (!name || !body.action)
+      return errorResponse(422, "validation_failed", "Name the policy and choose an action.", [
+        { field: name ? "action" : "name", issue: "Required." },
+      ]);
+    const scope = body.scope ?? "*";
+    if (ctx.data.policies.some((p) => p.action === body.action && p.scope === scope))
+      return errorResponse(409, "conflict", "A policy for this action and scope already exists.");
+    const at = new Date().toISOString();
+    const policy: Policy = {
+      id: newUuid(),
+      tenant_id: ctx.tenantId,
+      name,
+      action: body.action,
+      scope,
+      require_passing_evaluation: body.require_passing_evaluation ?? false,
+      evaluation_suite_id: body.evaluation_suite_id ?? null,
+      enabled: body.enabled ?? true,
+      revision: 1,
+      created_by: ctx.userId,
+      created_at: at,
+      updated_at: at,
+    };
+    ctx.data.policies.push(policy);
+    recordAudit(ctx.data, ctx.tenantId, {
+      occurred_at: at,
+      actor: ctx.userId,
+      action: "policy.created",
+      resource_type: "policy",
+      resource_id: policy.id,
+      details: { action: policy.action, scope },
+    });
+    return HttpResponse.json(policy, { status: 201 });
   }),
   http.get(`${API}/governance/approvals`, async ({ request }) => {
     const ctx = await guard("governance.approval.read");

@@ -8,7 +8,32 @@ import { invalid } from "./registry";
 type I = identity.components["schemas"];
 const ROLES: I["RoleUpdate"]["role"][] = ["viewer", "builder", "admin"];
 
+const GOVERNED: I["ApprovalRequirementsOut"]["required_actions"] = [
+  "agent.distribute",
+  "agent.execute",
+  "agent.list",
+];
+
 export const identityHandlers = [
+  http.get(`${API}/tenants/current/approval-requirements`, async () => {
+    const ctx = await guard("identity.approvals.read");
+    if (ctx instanceof Response) return ctx;
+    return HttpResponse.json({
+      tenant_id: ctx.tenantId,
+      required_actions: ctx.data.requirements.required_actions,
+    });
+  }),
+  http.put(`${API}/tenants/current/approval-requirements`, async ({ request }) => {
+    const ctx = await guard("identity.approvals.manage");
+    if (ctx instanceof Response) return ctx;
+    const body = (await request.json()) as Partial<I["ApprovalRequirementsUpdate"]>;
+    const actions = body.required_actions ?? [];
+    if (!Array.isArray(actions) || actions.some((a) => !GOVERNED.includes(a)))
+      return invalid([{ field: "required_actions", issue: "Unknown action." }]);
+    const required_actions = [...new Set(actions)];
+    ctx.data.requirements = { ...ctx.data.requirements, required_actions };
+    return HttpResponse.json({ tenant_id: ctx.tenantId, required_actions });
+  }),
   http.get(`${API}/identity/members`, async ({ request }) => {
     const ctx = await guard("identity.members.read");
     if (ctx instanceof Response) return ctx;

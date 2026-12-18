@@ -11,6 +11,8 @@ type I = identity.components["schemas"];
 export type Member = I["MemberOut"];
 export type MemberRole = Member["role"];
 export type Tenant = I["TenantOut"];
+export type ApprovalRequirements = I["ApprovalRequirementsOut"];
+export type RequiredAction = ApprovalRequirements["required_actions"][number];
 
 export function useMembers(enabled = true) {
   const key = useTenantKey();
@@ -60,5 +62,32 @@ export function useTenants(enabled = true) {
     queryFn: ({ signal }) =>
       api<I["TenantPage"]>("/api/v1/identity/tenants", { query: { limit: 100 }, signal }),
     enabled,
+  });
+}
+
+/** Core's per-tenant switch for which actions need a governance approval. */
+export function useApprovalRequirements(enabled = true) {
+  const key = useTenantKey();
+  return useQuery({
+    queryKey: key("identity", "approval-requirements"),
+    queryFn: ({ signal }) =>
+      api<ApprovalRequirements>("/api/v1/tenants/current/approval-requirements", { signal }),
+    enabled,
+  });
+}
+
+export function useSetApprovalRequirements() {
+  const key = useTenantKey();
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (required_actions: RequiredAction[]) =>
+      api<ApprovalRequirements>("/api/v1/tenants/current/approval-requirements", {
+        method: "PUT",
+        body: { required_actions },
+      }),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: key("identity") });
+      void client.invalidateQueries({ queryKey: key("governance") });
+    },
   });
 }
