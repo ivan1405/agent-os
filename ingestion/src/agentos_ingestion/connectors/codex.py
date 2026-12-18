@@ -61,9 +61,9 @@ def _usage(value: Any) -> Usage | None:
         raise QuarantineError("invalid_usage") from exc
     if all(number is None for number in usage.values()):
         return None
-    if usage["cache_write_input_tokens"] is None and usage["input_tokens"] is not None:
-        # Rollouts written before Codex had this counter omit it; the producer defines the
-        # absent field as 0, so this is a reported zero rather than an unknown.
+    if usage["cache_write_input_tokens"] is None and usage["cached_input_tokens"] is not None:
+        # Rows that account for cached input but predate the cache-write counter mean 0.
+        # A row without any cache counters leaves both unknown.
         usage["cache_write_input_tokens"] = 0
     return usage
 
@@ -96,6 +96,13 @@ def _tokens(usage: Usage) -> TokenCounts:
 
 def _canonical(usage: Usage) -> str:
     return json.dumps(usage, sort_keys=True, separators=(",", ":"))
+
+
+def _identity(usage: Usage) -> str:
+    """Canonical counters in the form the first release hashed, so usage ids stay stable."""
+    if usage["cache_write_input_tokens"] is None and usage["input_tokens"] is not None:
+        usage = {**usage, "cache_write_input_tokens": 0}
+    return _canonical(usage)
 
 
 class CodexConnector(JsonlConnector):
@@ -208,10 +215,10 @@ class CodexConnector(JsonlConnector):
                 delta, reconciliation = stepped, "cumulative_delta"
         if total is not None:
             state["last_total"] = total
-            identity = f"total:{_canonical(total)}"
+            identity = f"total:{_identity(total)}"
         else:
             assert last is not None
-            identity = f"last:{context.occurred_at.isoformat()}:{_canonical(last)}"
+            identity = f"last:{context.occurred_at.isoformat()}:{_identity(last)}"
 
         provider = state.get("provider") if isinstance(state.get("provider"), str) else "openai"
         model = state.get("model") if isinstance(state.get("model"), str) else "unknown"

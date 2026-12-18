@@ -5,7 +5,7 @@
 #   AGENTOS_CLAUDE_PROJECTS=/path/to/.claude/projects \
 #   AGENTOS_CODEX_SESSIONS=/path/to/.codex/sessions \
 #   AGENTOS_SOURCE_TENANT=<tenant uuid> \
-#   docker compose -f compose.yaml -f ingestion/compose.sources.yaml --profile ingestion up -d
+#   make up PROFILES=ingestion SOURCES=1
 #
 # Rules the service enforces: mounts are read-only; a root may not be the home directory,
 # an ancestor of it or a system directory; links that leave the root are skipped; files and

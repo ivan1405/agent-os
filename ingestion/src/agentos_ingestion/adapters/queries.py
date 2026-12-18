@@ -23,7 +23,7 @@ from agentos_ingestion.adapters.tables import (
 )
 from agentos_ingestion.domain import identity
 from agentos_ingestion.domain.diagnostics import DETAILS, ERRORS
-from agentos_ingestion.domain.tokens import REQUIRED_CATEGORIES
+from agentos_ingestion.domain.tokens import CATEGORIES
 
 
 class ConflictError(Exception):
@@ -689,7 +689,7 @@ def usage_view(row: Row[Any]) -> dict[str, Any]:
         "model": row.model,
         "invocation_id": row.invocation_id,
         "tokens": tokens,
-        "missing_categories": [name for name in REQUIRED_CATEGORIES if tokens[name] is None],
+        "missing_categories": [name for name in CATEGORIES if tokens[name] is None],
         "confirmed": row.confirmed,
         "reconciliation": row.reconciliation,
         "pricing": {

@@ -168,7 +168,7 @@ async def test_usage_export_pages_with_stable_cursors_inside_a_snapshot(api: Api
     assert {i["source"]["kind"] for i in second["items"]} == {"claude_code"}
     unconfirmed = [i for i in body["items"] + second["items"] if not i["confirmed"]]
     assert [(i["invocation_id"], i["missing_categories"]) for i in unconfirmed] == [
-        ("msg_synthetic_a3", ["cache_read", "cache_write"])
+        ("msg_synthetic_a3", ["cache_read", "cache_write", "reasoning"])
     ]
     newer = (
         await api.client.get(
