@@ -277,8 +277,43 @@ def model_cost(admin: Client, run: str) -> Decimal | None:
 
 
 def backfill(admin: Client, mode: str) -> dict[str, Any]:
-    body: dict[str, Any] = expect(
+    """Backfill USAGE_WINDOW and wait until the worker has finished it."""
+    queued = expect(
         admin.call("finops", "request_backfill", json={**USAGE_WINDOW, "mode": mode}), 202
+    )
+
+    def finished() -> dict[str, Any] | None:
+        body: dict[str, Any] = expect(
+            admin.call("finops", "get_backfill", path={"backfill_id": queued["id"]}), 200
+        )
+        return None if body["status"] in ("queued", "running") else body
+
+    return eventually(finished)
+
+
+def cost_lines(admin: Client, run: str) -> list[dict[str, Any]]:
+    """FinOps cost lines of this run's priced model in USAGE_WINDOW, whatever their basis."""
+    params = {**USAGE_WINDOW, "provider": "synthetic", "model": priced_model(run)}
+    lines: list[dict[str, Any]] = expect(
+        admin.call("finops", "list_cost_lines", params=params), 200
+    )["items"]
+    return lines
+
+
+def reprice(admin: Client, run: str) -> dict[str, Any]:
+    """Reprice this run's priced model in USAGE_WINDOW (synchronous, audited)."""
+    body: dict[str, Any] = expect(
+        admin.call(
+            "finops",
+            "run_repricing",
+            json={
+                **USAGE_WINDOW,
+                "provider": "synthetic",
+                "model": priced_model(run),
+                "reason": "Synthetic price version added after the usage arrived",
+            },
+        ),
+        201,
     )
     return body
 
