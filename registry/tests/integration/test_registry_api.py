@@ -627,3 +627,24 @@ async def test_launch_check_returns_the_version_endpoint(
         "protocol_binding": None,
         "protocol_version": None,
     }
+
+    bare = await register(registry, grace, name="Late Endpoint", endpoint_url=None, protocol=None)
+    response = await registry.post(
+        f"{API}/agents/{bare['id']}/versions", json={"external_version": "1.0.0"}, headers=grace
+    )
+    assert response.status_code == 201, response.text
+    assert response.json()["snapshot"]["endpoint"] is None
+    etag = (await registry.get(f"{API}/agents/{bare['id']}", headers=grace)).headers["etag"]
+    patched = await registry.patch(
+        f"{API}/agents/{bare['id']}",
+        json={"endpoint_url": "https://agents.example.com/late", "protocol": "a2a"},
+        headers={**grace, "If-Match": etag},
+    )
+    assert patched.status_code == 200, patched.text
+    decision = await launch_check(registry, as_service, bare["id"], ALAN, NORTHWIND, "viewer")
+    assert decision["endpoint"] == {
+        "url": "https://agents.example.com/late",
+        "protocol": "a2a",
+        "protocol_binding": None,
+        "protocol_version": None,
+    }
