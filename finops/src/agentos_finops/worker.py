@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from agentos_finops.adapters.exports import HttpUsageExport
 from agentos_finops.adapters.licensing import EntitlementGate
+from agentos_finops.adapters.list_prices import bundled_list_prices
 from agentos_finops.adapters.tables import backfills, consumer_heartbeats
 from agentos_finops.application.backfill import BackfillRunner
 from agentos_finops.application.ingest import (
@@ -28,6 +29,7 @@ from agentos_finops.application.ingest import (
     LicenseConsumer,
     UsageConsumer,
 )
+from agentos_finops.application.list_prices import ListPricer
 from agentos_finops.main import create_engine
 from agentos_finops.settings import MODULE_ID, Settings
 
@@ -65,6 +67,19 @@ async def backfill_loop(runner: BackfillRunner, stop: asyncio.Event) -> None:
             _log.error("backfill runner failed", exc_info=True)
         try:
             await asyncio.wait_for(stop.wait(), timeout=2)
+        except TimeoutError:
+            pass
+
+
+async def list_price_loop(pricer: ListPricer, stop: asyncio.Event) -> None:
+    while not stop.is_set():
+        try:
+            if changed := await pricer.run_once():
+                _log.info("list prices applied", extra={"fields": {"lines": changed}})
+        except Exception:
+            _log.error("list pricing failed", exc_info=True)
+        try:
+            await asyncio.wait_for(stop.wait(), timeout=30)
         except TimeoutError:
             pass
 
@@ -113,6 +128,7 @@ async def run_worker(settings: Settings) -> None:
         attributions = AttributionConsumer(engine, gate)
         licenses = LicenseConsumer(engine)
         runner = BackfillRunner(engine, gate, sources)
+        pricer = ListPricer(engine, gate, bundled_list_prices()) if settings.list_prices else None
         broker = await connect_broker(settings, stop)
         if broker is None:
             return
@@ -140,6 +156,7 @@ async def run_worker(settings: Settings) -> None:
                 broker.consume(LICENSE_REF, on_license, stop=stop),
                 backfill_loop(runner, stop),
                 heartbeat(engine, broker, stop),
+                *([list_price_loop(pricer, stop)] if pricer else []),
             )
         finally:
             await broker.close()
