@@ -18,11 +18,20 @@ class Settings:
     nats_url: str
     log_level: str = "INFO"
     expiry_interval_seconds: float = 30.0
+    dev_licenses: str = "none"
+    dev_accounts_path: Path = Path("/app/dev-accounts.json")
+
+    @property
+    def development(self) -> bool:
+        return self.env == "development"
 
     @classmethod
     def from_env(cls, environ: Mapping[str, str] | None = None) -> "Settings":
         env = os.environ if environ is None else environ
         secrets_dir = Path(env.get("AGENTOS_SECRETS_DIR", "/run/agentos"))
+        dev_licenses = env.get("AGENTOS_DEV_LICENSES", "none")
+        if dev_licenses not in ("all", "none"):
+            raise ValueError("AGENTOS_DEV_LICENSES must be 'all' or 'none'")
         return cls(
             env=env.get("AGENTOS_ENV", "production"),
             secrets_dir=secrets_dir,
@@ -33,6 +42,8 @@ class Settings:
             nats_url=env.get("AGENTOS_NATS_URL", "nats://nats:4222"),
             log_level=env.get("AGENTOS_LOG_LEVEL", "INFO"),
             expiry_interval_seconds=float(env.get("AGENTOS_LICENSE_EXPIRY_INTERVAL", "30")),
+            dev_licenses=dev_licenses,
+            dev_accounts_path=Path(env.get("AGENTOS_DEV_ACCOUNTS", "/app/dev-accounts.json")),
         )
 
     def broker_password(self) -> str:

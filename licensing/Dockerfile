@@ -18,8 +18,10 @@ COPY --from=build /app/.venv /app/.venv
 COPY licensing/module.yaml licensing/alembic.ini /app/
 COPY licensing/migrations /app/migrations
 COPY contracts/modules/catalog.json /app/catalog.json
+COPY contracts/auth/dev-accounts.json /app/dev-accounts.json
 ENV PATH=/app/.venv/bin:$PATH PYTHONUNBUFFERED=1 \
-    AGENTOS_MANIFEST=/app/module.yaml AGENTOS_CATALOG=/app/catalog.json
+    AGENTOS_MANIFEST=/app/module.yaml AGENTOS_CATALOG=/app/catalog.json \
+    AGENTOS_DEV_ACCOUNTS=/app/dev-accounts.json
 WORKDIR /app
 USER 10001:10001
 EXPOSE 8000
