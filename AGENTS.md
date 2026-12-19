@@ -175,3 +175,7 @@ Claude, Microsoft 365 Copilot and MCP clients. The product brief is
   (`feat(registry): ...`), and keep PR descriptions short: what changed,
   contract requests, how it was verified, known gaps.
 - Do not deploy, publish to external stores, buy anything or merge to `main`.
+- Pull requests run only the CI jobs their changed paths affect (rules and
+  tests in [`infrastructure/ci`](infrastructure/ci/README.md)); pushes to
+  `main` and `integration` run everything. `CI result` is the one check to
+  require.
