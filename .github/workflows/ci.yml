@@ -4,11 +4,44 @@ on:
   pull_request:
   push:
     branches: [main, integration]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+# A new push to a pull request cancels its previous run; pushes to branches always finish.
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('ci-pr-{0}', github.event.pull_request.number) || format('ci-{0}', github.run_id) }}
+  cancel-in-progress: true
+
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      python: ${{ steps.select.outputs.python }}
+      system: ${{ steps.select.outputs.system }}
+      compose: ${{ steps.select.outputs.compose }}
+      frontend: ${{ steps.select.outputs.frontend }}
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          fetch-depth: 2
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+      - name: Select the jobs this change needs
+        id: select
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+        # Pull requests check out the merge commit, whose first parent is the base branch, so the
+        # diff is exactly what merging would change. Pushes and manual runs run everything.
+        run: |
+          affected=(uv run --frozen --no-dev --project infrastructure/ci agentos-ci affected)
+          if [ "$EVENT" = pull_request ] && git rev-parse --verify --quiet HEAD^2 > /dev/null; then
+            git diff --name-only --no-renames HEAD^1 HEAD | "${affected[@]}"
+          else
+            "${affected[@]}" --all
+          fi
+
   contracts:
     runs-on: ubuntu-latest
     steps:
@@ -20,25 +53,14 @@ jobs:
         if: github.event_name == 'push'
         run: uv run infrastructure/scripts/catalog.py --check-catalog
 
-  discover:
-    runs-on: ubuntu-latest
-    outputs:
-      projects: ${{ steps.list.outputs.projects }}
-    steps:
-      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
-      - id: list
-        run: |
-          projects=$(ls -d */pyproject.toml packages/*/pyproject.toml infrastructure/*/pyproject.toml 2>/dev/null \
-            | xargs -n1 dirname | jq -R . | jq -cs .)
-          echo "projects=$projects" >> "$GITHUB_OUTPUT"
-
   python:
-    needs: discover
+    needs: changes
+    if: needs.changes.outputs.python != '[]'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        project: ${{ fromJSON(needs.discover.outputs.projects) }}
+        project: ${{ fromJSON(needs.changes.outputs.python) }}
     services:
       postgres:
         image: postgres:17-alpine
@@ -59,9 +81,39 @@ jobs:
       - run: uv run ruff format --check .
       - run: uv run ruff check .
       - run: uv run mypy src
-      - run: uv run pytest -q
+      # The system test project's stack suites run in the system job.
+      - run: uv run pytest -q ${{ matrix.project == 'tests' && 'contracts e2e' || '' }}
+
+  system:
+    needs: changes
+    if: needs.changes.outputs.system != '[]'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: ${{ fromJSON(needs.changes.outputs.system) }}
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 2s --health-retries 30
+    env:
+      AGENTOS_TEST_DATABASE_URL: postgresql+psycopg://postgres:test@127.0.0.1:5432/postgres
+    defaults:
+      run:
+        working-directory: tests
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+      - run: uv sync --frozen
+      - run: uv run pytest -q --durations=10 ${{ matrix.suite }}
 
   compose:
+    needs: changes
+    if: needs.changes.outputs.compose == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
@@ -79,6 +131,8 @@ jobs:
         run: docker compose --profile "*" down -v
 
   frontend:
+    needs: changes
+    if: needs.changes.outputs.frontend == 'true'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -94,5 +148,29 @@ jobs:
       - name: Contracts, types, lint and unit tests
         run: npm run check
       - run: npm run build
-      - run: npx playwright install --with-deps chromium
+      - id: playwright
+        run: echo "version=$(node -p 'require("@playwright/test/package.json").version')" >> "$GITHUB_OUTPUT"
+      - id: browsers
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}
+      - if: steps.browsers.outputs.cache-hit != 'true'
+        run: npx playwright install --with-deps chromium
+      - if: steps.browsers.outputs.cache-hit == 'true'
+        run: npx playwright install-deps chromium
       - run: npm run e2e
+
+  # The one check branch protection needs: it fails if any selected job failed or was cancelled.
+  result:
+    name: CI result
+    if: always()
+    needs: [changes, contracts, python, system, compose, frontend]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every selected job passed
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$NEEDS"
+          jq -e 'all(.[]; .result == "success" or .result == "skipped")' <<< "$NEEDS" > /dev/null

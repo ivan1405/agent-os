@@ -1,0 +1,35 @@
+[project]
+name = "agentos-ci"
+version = "0.1.0"
+description = "Selects the CI jobs a change needs: affected Python projects, system suites, Compose boot and frontend."
+requires-python = ">=3.13"
+dependencies = []
+
+[project.scripts]
+agentos-ci = "agentos_ci.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.13,<0.14"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "mypy>=1.13",
+    "pytest>=8.3",
+    "ruff>=0.8",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "S", "ASYNC", "RUF"]
+ignore = ["S101", "E501", "B008"]
+
+[tool.mypy]
+strict = true
+python_version = "3.13"
+
+[tool.pytest.ini_options]
+addopts = ["--import-mode=importlib"]
