@@ -8,8 +8,28 @@ distribute them to ChatGPT, Claude, Microsoft 365 Copilot and any MCP client.
 It runs locally with Docker Compose as independently deployable Python
 services (FastAPI, `uv`), PostgreSQL, NATS JetStream and a React frontend.
 
-> Status: early development on the `integration` branch. See
+> Status: first iteration. Progress and known gaps are in
 > [`docs/implementation-tracker.md`](docs/implementation-tracker.md).
+
+## Run locally
+
+You need Docker with Compose 2.30 or later.
+
+```bash
+make up PROFILES="*"   # creates .env from .env.example, then builds and starts every module
+```
+
+Open http://127.0.0.1:8080 and sign in as `ada@northwind.example` (Northwind
+admin) or `operator@agentos.example` (platform operator). Every development
+account in [`contracts/auth/dev-accounts.json`](contracts/auth/dev-accounts.json)
+uses the password `agentos-dev`.
+
+With `AGENTOS_ENV=development` (the `.env.example` default), licensing grants
+every module to the development tenants at startup. It only adds missing
+grants, so a licence you suspend or revoke stays that way. Set
+`AGENTOS_DEV_LICENSES=none` in `.env` to start unlicensed and grant modules
+yourself under **Modules & licenses**. `make down` stops the stack;
+`make reset` also deletes its data and generated secrets.
 
 ## Repository map
 

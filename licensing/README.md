@@ -25,6 +25,11 @@ asks before a licensed action. HTTP contract:
   `UPDATE`, `DELETE` and `TRUNCATE` by a trigger) and a `license.changed.v1`
   event to the transactional outbox in the same transaction; the relay in the
   API process publishes it to JetStream.
+- Development default: when `AGENTOS_ENV=development` and `AGENTOS_DEV_LICENSES=all`,
+  `agentos-licensing migrate` grants every licensable module to every tenant in
+  `contracts/auth/dev-accounts.json` (actor `system:dev-licenses`). It only creates
+  missing grants, so a grant an operator suspended or revoked stays that way on the
+  next start. Outside development it never runs.
 - Operators (`op: true`) manage plans and grants and read the audit. Tenant
   admins read their own tenant's licenses at `GET /api/v1/licensing/tenant`;
   the tenant always comes from the verified token.
@@ -45,6 +50,8 @@ asks before a licensed action. HTTP contract:
 | `AGENTOS_NATS_URL` | `nats://nats:4222` |
 | `AGENTOS_CATALOG` | `/app/catalog.json` |
 | `AGENTOS_LICENSE_EXPIRY_INTERVAL` | `30` |
+| `AGENTOS_DEV_LICENSES` | `none` (`all` in Compose; only used when `AGENTOS_ENV=development`) |
+| `AGENTOS_DEV_ACCOUNTS` | `/app/dev-accounts.json` |
 
 ## Commands
 

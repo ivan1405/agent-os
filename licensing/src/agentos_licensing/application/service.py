@@ -264,6 +264,36 @@ class LicensingService:
             await self._record(tx, actor, "granted", grant, None, now)
         return grant
 
+    async def grant_missing(
+        self, actor: str, tenant_ids: Sequence[UUID], reason: str
+    ) -> list[Grant]:
+        """Grant every licensable module each tenant has no grant for yet. Existing grants,
+        including suspended and revoked ones, stay as they are."""
+        now = self._clock()
+        created: list[Grant] = []
+        async with self._store.transaction() as tx:
+            for tenant_id in tenant_ids:
+                for entitlement in self._catalog.entitlements:
+                    grant = Grant(
+                        id=uuid4(),
+                        tenant_id=tenant_id,
+                        entitlement=entitlement,
+                        plan_id=None,
+                        status="active",
+                        valid_from=None,
+                        valid_until=None,
+                        limits={},
+                        reason=reason,
+                        created_at=now,
+                        updated_at=now,
+                        created_by=actor,
+                        updated_by=actor,
+                    )
+                    if await tx.insert_grant(grant):
+                        await self._record(tx, actor, "granted", grant, None, now)
+                        created.append(grant)
+        return created
+
     async def update_grant(self, actor: str, grant_id: UUID, changes: GrantChanges) -> Grant:
         now = self._clock()
         async with self._store.transaction() as tx:

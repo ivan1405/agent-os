@@ -81,7 +81,11 @@ class ComposeProject:
             unique_project_name(suite),
             root=root,
             files=files,
-            env={"AGENTOS_HTTP_PORT": http_port, "AGENTOS_ENV": "development"},
+            env={
+                "AGENTOS_HTTP_PORT": http_port,
+                "AGENTOS_ENV": "development",
+                "AGENTOS_DEV_LICENSES": "none",
+            },
         )
 
     @property
