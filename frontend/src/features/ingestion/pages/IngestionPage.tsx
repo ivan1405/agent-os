@@ -96,10 +96,11 @@ export function IngestionPage() {
       />
       {roots && !roots.some((r) => !r.fixtures) ? (
         <InlineNotice tone="warn">
-          No session folders from this machine are connected
-          {roots.length ? ", so only the built-in sample sessions are imported" : ""}. Start Agent
-          OS with <code>make up</code>: it connects <code>~/.claude/projects</code>,{" "}
-          <code>~/.codex/sessions</code> and <code>~/.copilot/session-state</code> when they exist.
+          No session folders from this machine are connected to this tenant
+          {roots.length ? ", so only the built-in sample sessions are imported" : ""}.{" "}
+          <code>make up</code> connects <code>~/.claude/projects</code>,{" "}
+          <code>~/.codex/sessions</code> and <code>~/.copilot/session-state</code> when they exist,
+          to Northwind Labs unless <code>AGENTOS_SOURCE_TENANT</code> names another tenant.
         </InlineNotice>
       ) : null}
       <QueryView
