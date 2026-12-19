@@ -59,6 +59,7 @@ class Settings:
     roots: tuple[RootConfig, ...] = field(default_factory=tuple)
     limits: Limits = field(default_factory=Limits)
     poll_seconds: float = 5.0
+    source_poll_seconds: int = 60
 
     def database_url(self, password: str) -> str:
         from sqlalchemy.engine import URL
@@ -119,6 +120,35 @@ def parse_roots(raw: str) -> tuple[RootConfig, ...]:
     return tuple(roots)
 
 
+# One read-only mount per tool, set by the overlays in ingestion/sources/.
+TOOL_ROOTS: tuple[tuple[str, ToolKind, str], ...] = (
+    ("AGENTOS_INGESTION_CLAUDE_CODE_ROOT", "claude_code", "claude-code"),
+    ("AGENTOS_INGESTION_CODEX_ROOT", "codex", "codex"),
+)
+
+
+def tool_roots(env: dict[str, str]) -> tuple[RootConfig, ...]:
+    """Roots from the per-tool variables, approved for AGENTOS_INGESTION_SOURCE_TENANTS."""
+    configured = [(kind, name, env[key]) for key, kind, name in TOOL_ROOTS if env.get(key)]
+    if not configured:
+        return ()
+    raw_tenants = [
+        value.strip() for value in env.get("AGENTOS_INGESTION_SOURCE_TENANTS", "").split(",")
+    ]
+    if not any(raw_tenants):
+        raise ConfigError("AGENTOS_INGESTION_SOURCE_TENANTS is required for real session roots")
+    try:
+        tenants = frozenset(UUID(value) for value in raw_tenants if value)
+    except ValueError as exc:
+        raise ConfigError("AGENTOS_INGESTION_SOURCE_TENANTS must be UUIDs") from exc
+    roots: list[RootConfig] = []
+    for kind, name, path in configured:
+        if not path.startswith("/"):
+            raise ConfigError(f"root {name}: path must be absolute")
+        roots.append(RootConfig(name, kind, Path(path), tenants, False))
+    return tuple(roots)
+
+
 def _int(env: dict[str, str], key: str, default: int) -> int:
     value = env.get(key)
     return default if value in (None, "") else int(value)
@@ -127,7 +157,10 @@ def _int(env: dict[str, str], key: str, default: int) -> int:
 def load_settings(environ: dict[str, str] | None = None) -> Settings:
     env = dict(os.environ if environ is None else environ)
     fixtures_path = Path(env.get("AGENTOS_INGESTION_FIXTURES_DIR", str(_MODULE_ROOT / "fixtures")))
-    roots = parse_roots(env.get("AGENTOS_INGESTION_ROOTS", ""))
+    roots = parse_roots(env.get("AGENTOS_INGESTION_ROOTS", "")) + tool_roots(env)
+    names = [root.name for root in roots]
+    if len(set(names)) != len(names):
+        raise ConfigError("root names must be unique")
     if env.get("AGENTOS_INGESTION_FIXTURES", "on") != "off":
         roots = fixture_roots(fixtures_path) + roots
     defaults = Limits()
@@ -164,4 +197,5 @@ def load_settings(environ: dict[str, str] | None = None) -> Settings:
         roots=roots,
         limits=limits,
         poll_seconds=float(env.get("AGENTOS_INGESTION_POLL_SECONDS", "5")),
+        source_poll_seconds=_int(env, "AGENTOS_INGESTION_SOURCE_POLL_SECONDS", 60),
     )

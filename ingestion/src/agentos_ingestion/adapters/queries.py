@@ -21,6 +21,7 @@ from agentos_ingestion.adapters.tables import (
     sources,
     usage_records,
 )
+from agentos_ingestion.config import RootConfig
 from agentos_ingestion.domain import identity
 from agentos_ingestion.domain.diagnostics import DETAILS, ERRORS
 from agentos_ingestion.domain.tokens import CATEGORIES
@@ -384,6 +385,44 @@ async def claim_next_run(conn: AsyncConnection, lease_seconds: int) -> Row[Any] 
             .returning(import_runs)
         )
     ).one()
+
+
+ROOT_SOURCE_CREATOR = "system:ingestion"
+
+
+async def ensure_root_sources(
+    conn: AsyncConnection, roots: Sequence[RootConfig], poll_interval_seconds: int
+) -> int:
+    """Give every tenant an operator approved a real root for an enabled, polling source on
+    it, unless the tenant already has a source on that root. Returns the number created."""
+    created = 0
+    for root in roots:
+        if root.fixtures or root.tenants is None:
+            continue
+        for tenant_id in sorted(root.tenants):
+            existing = await conn.scalar(
+                select(sources.c.id)
+                .where(sources.c.tenant_id == tenant_id, sources.c.root == root.name)
+                .limit(1)
+            )
+            if existing is not None:
+                continue
+            try:
+                await create_source(
+                    conn,
+                    tenant_id,
+                    name=root.name,
+                    kind=root.kind,
+                    root=root.name,
+                    simulated=False,
+                    enabled=True,
+                    poll_interval_seconds=poll_interval_seconds,
+                    created_by=ROOT_SOURCE_CREATOR,
+                )
+            except ConflictError:
+                continue
+            created += 1
+    return created
 
 
 async def queue_due_polls(conn: AsyncConnection) -> int:

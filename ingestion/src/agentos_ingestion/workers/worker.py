@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+from collections.abc import Sequence
 from typing import Protocol
 from uuid import UUID
 
@@ -12,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from agentos_ingestion.adapters import queries
 from agentos_ingestion.adapters.tables import import_runs
 from agentos_ingestion.application.importer import Importer, RunReport
+from agentos_ingestion.config import RootConfig
 
 _log = logging.getLogger("agentos.ingestion.worker")
 ENTITLEMENT = "ingestion"
@@ -30,8 +32,13 @@ class Worker:
         *,
         poll_seconds: float = 5.0,
         lease_seconds: int = 300,
+        roots: Sequence[RootConfig] = (),
+        source_poll_seconds: int = 60,
     ) -> None:
         self._engine = engine
+        self._roots = tuple(roots)
+        self._source_poll = source_poll_seconds
+        self._sources_ensured = False
         self._importer = importer
         self._entitlements = entitlements
         self._poll = poll_seconds
@@ -40,7 +47,14 @@ class Worker:
     async def run_once(self) -> UUID | None:
         """Process at most one import run. Returns its id, or None when nothing was queued."""
         async with self._engine.begin() as conn:
+            if not self._sources_ensured:
+                created = await queries.ensure_root_sources(conn, self._roots, self._source_poll)
+                if created:
+                    _log.info(
+                        "sources created for approved roots", extra={"fields": {"created": created}}
+                    )
             await queries.queue_due_polls(conn)
+        self._sources_ensured = True
         async with self._engine.begin() as conn:
             run = await queries.claim_next_run(conn, self._lease)
         if run is None:

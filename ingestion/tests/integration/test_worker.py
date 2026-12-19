@@ -3,11 +3,12 @@
 import pytest
 from agentos_messaging import JetStreamBroker
 from agentos_messaging.outbox import OutboxRelay
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from agentos_ingestion.adapters import queries
 from agentos_ingestion.adapters.tables import event_outbox
-from agentos_ingestion.config import Limits, load_settings
+from agentos_ingestion.config import Limits, RootConfig, load_settings
 from agentos_ingestion.workers.worker import Worker
 
 from .conftest import BROKER_PASSWORD, create_stream, stream_subjects
@@ -88,3 +89,66 @@ async def test_outbox_relay_publishes_each_event_once_to_jetstream(
         "events.session.imported.v1": 3,
     }
     await broker.close()
+
+
+REAL_CLAUDE = RootConfig(
+    "claude-code", "claude_code", MODULE / "fixtures" / "claude_code", frozenset({NORTHWIND})
+)
+
+
+async def test_an_approved_root_gets_a_polling_source_that_imports_without_setup(
+    engine: AsyncEngine,
+) -> None:
+    assert (
+        await make_worker(
+            engine, {REAL_CLAUDE.name: REAL_CLAUDE}, sources_for=(REAL_CLAUDE,)
+        ).run_once()
+        is not None
+    )
+
+    async with engine.connect() as conn:
+        rows = (
+            await conn.execute(
+                text(
+                    "SELECT tenant_id, name, kind, root, simulated, enabled,"
+                    " poll_interval_seconds, created_by FROM sources"
+                )
+            )
+        ).all()
+    assert [tuple(row) for row in rows] == [
+        (
+            NORTHWIND,
+            "claude-code",
+            "claude_code",
+            "claude-code",
+            False,
+            True,
+            60,
+            "system:ingestion",
+        )
+    ]
+    assert await scalar(engine, "SELECT mode || ':' || status FROM import_runs") == "poll:succeeded"
+    assert await scalar(engine, "SELECT count(*) FROM sessions") == 2
+
+    restarted = make_worker(engine, {REAL_CLAUDE.name: REAL_CLAUDE}, sources_for=(REAL_CLAUDE,))
+    assert await restarted.run_once() is None
+    assert await scalar(engine, "SELECT count(*) FROM sources") == 1
+
+
+async def test_a_tenant_already_reading_the_root_gets_no_second_source(
+    engine: AsyncEngine,
+) -> None:
+    async with engine.begin() as conn:
+        await queries.create_source(
+            conn, NORTHWIND, name="My Claude Code", kind="claude_code", root="claude-code",
+            simulated=False, enabled=True, poll_interval_seconds=None, created_by="test",
+        )  # fmt: skip
+
+    assert (
+        await make_worker(
+            engine, {REAL_CLAUDE.name: REAL_CLAUDE}, sources_for=(REAL_CLAUDE,)
+        ).run_once()
+        is None
+    )
+
+    assert await scalar(engine, "SELECT string_agg(name, ',') FROM sources") == "My Claude Code"

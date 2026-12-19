@@ -152,11 +152,18 @@ def make_worker(
     limits: Limits | None = None,
     entitlements: Any = None,
     clock: Callable[[], float] = time.time,
+    sources_for: tuple[RootConfig, ...] = (),
 ) -> Worker:
     importer = Importer(
         engine, roots, limits or Limits(settle_seconds=0), clock=clock, home="/nonexistent-home"
     )
-    return Worker(engine, importer, entitlements or AllowAll(), poll_seconds=0.05)
+    return Worker(
+        engine,
+        importer,
+        entitlements or AllowAll(),
+        poll_seconds=0.05,
+        roots=sources_for,
+    )
 
 
 async def scalar(engine: AsyncEngine, sql: str, **params: Any) -> Any:
