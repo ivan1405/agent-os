@@ -21,18 +21,25 @@ make up PROFILES="*"   # creates .env from .env.example, then builds and starts 
 
 Open http://127.0.0.1:8080 and sign in with your git email (`git config user.email`)
 and the password `agentos-dev`: in development, `make up` creates that account as an
-admin of the tenant your sessions are imported into, Northwind Labs unless
+admin of your own tenant, Local, which your sessions are imported into unless
 `AGENTOS_SOURCE_TENANT` names another (set `AGENTOS_DEV_USER_EMAIL` and
-`AGENTOS_DEV_USER_NAME` in `.env` to use others). The synthetic accounts in
+`AGENTOS_DEV_USER_NAME` in `.env` to use others).
+
+The stack holds only your own data. `AGENTOS_SAMPLE_DATA=on` in `.env` adds the
+synthetic data the test suites use: the accounts in
 [`contracts/auth/dev-accounts.json`](contracts/auth/dev-accounts.json), such as
-`ada@northwind.example` (Northwind admin) or `operator@agentos.example` (platform
-operator), use the same password.
+`ada@northwind.example` (Northwind admin, same password), sample sessions, and
+Studio's simulated `local` provider and `catalog.search` tool. Without it, Studio
+offers the live providers only (see [`model-gateway`](model-gateway/README.md) for
+their keys). Run `make reset` once to drop synthetic data a stack seeded earlier.
 
 With `AGENTOS_ENV=development` (the `.env.example` default), licensing grants
 every module to the development tenants at startup. It only adds missing
 grants, so a licence you suspend or revoke stays that way. Set
 `AGENTOS_DEV_LICENSES=none` in `.env` to start unlicensed and grant modules
-yourself under **Modules & licenses**. `make down` stops the stack;
+yourself under **Modules & licenses**, signed in as the synthetic platform operator
+`operator@agentos.example` (needs `AGENTOS_SAMPLE_DATA=on`). `make down` stops the
+stack;
 `make reset` also deletes its data and generated secrets.
 
 ### Your Claude Code, Codex and Copilot CLI sessions
@@ -47,10 +54,8 @@ and connects the ones that exist, read-only:
 | Copilot CLI | `~/.copilot/session-state` |
 
 Nothing else in your home directory is mounted. Each folder becomes a source of
-Northwind Labs (set `AGENTOS_SOURCE_TENANT` for another tenant) that imports at
-once and then every minute. The stack shows no sample sessions: set
-`AGENTOS_INGESTION_FIXTURES=on` in `.env` to also offer the built-in synthetic
-ones. Run `make reset` once to drop samples imported earlier.
+your Local tenant (set `AGENTOS_SOURCE_TENANT` for another tenant) that imports at
+once and then every minute.
 
 Progress is under **Ingestion**; each tool is listed under **Registry →
 Discovered on this machine**, and sessions and tokens appear under **Sessions**

@@ -57,6 +57,7 @@ async def _seed(settings: Any) -> None:
             settings.dev_accounts_path,
             Passwords(),
             env=settings.env,
+            samples=settings.sample_data,
             developer=developer,
         )
     finally:

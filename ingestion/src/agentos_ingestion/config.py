@@ -162,10 +162,14 @@ def load_settings(environ: dict[str, str] | None = None) -> Settings:
     names = [root.name for root in roots]
     if len(set(names)) != len(names):
         raise ConfigError("root names must be unique")
-    fixtures = env.get("AGENTOS_INGESTION_FIXTURES") or "off"
+    samples = env.get("AGENTOS_SAMPLE_DATA") or "off"
+    if samples not in ("on", "off"):
+        raise ConfigError("AGENTOS_SAMPLE_DATA must be on or off")
+    fixtures = env.get("AGENTOS_INGESTION_FIXTURES") or samples
     if fixtures not in ("on", "off", "auto"):
         raise ConfigError("AGENTOS_INGESTION_FIXTURES must be on, off or auto")
-    # The synthetic samples are opt-in; auto offers them only while no real folder is connected.
+    # The synthetic samples follow AGENTOS_SAMPLE_DATA (off by default); auto offers them only
+    # while no real folder is connected.
     if fixtures == "on" or (fixtures == "auto" and not roots):
         roots = fixture_roots(fixtures_path) + roots
     defaults = Limits()

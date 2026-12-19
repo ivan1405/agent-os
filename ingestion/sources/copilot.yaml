@@ -1,12 +1,12 @@
 # Your real GitHub Copilot CLI sessions, mounted read-only. `make up` adds this file when
 # AGENTOS_COPILOT_SESSIONS is set, in .env or the shell, to the absolute path of
 # ~/.copilot/session-state. Nothing else on the host is mounted. The sessions belong to
-# AGENTOS_SOURCE_TENANT (default: the Northwind Labs development tenant; comma-separate
+# AGENTOS_SOURCE_TENANT (default: your Local development tenant; comma-separate
 # several tenants).
 x-source: &source
   environment:
     AGENTOS_INGESTION_COPILOT_ROOT: /sources/copilot
-    AGENTOS_INGESTION_SOURCE_TENANTS: ${AGENTOS_SOURCE_TENANT:-0b7d1c3e-5a40-4c5e-9a43-1f0a7c2e9b01}
+    AGENTOS_INGESTION_SOURCE_TENANTS: ${AGENTOS_SOURCE_TENANT:-9e4c2a1f-7b3d-4f8e-a6c5-3d2b1e0f4a77}
   volumes:
     - type: bind
       source: ${AGENTOS_COPILOT_SESSIONS:?set AGENTOS_COPILOT_SESSIONS to the absolute path of ~/.copilot/session-state}

@@ -2,7 +2,7 @@ import type { Role } from "@/lib/auth/types";
 
 /**
  * Synthetic development accounts from contracts/auth/dev-accounts.json (a test asserts they stay
- * in sync). Used by the sign-in helper in `vite` dev and by the mock API; never by production code.
+ * in sync). Used only by the mock API and the tests; never by the app.
  */
 export interface DevUser {
   id: string;

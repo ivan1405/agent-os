@@ -19,6 +19,7 @@ class Settings:
     dev_user_email: str = ""
     dev_user_name: str = ""
     dev_user_tenants: tuple[UUID, ...] = ()
+    sample_data: bool = False
     access_ttl_seconds: int = 15 * 60
     session_ttl_seconds: int = 8 * 60 * 60
     service_token_ttl_seconds: int = 5 * 60
@@ -37,6 +38,9 @@ class Settings:
     def from_env(cls, environ: Mapping[str, str] | None = None) -> "Settings":
         env = os.environ if environ is None else environ
         secrets_dir = Path(env.get("AGENTOS_SECRETS_DIR", "/run/agentos"))
+        sample_data = env.get("AGENTOS_SAMPLE_DATA") or "off"
+        if sample_data not in ("on", "off"):
+            raise ValueError("AGENTOS_SAMPLE_DATA must be on or off")
         return cls(
             env=env.get("AGENTOS_ENV", "production"),
             secrets_dir=secrets_dir,
@@ -51,6 +55,7 @@ class Settings:
                 for value in env.get("AGENTOS_DEV_USER_TENANTS", "").split(",")
                 if value.strip()
             ),
+            sample_data=sample_data == "on",
         )
 
 

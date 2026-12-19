@@ -12,7 +12,12 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 from agentos_identity.adapters.migrations import downgrade, upgrade
 from agentos_identity.adapters.passwords import Passwords
-from agentos_identity.adapters.seed import Developer, SeedRefusedError, seed_dev_accounts
+from agentos_identity.adapters.seed import (
+    Developer,
+    SeedRefusedError,
+    SeedResult,
+    seed_dev_accounts,
+)
 from agentos_identity.adapters.store import IdentityStore
 from agentos_identity.adapters.tables import metadata
 from tests.conftest import DEV_ACCOUNTS
@@ -60,8 +65,9 @@ async def test_seed_is_idempotent_and_development_only(empty_database: URL, tmp_
     try:
         with pytest.raises(SeedRefusedError):
             await seed_dev_accounts(store, DEV_ACCOUNTS, Passwords(), env="production")
-        first = await seed_dev_accounts(store, DEV_ACCOUNTS, Passwords(), env="development")
-        second = await seed_dev_accounts(store, DEV_ACCOUNTS, Passwords(), env="development")
+        seed = seed_dev_accounts
+        first = await seed(store, DEV_ACCOUNTS, Passwords(), env="development", samples=True)
+        second = await seed(store, DEV_ACCOUNTS, Passwords(), env="development", samples=True)
         assert (first.tenants, first.users_created, first.memberships_created) == (2, 7, 7)
         assert (second.users_created, second.memberships_created) == (0, 0)
         async with store.transaction() as tx:
@@ -88,6 +94,7 @@ async def test_seed_makes_the_developer_an_admin_of_only_the_tenant_their_sessio
             DEV_ACCOUNTS,
             Passwords(),
             env="development",
+            samples=True,
             developer=Developer(" Sam.Rivera@Example.com ", "Sam Rivera"),
         )
         again = await seed_dev_accounts(
@@ -95,9 +102,10 @@ async def test_seed_makes_the_developer_an_admin_of_only_the_tenant_their_sessio
             DEV_ACCOUNTS,
             Passwords(),
             env="development",
+            samples=True,
             developer=Developer("sam.rivera@example.com", "Sam Rivera", (northwind,)),
         )
-        assert (first.users_created, first.memberships_created) == (8, 9)
+        assert (first.tenants, first.users_created, first.memberships_created) == (3, 8, 10)
         assert (again.users_created, again.memberships_created) == (0, 0)
         async with store.transaction() as tx:
             user = await tx.user_by_email("sam.rivera@example.com")
@@ -112,7 +120,12 @@ async def test_seed_makes_the_developer_an_admin_of_only_the_tenant_their_sessio
             assert [m.tenant_slug for m in await tx.memberships(maya.id)] == ["contoso"]
         with pytest.raises(ValueError):
             await seed_dev_accounts(
-                store, DEV_ACCOUNTS, Passwords(), env="development", developer=Developer("sam", "")
+                store,
+                DEV_ACCOUNTS,
+                Passwords(),
+                env="development",
+                samples=True,
+                developer=Developer("sam", ""),
             )
         with pytest.raises(ValueError):
             await seed_dev_accounts(
@@ -120,7 +133,46 @@ async def test_seed_makes_the_developer_an_admin_of_only_the_tenant_their_sessio
                 DEV_ACCOUNTS,
                 Passwords(),
                 env="development",
+                samples=True,
                 developer=Developer("sam@example.com", "Sam", (UUID(int=1),)),
+            )
+    finally:
+        await engine.dispose()
+
+
+async def test_without_samples_only_the_developer_and_their_local_tenant_are_seeded(
+    empty_database: URL,
+) -> None:
+    upgrade(empty_database, ALEMBIC_INI)
+    engine = create_async_engine(empty_database)
+    store = IdentityStore(engine)
+    sam = Developer("sam@example.com", "Sam")
+    try:
+        nothing = await seed_dev_accounts(store, DEV_ACCOUNTS, Passwords(), env="development")
+        assert nothing == SeedResult(tenants=0, users_created=0, memberships_created=0)
+        # A stack seeded with samples earlier: the developer leaves the synthetic tenants.
+        with_samples = await seed_dev_accounts(
+            store, DEV_ACCOUNTS, Passwords(), env="development", samples=True, developer=sam
+        )
+        without = await seed_dev_accounts(
+            store, DEV_ACCOUNTS, Passwords(), env="development", developer=sam
+        )
+        assert (with_samples.tenants, without.tenants, without.memberships_created) == (3, 1, 0)
+        async with store.transaction() as tx:
+            user = await tx.user_by_email("sam@example.com")
+            assert user is not None
+            assert [(m.tenant_slug, m.role) for m in await tx.memberships(user.id)] == [
+                ("local", "admin")
+            ]
+        with pytest.raises(ValueError, match="AGENTOS_SAMPLE_DATA"):
+            await seed_dev_accounts(
+                store,
+                DEV_ACCOUNTS,
+                Passwords(),
+                env="development",
+                developer=Developer(
+                    "sam@example.com", "Sam", (UUID("0b7d1c3e-5a40-4c5e-9a43-1f0a7c2e9b01"),)
+                ),
             )
     finally:
         await engine.dispose()

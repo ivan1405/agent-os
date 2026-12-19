@@ -56,7 +56,8 @@ removed with their volumes after the test unless `AGENTOS_TEST_KEEP_STACK=1`.
 Synthetic only: the development accounts in `contracts/auth/dev-accounts.json`, generated agent
 names, `*.example` / `*.invalid` hosts and synthetic token counts and prices (USD 2 and USD 8 per
 million input and output tokens, so 1,000 + 250 tokens cost exactly `0.004`). Never point these
-tests at real sessions, credentials or providers.
+tests at real sessions, credentials or providers. Their stacks run with `AGENTOS_SAMPLE_DATA=on`,
+which seeds those accounts and offers Studio's simulated `local` provider; `make up` has none of it.
 
 ## Writing tests
 

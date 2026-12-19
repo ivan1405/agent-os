@@ -13,9 +13,8 @@ npm run dev            # http://localhost:5173; /api and /mcp proxied to AGENTOS
 ```
 
 The dev server shows the real data of a running stack: start it first with `make up` at the
-repository root. Sign in with your own account or any from `contracts/auth/dev-accounts.json` (the
-sign-in page lists them in development). Append `?theme=a|b|c` to any URL to preview a design
-direction.
+repository root, then sign in with your git email and the password `agentos-dev`. Append
+`?theme=a|b|c` to any URL to preview a design direction.
 
 ## Themes
 

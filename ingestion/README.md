@@ -24,16 +24,16 @@ tenant-scoped export.
 ## Sources and safety
 
 - **Samples are opt-in:** two built-in roots, `fixtures-claude-code` and `fixtures-codex`,
-  hold the original synthetic files under [`fixtures/`](fixtures). They are hidden by default
-  (`AGENTOS_INGESTION_FIXTURES=off`); `on` offers them next to real roots and `auto` only
-  while no real root is configured. Every tenant may bind them; their usage is flagged
+  hold the original synthetic files under [`fixtures/`](fixtures). They are hidden unless
+  `AGENTOS_SAMPLE_DATA=on` (the test stacks); `AGENTOS_INGESTION_FIXTURES` overrides that
+  with `on`, `off` or `auto` (only while no real root is configured). Every tenant may bind them; their usage is flagged
   `simulated: true`, and `GET /api/v1/ingestion/tools` flags each source with `simulated`.
 - **Real data:** the operator mounts a tool's folder read-only and names the
   tenants it belongs to. `make up` adds the overlays in [`sources/`](sources/)
   (`claude-code.yaml`, `codex.yaml`, `copilot.yaml`) when `AGENTOS_CLAUDE_PROJECTS`, `AGENTOS_CODEX_SESSIONS` or `AGENTOS_COPILOT_SESSIONS`
   are set; they set `AGENTOS_INGESTION_CLAUDE_CODE_ROOT`, `AGENTOS_INGESTION_CODEX_ROOT` or
   `AGENTOS_INGESTION_COPILOT_ROOT` and `AGENTOS_INGESTION_SOURCE_TENANTS`
-  (`AGENTOS_SOURCE_TENANT`, default Northwind Labs). Other layouts can be listed in
+  (`AGENTOS_SOURCE_TENANT`, default your Local development tenant). Other layouts can be listed in
   `AGENTOS_INGESTION_ROOTS` (JSON: `name`, `kind`, absolute container `path`, optional
   `tenants` allow-list). Raw paths never appear in the API.
 - **Sources for approved roots:** when the worker starts, every tenant a real root is

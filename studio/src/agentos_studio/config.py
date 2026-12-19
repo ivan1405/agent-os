@@ -9,9 +9,11 @@ from sqlalchemy import URL
 MODULE_ID = "studio"
 ENTITLEMENT = "studio"
 PACKAGE_DIR = Path(__file__).resolve().parent
-# Runtime's built-in tool; the only tool a draft may approve until a tool catalog exists.
-DEFAULT_TOOLS = "catalog.search"
-DEFAULT_PROVIDERS = "local,openai,anthropic"
+LIVE_PROVIDERS = "openai,anthropic"
+# Sample data, offered only with AGENTOS_SAMPLE_DATA=on (the test stacks): the deterministic
+# `local` provider and runtime's synthetic `catalog.search` tool.
+SAMPLE_PROVIDERS = f"local,{LIVE_PROVIDERS}"
+SAMPLE_TOOLS = "catalog.search"
 
 
 def _names(value: str) -> tuple[str, ...]:
@@ -32,12 +34,16 @@ class Settings:
     database_user: str
     log_level: str
     manifest_path: Path
-    tools: tuple[str, ...] = _names(DEFAULT_TOOLS)
-    providers: tuple[str, ...] = _names(DEFAULT_PROVIDERS)
+    tools: tuple[str, ...] = ()
+    providers: tuple[str, ...] = _names(LIVE_PROVIDERS)
 
     @classmethod
     def from_env(cls, environ: Mapping[str, str] | None = None) -> "Settings":
         env = os.environ if environ is None else environ
+        sample_data = env.get("AGENTOS_SAMPLE_DATA") or "off"
+        if sample_data not in ("on", "off"):
+            raise ValueError("AGENTOS_SAMPLE_DATA must be on or off")
+        samples = sample_data == "on"
         return cls(
             env=env.get("AGENTOS_ENV", "development"),
             secrets_dir=Path(env.get("AGENTOS_SECRETS_DIR", "/run/agentos")),
@@ -53,8 +59,10 @@ class Settings:
             manifest_path=Path(
                 env.get("AGENTOS_MANIFEST", str(PACKAGE_DIR.parents[1] / "module.yaml"))
             ),
-            tools=_names(env.get("AGENTOS_STUDIO_TOOLS", DEFAULT_TOOLS)),
-            providers=_names(env.get("AGENTOS_STUDIO_PROVIDERS", DEFAULT_PROVIDERS)),
+            tools=_names(env.get("AGENTOS_STUDIO_TOOLS", SAMPLE_TOOLS if samples else "")),
+            providers=_names(
+                env.get("AGENTOS_STUDIO_PROVIDERS", SAMPLE_PROVIDERS if samples else LIVE_PROVIDERS)
+            ),
         )
 
     def database(self) -> URL | str:

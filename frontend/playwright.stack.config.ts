@@ -1,9 +1,9 @@
 import { defineConfig, devices } from "@playwright/test";
 
 /**
- * The brief's workflows through the UI against a running stack, signed in with the development
- * accounts. Journey 3 imports the built-in sample sessions, so start the stack with
- * `AGENTOS_INGESTION_FIXTURES=on make up PROFILES="*"`. Not part of `npm run e2e`, which uses mocks.
+ * The brief's workflows through the UI against a running stack. They use the synthetic development
+ * accounts, the simulated provider and the sample sessions, so start the stack with
+ * `AGENTOS_SAMPLE_DATA=on make up PROFILES="*"`. Not part of `npm run e2e`, which uses mocks.
  */
 export default defineConfig({
   testDir: "./e2e-stack",

@@ -70,6 +70,8 @@ release does not cache decisions.
 
 ## Development accounts
 
-[`dev-accounts.json`](dev-accounts.json) lists the synthetic tenants and users
-identity seeds when `AGENTOS_ENV=development`. Their shared password is
-`agentos-dev`. These accounts exist only for local development and tests.
+[`dev-accounts.json`](dev-accounts.json) holds the development password
+(`agentos-dev`), the `workspace` tenant (Local) identity creates for your own sign-in
+when `AGENTOS_ENV=development`, and the synthetic tenants and users it seeds only with
+`AGENTOS_SAMPLE_DATA=on` (the test stacks). Licensing licenses the same tenants in
+development. None of it exists outside development.

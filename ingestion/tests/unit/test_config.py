@@ -59,6 +59,14 @@ def test_connected_tool_folders_replace_the_sample_fixtures_unless_they_are_forc
     ]
 
 
+def test_the_sample_data_switch_offers_the_sample_roots_unless_fixtures_say_otherwise() -> None:
+    base = {"AGENTOS_INGESTION_FIXTURES_DIR": "/app/fixtures", "AGENTOS_SAMPLE_DATA": "on"}
+    assert [r.name for r in load_settings(base).roots] == ["fixtures-claude-code", "fixtures-codex"]
+    assert load_settings({**base, "AGENTOS_INGESTION_FIXTURES": "off"}).roots == ()
+    with pytest.raises(ConfigError, match="AGENTOS_SAMPLE_DATA"):
+        load_settings({"AGENTOS_SAMPLE_DATA": "yes"})
+
+
 def test_fixture_switch_rejects_unknown_values() -> None:
     with pytest.raises(ConfigError):
         load_settings({"AGENTOS_INGESTION_FIXTURES": "yes"})
