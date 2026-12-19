@@ -21,7 +21,8 @@ make up PROFILES="*"   # creates .env from .env.example, then builds and starts 
 
 Open http://127.0.0.1:8080 and sign in with your git email (`git config user.email`)
 and the password `agentos-dev`: in development, `make up` creates that account as an
-admin of both development tenants (set `AGENTOS_DEV_USER_EMAIL` and
+admin of the tenant your sessions are imported into, Northwind Labs unless
+`AGENTOS_SOURCE_TENANT` names another (set `AGENTOS_DEV_USER_EMAIL` and
 `AGENTOS_DEV_USER_NAME` in `.env` to use others). The synthetic accounts in
 [`contracts/auth/dev-accounts.json`](contracts/auth/dev-accounts.json), such as
 `ada@northwind.example` (Northwind admin) or `operator@agentos.example` (platform

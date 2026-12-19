@@ -28,11 +28,14 @@ class SeedRefusedError(RuntimeError):
 
 @dataclass(frozen=True)
 class Developer:
-    """The person running the stack (AGENTOS_DEV_USER_EMAIL and _NAME), seeded as an admin of
-    every development tenant with the development password."""
+    """The person running the stack (AGENTOS_DEV_USER_EMAIL and _NAME), seeded with the
+    development password as an admin of exactly `tenants` (AGENTOS_DEV_USER_TENANTS: the tenant
+    their local sessions are imported into), so sign-in lands there. Empty means every
+    development tenant."""
 
     email: str
     name: str
+    tenants: tuple[UUID, ...] = ()
 
 
 # Fixed namespace so the developer keeps the same user id across resets.
@@ -94,10 +97,17 @@ async def seed_dev_accounts(
                         platform_operator=False,
                     )
                 )
-            for tenant_id in tenant_ids.values():
-                memberships_created += int(
-                    await tx.add_membership_if_missing(tenant_id, user_id, "admin")
-                )
+            development = set(tenant_ids.values())
+            wanted = set(developer.tenants) or development
+            if not wanted <= development:
+                raise ValueError("AGENTOS_DEV_USER_TENANTS names a non-development tenant")
+            for tenant_id in sorted(development, key=str):
+                if tenant_id in wanted:
+                    memberships_created += int(
+                        await tx.add_membership_if_missing(tenant_id, user_id, "admin")
+                    )
+                else:
+                    await tx.remove_membership_if_present(tenant_id, user_id)
     result = SeedResult(len(tenant_ids), users_created, memberships_created)
     _log.info("development accounts seeded", extra={"fields": result.__dict__})
     return result

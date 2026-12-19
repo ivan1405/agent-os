@@ -1,6 +1,7 @@
 import json
 from collections.abc import Iterator
 from pathlib import Path
+from uuid import UUID
 
 import pytest
 from alembic.autogenerate import compare_metadata
@@ -73,19 +74,28 @@ async def test_seed_is_idempotent_and_development_only(empty_database: URL, tmp_
     assert json.loads(DEV_ACCOUNTS.read_text())["password"] == "agentos-dev"
 
 
-async def test_seed_adds_the_developer_as_admin_of_every_development_tenant(
+async def test_seed_makes_the_developer_an_admin_of_only_the_tenant_their_sessions_go_to(
     empty_database: URL,
 ) -> None:
     upgrade(empty_database, ALEMBIC_INI)
     engine = create_async_engine(empty_database)
     store = IdentityStore(engine)
-    developer = Developer(" Sam.Rivera@Example.com ", "Sam Rivera")
+    northwind = UUID("0b7d1c3e-5a40-4c5e-9a43-1f0a7c2e9b01")
     try:
+        # A stack seeded before AGENTOS_DEV_USER_TENANTS existed made the developer an admin of both.
         first = await seed_dev_accounts(
-            store, DEV_ACCOUNTS, Passwords(), env="development", developer=developer
+            store,
+            DEV_ACCOUNTS,
+            Passwords(),
+            env="development",
+            developer=Developer(" Sam.Rivera@Example.com ", "Sam Rivera"),
         )
         again = await seed_dev_accounts(
-            store, DEV_ACCOUNTS, Passwords(), env="development", developer=developer
+            store,
+            DEV_ACCOUNTS,
+            Passwords(),
+            env="development",
+            developer=Developer("sam.rivera@example.com", "Sam Rivera", (northwind,)),
         )
         assert (first.users_created, first.memberships_created) == (8, 9)
         assert (again.users_created, again.memberships_created) == (0, 0)
@@ -95,12 +105,22 @@ async def test_seed_adds_the_developer_as_admin_of_every_development_tenant(
             assert (user.name, user.platform_operator) == ("Sam Rivera", False)
             assert await Passwords().verify(user.password_hash, "agentos-dev") is True
             assert [(m.tenant_slug, m.role) for m in await tx.memberships(user.id)] == [
-                ("contoso", "admin"),
-                ("northwind", "admin"),
+                ("northwind", "admin")
             ]
+            maya = await tx.user_by_email("maya@contoso.example")
+            assert maya is not None
+            assert [m.tenant_slug for m in await tx.memberships(maya.id)] == ["contoso"]
         with pytest.raises(ValueError):
             await seed_dev_accounts(
                 store, DEV_ACCOUNTS, Passwords(), env="development", developer=Developer("sam", "")
+            )
+        with pytest.raises(ValueError):
+            await seed_dev_accounts(
+                store,
+                DEV_ACCOUNTS,
+                Passwords(),
+                env="development",
+                developer=Developer("sam@example.com", "Sam", (UUID(int=1),)),
             )
     finally:
         await engine.dispose()

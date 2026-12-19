@@ -7,9 +7,10 @@ x-identity: &identity
     AGENTOS_SECRETS_DIR: /run/agentos
     AGENTOS_DATABASE_HOST: postgres
     AGENTOS_LOG_LEVEL: ${AGENTOS_LOG_LEVEL:-INFO}
-    # Development only: your own sign-in, an admin of every development tenant.
+    # Development only: your own sign-in, an admin of the tenant your local sessions go to.
     AGENTOS_DEV_USER_EMAIL: ${AGENTOS_DEV_USER_EMAIL:-}
     AGENTOS_DEV_USER_NAME: ${AGENTOS_DEV_USER_NAME:-}
+    AGENTOS_DEV_USER_TENANTS: ${AGENTOS_SOURCE_TENANT:-0b7d1c3e-5a40-4c5e-9a43-1f0a7c2e9b01}
   volumes:
     - type: volume
       source: secrets
