@@ -23,6 +23,13 @@ def _sources(raw: str) -> dict[str, str]:
     return sources
 
 
+def _switch(name: str, default: str) -> bool:
+    value = _env(name, default)
+    if value not in ("on", "off"):
+        raise ValueError(f"{name} must be on or off")
+    return value == "on"
+
+
 @dataclass(frozen=True)
 class Settings:
     env: str
@@ -38,6 +45,7 @@ class Settings:
     manifest_path: Path
     usage_sources: dict[str, str] = field(default_factory=dict)
     max_window_days: int = 400
+    list_prices: bool = True
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -61,6 +69,7 @@ class Settings:
                 )
             ),
             max_window_days=int(_env("AGENTOS_FINOPS_MAX_WINDOW_DAYS", "400")),
+            list_prices=_switch("AGENTOS_FINOPS_LIST_PRICES", "on"),
         )
 
     def secret(self, name: str) -> str:

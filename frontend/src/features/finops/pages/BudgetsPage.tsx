@@ -455,7 +455,8 @@ function PriceVersionsTab() {
           isEmpty={(d) => d.items.length === 0}
           empty={
             <EmptyState title="No price versions">
-              Usage stays unpriced until one exists.
+              Known models get their public API list price once they have usage; others stay
+              unpriced until a price version exists.
             </EmptyState>
           }
         >

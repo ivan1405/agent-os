@@ -57,6 +57,15 @@ Acceptance example: USD 2 (uncached input) and USD 8 (output) per million;
   `effective_from <= occurred_at`; a correction for the same date gets the next
   revision. The label (`provider/model@YYYY-MM-DD#rN`) is stored as the line's
   `rate_version`.
+- List prices: with `AGENTOS_FINOPS_LIST_PRICES=on` (the Compose default), the
+  worker gives each model that has usage but no price version of the tenant's
+  own the public API list price from `adapters/list_prices.json` (Anthropic,
+  OpenAI and Google models from [genai-prices](https://github.com/pydantic/genai-prices),
+  MIT, base tier), then reprices its lines with an audit record. `github-copilot`
+  usage is matched against every vendor's list, an API-equivalent estimate.
+  Versions are created by `00000000-0000-4000-8000-00000000f1a5`; a tenant's
+  own version for the model always takes precedence, and models it already
+  prices are never touched.
 - New prices do not change existing lines. `POST /repricings` (admin) reprices
   estimated and unpriced lines in a window, records old and new values per
   changed line, and returns before/after totals.

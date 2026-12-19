@@ -53,8 +53,11 @@ imported. Run `make reset` once to drop samples imported earlier.
 
 Progress is under **Ingestion**; each tool is listed under **Registry →
 Discovered on this machine**, and sessions and tokens appear under **Sessions**
-and **Usage & cost**. Cost needs a price version for each model (**Budgets →
-Price versions**); without one, usage is listed as unpriced.
+and **Usage & cost**. Cost is estimated at public API list prices bundled with
+FinOps for Claude, GPT/Codex and Gemini models; Copilot CLI usage is priced at
+the API price of the model it ran, since Copilot bills by subscription. To use
+your own rates for a model, add a price version (**Budgets → Price versions**);
+models in neither stay unpriced.
 
 To use another folder, set its absolute path in `.env` (`AGENTOS_CLAUDE_PROJECTS`,
 `AGENTOS_CODEX_SESSIONS`, `AGENTOS_COPILOT_SESSIONS`); set

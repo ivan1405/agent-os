@@ -85,6 +85,7 @@ class ComposeProject:
                 "AGENTOS_HTTP_PORT": http_port,
                 "AGENTOS_ENV": "development",
                 "AGENTOS_DEV_LICENSES": "none",
+                "AGENTOS_FINOPS_LIST_PRICES": "off",
             },
         )
 

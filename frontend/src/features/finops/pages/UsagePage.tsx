@@ -404,7 +404,8 @@ function UsageBody({
         </QueryView>
         <PanelFooter>
           {data.notice} Token counts are exact. <SimulatedTag /> rows used the deterministic local
-          provider. Models without a price version are unpriced.
+          provider. Known models are priced at public API list prices until you add your own price
+          version; other models are unpriced.
         </PanelFooter>
       </Panel>
     </>
