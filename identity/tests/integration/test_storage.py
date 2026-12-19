@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 from agentos_identity.adapters.migrations import downgrade, upgrade
 from agentos_identity.adapters.passwords import Passwords
-from agentos_identity.adapters.seed import SeedRefusedError, seed_dev_accounts
+from agentos_identity.adapters.seed import Developer, SeedRefusedError, seed_dev_accounts
 from agentos_identity.adapters.store import IdentityStore
 from agentos_identity.adapters.tables import metadata
 from tests.conftest import DEV_ACCOUNTS
@@ -71,3 +71,36 @@ async def test_seed_is_idempotent_and_development_only(empty_database: URL, tmp_
     finally:
         await engine.dispose()
     assert json.loads(DEV_ACCOUNTS.read_text())["password"] == "agentos-dev"
+
+
+async def test_seed_adds_the_developer_as_admin_of_every_development_tenant(
+    empty_database: URL,
+) -> None:
+    upgrade(empty_database, ALEMBIC_INI)
+    engine = create_async_engine(empty_database)
+    store = IdentityStore(engine)
+    developer = Developer(" Sam.Rivera@Example.com ", "Sam Rivera")
+    try:
+        first = await seed_dev_accounts(
+            store, DEV_ACCOUNTS, Passwords(), env="development", developer=developer
+        )
+        again = await seed_dev_accounts(
+            store, DEV_ACCOUNTS, Passwords(), env="development", developer=developer
+        )
+        assert (first.users_created, first.memberships_created) == (8, 9)
+        assert (again.users_created, again.memberships_created) == (0, 0)
+        async with store.transaction() as tx:
+            user = await tx.user_by_email("sam.rivera@example.com")
+            assert user is not None
+            assert (user.name, user.platform_operator) == ("Sam Rivera", False)
+            assert await Passwords().verify(user.password_hash, "agentos-dev") is True
+            assert [(m.tenant_slug, m.role) for m in await tx.memberships(user.id)] == [
+                ("contoso", "admin"),
+                ("northwind", "admin"),
+            ]
+        with pytest.raises(ValueError):
+            await seed_dev_accounts(
+                store, DEV_ACCOUNTS, Passwords(), env="development", developer=Developer("sam", "")
+            )
+    finally:
+        await engine.dispose()

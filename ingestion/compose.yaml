@@ -18,7 +18,7 @@ x-ingestion: &ingestion
     AGENTOS_IDENTITY_URL: http://identity:8000
     AGENTOS_LICENSING_URL: http://licensing:8000
     AGENTOS_LOG_LEVEL: ${AGENTOS_LOG_LEVEL:-INFO}
-    AGENTOS_INGESTION_FIXTURES: ${AGENTOS_INGESTION_FIXTURES:-on}
+    AGENTOS_INGESTION_FIXTURES: ${AGENTOS_INGESTION_FIXTURES:-auto}
   volumes:
     - type: volume
       source: secrets

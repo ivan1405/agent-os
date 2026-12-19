@@ -1,6 +1,20 @@
 # Agent OS developer commands. Docker Compose 2.30+ and uv are required.
 -include .env
-# Real session folders set in .env or the shell add their read-only ingestion overlay.
+ifeq ($(AGENTOS_ENV),development)
+# Like agentsview, connect the session folders of the coding tools you use, read-only. A folder
+# set in .env or the shell wins; AGENTOS_LOCAL_SESSIONS=off connects none.
+ifneq ($(AGENTOS_LOCAL_SESSIONS),off)
+AGENTOS_CLAUDE_PROJECTS ?= $(wildcard $(HOME)/.claude/projects)
+AGENTOS_CODEX_SESSIONS ?= $(wildcard $(HOME)/.codex/sessions)
+AGENTOS_COPILOT_SESSIONS ?= $(wildcard $(HOME)/.copilot/session-state)
+endif
+# Your own sign-in, from git unless .env sets it.
+AGENTOS_DEV_USER_EMAIL ?= $(shell git config user.email 2>/dev/null)
+AGENTOS_DEV_USER_NAME ?= $(shell git config user.name 2>/dev/null)
+export AGENTOS_CLAUDE_PROJECTS AGENTOS_CODEX_SESSIONS AGENTOS_COPILOT_SESSIONS
+export AGENTOS_DEV_USER_EMAIL AGENTOS_DEV_USER_NAME
+endif
+# Real session folders add their read-only ingestion overlay.
 SOURCE_OVERLAYS := $(if $(AGENTOS_CLAUDE_PROJECTS),ingestion/sources/claude-code.yaml) \
 	$(if $(AGENTOS_CODEX_SESSIONS),ingestion/sources/codex.yaml) \
 	$(if $(AGENTOS_COPILOT_SESSIONS),ingestion/sources/copilot.yaml)
@@ -13,7 +27,9 @@ help:
 	@echo "make up | down | reset | ps | catalog | check-catalog | check"
 
 up: .env      ## start Core (add PROFILES="finops ingestion" or PROFILES="*")
+	@echo "Session folders (read-only): $(or $(strip $(AGENTOS_CLAUDE_PROJECTS) $(AGENTOS_CODEX_SESSIONS) $(AGENTOS_COPILOT_SESSIONS)),none found - sample data only)"
 	$(COMPOSE) $(foreach p,$(PROFILES),--profile "$(p)") up -d --build --wait
+	@$(if $(AGENTOS_DEV_USER_EMAIL),echo "Sign in as $(AGENTOS_DEV_USER_EMAIL) with password agentos-dev",true)
 
 down:
 	$(COMPOSE) --profile "*" down

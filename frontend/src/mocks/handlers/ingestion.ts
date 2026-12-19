@@ -47,7 +47,11 @@ function tools(data: TenantData): DiscoveredTool[] {
     items.push({
       kind,
       agent_id: agents.size === 1 ? (only ?? null) : null,
-      sources: sources.map((s) => ({ id: s.id, agent_id: s.agent_id })),
+      sources: sources.map((s) => ({
+        id: s.id,
+        agent_id: s.agent_id,
+        simulated: s.root?.startsWith("fixtures-") ?? false,
+      })),
       session_count: sessions.length,
       mapped_session_count: sessions.filter((s) => s.mapping !== "unmapped").length,
       project_count: new Set(sessions.map((s) => s.project_key)).size,

@@ -162,7 +162,11 @@ def load_settings(environ: dict[str, str] | None = None) -> Settings:
     names = [root.name for root in roots]
     if len(set(names)) != len(names):
         raise ConfigError("root names must be unique")
-    if env.get("AGENTOS_INGESTION_FIXTURES", "on") != "off":
+    fixtures = env.get("AGENTOS_INGESTION_FIXTURES") or "auto"
+    if fixtures not in ("on", "off", "auto"):
+        raise ConfigError("AGENTOS_INGESTION_FIXTURES must be on, off or auto")
+    # auto: the synthetic samples only stand in until real session folders are connected.
+    if fixtures == "on" or (fixtures == "auto" and not roots):
         roots = fixture_roots(fixtures_path) + roots
     defaults = Limits()
     limits = Limits(

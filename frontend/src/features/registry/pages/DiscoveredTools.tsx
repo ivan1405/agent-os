@@ -1,5 +1,6 @@
 import { Link } from "react-router";
 import { CostValue } from "@/components/domain/Cost";
+import { SimulatedTag } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Panel, PanelHeader } from "@/components/ui/Panel";
 import { Table, TD, TH, TR } from "@/components/ui/Table";
@@ -85,10 +86,14 @@ function DiscoveredRow({
   const tokens = tokenTotal(tool.tokens);
   const group = costs.groups.get(tool.kind);
   const cost = group ? primaryCost(group.costs) : null;
+  const sample = tool.sources.length > 0 && tool.sources.every((s) => s.simulated);
   return (
     <TR>
       <TD>
-        <span className="font-semibold text-fg">{label}</span>
+        <span className="flex items-center gap-2">
+          <span className="font-semibold text-fg">{label}</span>
+          {sample ? <SimulatedTag>Sample data</SimulatedTag> : null}
+        </span>
         <p className="text-[12.5px] text-muted">
           {tool.models.length ? tool.models.join(", ") : "No model reported"}
         </p>

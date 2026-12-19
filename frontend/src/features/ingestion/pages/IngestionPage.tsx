@@ -48,6 +48,7 @@ type Names = Map<string, string> | undefined;
 
 export function IngestionPage() {
   const sources = useSources();
+  const roots = useRoots(true).data?.items;
   const canRun = useCan("ingestion.imports.run");
   const canManage = useCan("ingestion.sources.manage");
   const names = useAgentNames(useCan("registry.agents.read"));
@@ -93,6 +94,14 @@ export function IngestionPage() {
           </div>
         }
       />
+      {roots && !roots.some((r) => !r.fixtures) ? (
+        <InlineNotice tone="warn">
+          No session folders from this machine are connected
+          {roots.length ? ", so only the built-in sample sessions are imported" : ""}. Start Agent
+          OS with <code>make up</code>: it connects <code>~/.claude/projects</code>,{" "}
+          <code>~/.codex/sessions</code> and <code>~/.copilot/session-state</code> when they exist.
+        </InlineNotice>
+      ) : null}
       <QueryView
         query={sources}
         moduleName="Ingestion"

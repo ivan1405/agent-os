@@ -753,10 +753,11 @@ components:
           items:
             type: object
             additionalProperties: false
-            required: [id, agent_id]
+            required: [id, agent_id, simulated]
             properties:
               id: {type: string, format: uuid}
               agent_id: {type: [string, "null"], format: uuid}
+              simulated: {type: boolean, description: True for a source on the built-in synthetic fixtures.}
         session_count: {type: integer, minimum: 0}
         mapped_session_count: {type: integer, minimum: 0, description: Sessions attributed to an agent through their project or source.}
         project_count: {type: integer, minimum: 0}

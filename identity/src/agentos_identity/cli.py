@@ -42,13 +42,22 @@ async def _seed(settings: Any) -> None:
     from sqlalchemy.ext.asyncio import create_async_engine
 
     from agentos_identity.adapters.passwords import Passwords
-    from agentos_identity.adapters.seed import seed_dev_accounts
+    from agentos_identity.adapters.seed import Developer, seed_dev_accounts
     from agentos_identity.adapters.store import IdentityStore
 
     engine = create_async_engine(settings.database_url)
     try:
+        developer = (
+            Developer(settings.dev_user_email, settings.dev_user_name)
+            if settings.dev_user_email.strip()
+            else None
+        )
         await seed_dev_accounts(
-            IdentityStore(engine), settings.dev_accounts_path, Passwords(), env=settings.env
+            IdentityStore(engine),
+            settings.dev_accounts_path,
+            Passwords(),
+            env=settings.env,
+            developer=developer,
         )
     finally:
         await engine.dispose()
