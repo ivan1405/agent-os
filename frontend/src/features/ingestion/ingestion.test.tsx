@@ -1,4 +1,4 @@
-import { screen, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { describe, expect, it } from "vitest";
 import { API } from "@/mocks/http";
@@ -123,5 +123,47 @@ describe("Ingestion", () => {
       ["21", "Unpriced"],
       ["—", "—"],
     ]);
+  });
+  it("warns when no session folder from this machine is connected", async () => {
+    server.use(
+      http.get(`${API}/ingestion/roots`, () =>
+        HttpResponse.json({
+          items: [
+            { name: "fixtures-claude-code", kind: "claude_code", fixtures: true, available: true },
+            { name: "fixtures-codex", kind: "codex", fixtures: true, available: true },
+          ],
+        }),
+      ),
+    );
+    signInAs("ada@northwind.example");
+    renderApp("/ingestion");
+    await findPage("Ingestion");
+    expect(
+      await screen.findByText(/No session folders from this machine are connected/),
+    ).toHaveTextContent(
+      "No session folders from this machine are connected, so only the built-in sample sessions are imported. Start Agent OS with make up: it connects ~/.claude/projects, ~/.codex/sessions and ~/.copilot/session-state when they exist.",
+    );
+  });
+
+  it("does not warn once a session folder from this machine is connected", async () => {
+    let served = 0;
+    server.use(
+      http.get(`${API}/ingestion/roots`, () => {
+        served += 1;
+        return HttpResponse.json({
+          items: [
+            { name: "fixtures-codex", kind: "codex", fixtures: true, available: true },
+            { name: "claude-code", kind: "claude_code", fixtures: false, available: true },
+          ],
+        });
+      }),
+    );
+    signInAs("ada@northwind.example");
+    renderApp("/ingestion");
+    await findPage("Ingestion");
+    await screen.findByRole("region", { name: "Imported sessions" });
+    await waitFor(() => expect(served).toBe(1));
+    await screen.findAllByRole("button", { name: /^Import/ });
+    expect(screen.queryByText(/No session folders from this machine/)).toBeNull();
   });
 });

@@ -35,6 +35,28 @@ def test_real_roots_are_explicit_and_tenant_bound() -> None:
     assert root.authorizes(UUID("6f2e8a91-3c4b-4d7e-8f10-2a9b5c6d7e02")) is False
 
 
+def test_connected_tool_folders_replace_the_sample_fixtures_unless_they_are_forced_on() -> None:
+    real = {
+        "AGENTOS_INGESTION_FIXTURES_DIR": "/app/fixtures",
+        "AGENTOS_INGESTION_CLAUDE_CODE_ROOT": "/sources/claude-code",
+        "AGENTOS_INGESTION_SOURCE_TENANTS": TENANT,
+    }
+    assert [r.name for r in load_settings(real).roots] == ["claude-code"]
+    assert [
+        r.name for r in load_settings({**real, "AGENTOS_INGESTION_FIXTURES": "auto"}).roots
+    ] == ["claude-code"]
+    assert [r.name for r in load_settings({**real, "AGENTOS_INGESTION_FIXTURES": "on"}).roots] == [
+        "fixtures-claude-code",
+        "fixtures-codex",
+        "claude-code",
+    ]
+
+
+def test_fixture_switch_rejects_unknown_values() -> None:
+    with pytest.raises(ConfigError):
+        load_settings({"AGENTOS_INGESTION_FIXTURES": "yes"})
+
+
 @pytest.mark.parametrize(
     "raw",
     [

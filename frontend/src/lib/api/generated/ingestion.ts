@@ -653,6 +653,8 @@ export interface components {
                 agent_id: string | null;
                 /** Format: uuid */
                 id: string;
+                /** @description True for a source on the built-in synthetic fixtures. */
+                simulated: boolean;
             }[];
             tokens: components["schemas"]["Tokens"];
         };

@@ -94,7 +94,9 @@ describe("Registry", () => {
   });
 
   it("lists coding agents found in imported sessions with sessions, tokens and cost", async () => {
-    const unmapped = [{ id: "5e000000-0000-4000-8000-000000000001", agent_id: null }];
+    const unmapped = [
+      { id: "5e000000-0000-4000-8000-000000000001", agent_id: null, simulated: false },
+    ];
     const tokens = (input: number | null, output: number | null) => ({
       input_uncached: input,
       cache_read: input === null ? null : 200,
@@ -124,7 +126,9 @@ describe("Registry", () => {
             {
               ...tool,
               kind: "copilot",
-              sources: [{ ...unmapped[0], id: "5e000000-0000-4000-8000-000000000002" }],
+              sources: [
+                { ...unmapped[0], id: "5e000000-0000-4000-8000-000000000002", simulated: true },
+              ],
               session_count: 2,
               models: [],
               tokens: tokens(null, null),
@@ -137,6 +141,7 @@ describe("Registry", () => {
                 {
                   id: "5e000000-0000-4000-8000-000000000003",
                   agent_id: "7a1b2c3d-0000-4000-8000-00000000000a",
+                  simulated: false,
                 },
               ],
               session_count: 9,
@@ -185,7 +190,7 @@ describe("Registry", () => {
     const rows = within(table).getAllByRole("row").slice(1);
     expect(rows.map((row) => within(row).getAllByRole("cell")[0]!.textContent)).toEqual([
       "Claude Codeclaude-sonnet-4-5",
-      "Copilot CLINo model reported",
+      "Copilot CLISample dataNo model reported",
     ]);
     const claude = within(rows[0]!).getAllByRole("cell");
     expect([claude[1]!.textContent, claude[3]!.textContent, claude[4]!.textContent]).toEqual([

@@ -19,10 +19,13 @@ You need Docker with Compose 2.30 or later.
 make up PROFILES="*"   # creates .env from .env.example, then builds and starts every module
 ```
 
-Open http://127.0.0.1:8080 and sign in as `ada@northwind.example` (Northwind
-admin) or `operator@agentos.example` (platform operator). Every development
-account in [`contracts/auth/dev-accounts.json`](contracts/auth/dev-accounts.json)
-uses the password `agentos-dev`.
+Open http://127.0.0.1:8080 and sign in with your git email (`git config user.email`)
+and the password `agentos-dev`: in development, `make up` creates that account as an
+admin of both development tenants (set `AGENTOS_DEV_USER_EMAIL` and
+`AGENTOS_DEV_USER_NAME` in `.env` to use others). The synthetic accounts in
+[`contracts/auth/dev-accounts.json`](contracts/auth/dev-accounts.json), such as
+`ada@northwind.example` (Northwind admin) or `operator@agentos.example` (platform
+operator), use the same password.
 
 With `AGENTOS_ENV=development` (the `.env.example` default), licensing grants
 every module to the development tenants at startup. It only adds missing
@@ -31,24 +34,32 @@ grants, so a licence you suspend or revoke stays that way. Set
 yourself under **Modules & licenses**. `make down` stops the stack;
 `make reset` also deletes its data and generated secrets.
 
-### Import your real Claude Code, Codex and Copilot CLI sessions
+### Your Claude Code, Codex and Copilot CLI sessions
 
-The stack shows synthetic sample sessions until you point it at your own folders.
-Add the ones you use to `.env` as absolute paths (`~` is not expanded), then run
-`make up PROFILES="*"` again:
+Like agentsview, `make up` finds the session folders of the coding tools you use
+and connects the ones that exist, read-only:
 
-```dotenv
-AGENTOS_CLAUDE_PROJECTS=/Users/you/.claude/projects
-AGENTOS_CODEX_SESSIONS=/Users/you/.codex/sessions
-AGENTOS_COPILOT_SESSIONS=/Users/you/.copilot/session-state
-```
+| Tool | Folder |
+|---|---|
+| Claude Code | `~/.claude/projects` |
+| Codex | `~/.codex/sessions` |
+| Copilot CLI | `~/.copilot/session-state` |
 
-Each folder is mounted read-only, and nothing else in your home directory is.
-It becomes a source of Northwind Labs (set `AGENTOS_SOURCE_TENANT` for another
-tenant) that imports at once and then every minute. Progress is under
-**Ingestion**; sessions and tokens appear under **Sessions** and **Usage & cost**.
-Cost needs a price version for each model (**Budgets → Price versions**);
-without one, usage is listed as unpriced.
+Nothing else in your home directory is mounted. Each folder becomes a source of
+Northwind Labs (set `AGENTOS_SOURCE_TENANT` for another tenant) that imports at
+once and then every minute. While no folder is connected, the stack shows
+synthetic sample sessions instead; once one is, the samples are no longer
+imported. Run `make reset` once to drop samples imported earlier.
+
+Progress is under **Ingestion**; each tool is listed under **Registry →
+Discovered on this machine**, and sessions and tokens appear under **Sessions**
+and **Usage & cost**. Cost needs a price version for each model (**Budgets →
+Price versions**); without one, usage is listed as unpriced.
+
+To use another folder, set its absolute path in `.env` (`AGENTOS_CLAUDE_PROJECTS`,
+`AGENTOS_CODEX_SESSIONS`, `AGENTOS_COPILOT_SESSIONS`); set
+`AGENTOS_LOCAL_SESSIONS=off` to connect none. Plain `docker compose up` does not
+look for these folders; use `make up`.
 
 ## Repository map
 

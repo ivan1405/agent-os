@@ -15,6 +15,8 @@ class Settings:
     manifest_path: Path
     dev_accounts_path: Path
     log_level: str = "INFO"
+    dev_user_email: str = ""
+    dev_user_name: str = ""
     access_ttl_seconds: int = 15 * 60
     session_ttl_seconds: int = 8 * 60 * 60
     service_token_ttl_seconds: int = 5 * 60
@@ -40,6 +42,8 @@ class Settings:
             manifest_path=Path(env.get("AGENTOS_MANIFEST", "/app/module.yaml")),
             dev_accounts_path=Path(env.get("AGENTOS_DEV_ACCOUNTS", "/app/dev-accounts.json")),
             log_level=env.get("AGENTOS_LOG_LEVEL", "INFO"),
+            dev_user_email=env.get("AGENTOS_DEV_USER_EMAIL", ""),
+            dev_user_name=env.get("AGENTOS_DEV_USER_NAME", ""),
         )
 
 

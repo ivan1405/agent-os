@@ -6,7 +6,7 @@ import logging
 from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
-from uuid import UUID
+from uuid import UUID, uuid5
 
 from agentos_identity.adapters.passwords import Passwords
 from agentos_identity.adapters.store import IdentityStore
@@ -26,8 +26,26 @@ class SeedRefusedError(RuntimeError):
     pass
 
 
+@dataclass(frozen=True)
+class Developer:
+    """The person running the stack (AGENTOS_DEV_USER_EMAIL and _NAME), seeded as an admin of
+    every development tenant with the development password."""
+
+    email: str
+    name: str
+
+
+# Fixed namespace so the developer keeps the same user id across resets.
+_DEVELOPER_IDS = UUID("5d1e7c42-8b0a-4f6e-9c3d-2a7b4e6f8a10")
+
+
 async def seed_dev_accounts(
-    store: IdentityStore, path: Path, passwords: Passwords, *, env: str
+    store: IdentityStore,
+    path: Path,
+    passwords: Passwords,
+    *,
+    env: str,
+    developer: Developer | None = None,
 ) -> SeedResult:
     if env != "development":
         raise SeedRefusedError("development accounts are only seeded when AGENTOS_ENV=development")
@@ -58,6 +76,27 @@ async def seed_dev_accounts(
                     await tx.add_membership_if_missing(
                         tenant_ids[membership["tenant"]], user_id, cast(Role, role)
                     )
+                )
+        if developer is not None:
+            email = developer.email.strip().lower()
+            local, at, domain = email.partition("@")
+            if not (local and at and domain) or any(c.isspace() for c in email):
+                raise ValueError("AGENTOS_DEV_USER_EMAIL is not an email address")
+            existing = await tx.user_by_email(email)
+            user_id = existing.id if existing else uuid5(_DEVELOPER_IDS, email)
+            if existing is None:
+                users_created += int(
+                    await tx.insert_user_if_missing(
+                        user_id=user_id,
+                        email=email,
+                        name=developer.name.strip() or local,
+                        password_hash=await passwords.hash_async(password),
+                        platform_operator=False,
+                    )
+                )
+            for tenant_id in tenant_ids.values():
+                memberships_created += int(
+                    await tx.add_membership_if_missing(tenant_id, user_id, "admin")
                 )
     result = SeedResult(len(tenant_ids), users_created, memberships_created)
     _log.info("development accounts seeded", extra={"fields": result.__dict__})

@@ -743,7 +743,7 @@ async def list_tools(conn: AsyncConnection, tenant_id: UUID) -> list[dict[str, A
         models.setdefault(row.kind, []).append(row.model)
     bound: dict[str, list[Any]] = {}
     for source in await conn.execute(
-        select(sources.c.id, sources.c.kind, sources.c.agent_id)
+        select(sources.c.id, sources.c.kind, sources.c.agent_id, sources.c.simulated)
         .where(sources.c.tenant_id == tenant_id, sources.c.kind.in_(TOOL_KINDS))
         .order_by(sources.c.created_at, sources.c.id)
     ):
@@ -759,7 +759,11 @@ async def list_tools(conn: AsyncConnection, tenant_id: UUID) -> list[dict[str, A
                 "kind": kind,
                 "agent_id": str(agent) if agent else None,
                 "sources": [
-                    {"id": str(row.id), "agent_id": str(row.agent_id) if row.agent_id else None}
+                    {
+                        "id": str(row.id),
+                        "agent_id": str(row.agent_id) if row.agent_id else None,
+                        "simulated": row.simulated,
+                    }
                     for row in bound.get(kind, [])
                 ],
                 "session_count": stats.session_count if stats else 0,

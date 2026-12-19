@@ -513,7 +513,7 @@ async def test_tools_summarize_activity_per_tool_and_tenant(api: Api) -> None:
         {
             "kind": "claude_code",
             "agent_id": None,
-            "sources": [{"id": claude["id"], "agent_id": None}],
+            "sources": [{"id": claude["id"], "agent_id": None, "simulated": True}],
             "session_count": 2,
             "mapped_session_count": 0,
             "project_count": 2,
@@ -531,7 +531,7 @@ async def test_tools_summarize_activity_per_tool_and_tenant(api: Api) -> None:
         {
             "kind": "codex",
             "agent_id": None,
-            "sources": [{"id": codex["id"], "agent_id": None}],
+            "sources": [{"id": codex["id"], "agent_id": None, "simulated": True}],
             "session_count": 0,
             "mapped_session_count": 0,
             "project_count": 0,
@@ -578,7 +578,7 @@ async def test_mapping_changes_move_published_usage_to_the_sessions_agent(api: A
     assert (tool["agent_id"], tool["mapped_session_count"], tool["sources"]) == (
         AGENT,
         2,
-        [{"id": claude["id"], "agent_id": AGENT}],
+        [{"id": claude["id"], "agent_id": AGENT, "simulated": True}],
     )
     assert await _attributions(api.engine) == [
         {"source": "claude_code", "session_ids": [SESSION_1, SESSION_2], "agent_id": AGENT}
