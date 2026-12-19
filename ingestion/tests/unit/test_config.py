@@ -51,3 +51,40 @@ def test_real_roots_are_explicit_and_tenant_bound() -> None:
 def test_invalid_root_configuration_is_refused(raw: str) -> None:
     with pytest.raises(ConfigError):
         parse_roots(raw)
+
+
+OTHER = "6f2e8a91-3c4b-4d7e-8f10-2a9b5c6d7e02"
+
+
+def test_tool_folders_become_roots_for_the_source_tenants() -> None:
+    settings = load_settings(
+        {
+            "AGENTOS_INGESTION_FIXTURES": "off",
+            "AGENTOS_INGESTION_CLAUDE_CODE_ROOT": "/sources/claude-code",
+            "AGENTOS_INGESTION_CODEX_ROOT": "/sources/codex",
+            "AGENTOS_INGESTION_SOURCE_TENANTS": f"{TENANT}, {OTHER}",
+        }
+    )
+    tenants = frozenset({UUID(TENANT), UUID(OTHER)})
+    assert [(r.name, r.kind, r.path, r.tenants, r.fixtures) for r in settings.roots] == [
+        ("claude-code", "claude_code", Path("/sources/claude-code"), tenants, False),
+        ("codex", "codex", Path("/sources/codex"), tenants, False),
+    ]
+    assert settings.source_poll_seconds == 60
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {},
+        {"AGENTOS_INGESTION_SOURCE_TENANTS": "nope"},
+        {"AGENTOS_INGESTION_SOURCE_TENANTS": TENANT, "AGENTOS_INGESTION_CODEX_ROOT": "codex"},
+        {
+            "AGENTOS_INGESTION_SOURCE_TENANTS": TENANT,
+            "AGENTOS_INGESTION_ROOTS": '[{"name":"codex","kind":"codex","path":"/x"}]',
+        },
+    ],
+)
+def test_invalid_tool_folders_are_refused(extra: dict[str, str]) -> None:
+    with pytest.raises(ConfigError):
+        load_settings({"AGENTOS_INGESTION_CODEX_ROOT": "/sources/codex", **extra})

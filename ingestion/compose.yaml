@@ -1,5 +1,5 @@
 # Optional module: `docker compose --profile ingestion up -d`. Internal only; the gateway
-# forwards /api/v1/ingestion. Real session sources: see compose.sources.example.yaml.
+# forwards /api/v1/ingestion. Real session folders: see sources/ and the root README.
 x-ingestion: &ingestion
   image: agentos/ingestion:${AGENTOS_TAG:-dev}
   build:
@@ -57,6 +57,7 @@ services:
     depends_on:
       ingestion-migrate: {condition: service_completed_successfully}
       nats-provision: {condition: service_completed_successfully}
+      licensing: {condition: service_healthy}
     restart: unless-stopped
 
 volumes:

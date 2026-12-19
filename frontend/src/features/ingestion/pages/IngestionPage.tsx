@@ -133,7 +133,10 @@ function AddSourceDialog({ onClose }: { onClose: () => void }) {
   const [form, setForm] = useState({ root: "", name: "", poll: "" });
   const errors = fieldErrors(create.error);
   const available = (roots.data?.items ?? []).filter((r) => r.available);
-  const root = available.find((r) => r.name === form.root) ?? available[0];
+  const root =
+    available.find((r) => r.name === form.root) ??
+    available.find((r) => !r.fixtures) ??
+    available[0];
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (!root) return;

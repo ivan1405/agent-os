@@ -53,6 +53,8 @@ async def run_worker(settings: Settings) -> None:
         Importer(engine, roots, settings.limits),
         auth.entitlements,
         poll_seconds=settings.poll_seconds,
+        roots=settings.roots,
+        source_poll_seconds=settings.source_poll_seconds,
     )
     relay = OutboxRelay(engine, event_outbox, broker)
     stop = asyncio.Event()

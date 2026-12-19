@@ -31,6 +31,24 @@ grants, so a licence you suspend or revoke stays that way. Set
 yourself under **Modules & licenses**. `make down` stops the stack;
 `make reset` also deletes its data and generated secrets.
 
+### Import your real Claude Code and Codex sessions
+
+The stack shows synthetic sample sessions until you point it at your own folders.
+Add the ones you use to `.env` as absolute paths (`~` is not expanded), then run
+`make up PROFILES="*"` again:
+
+```dotenv
+AGENTOS_CLAUDE_PROJECTS=/Users/you/.claude/projects
+AGENTOS_CODEX_SESSIONS=/Users/you/.codex/sessions
+```
+
+Each folder is mounted read-only, and nothing else in your home directory is.
+It becomes a source of Northwind Labs (set `AGENTOS_SOURCE_TENANT` for another
+tenant) that imports at once and then every minute. Progress is under
+**Ingestion**; sessions and tokens appear under **Sessions** and **Usage & cost**.
+Cost needs a price version for each model (**Budgets → Price versions**);
+without one, usage is listed as unpriced.
+
 ## Repository map
 
 | Path | What it is |

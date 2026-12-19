@@ -1,5 +1,9 @@
 # Agent OS developer commands. Docker Compose 2.30+ and uv are required.
-COMPOSE := docker compose $(if $(SOURCES),-f compose.yaml -f ingestion/compose.sources.yaml)
+-include .env
+# Real session folders set in .env or the shell add their read-only ingestion overlay.
+SOURCE_OVERLAYS := $(if $(AGENTOS_CLAUDE_PROJECTS),ingestion/sources/claude-code.yaml) \
+	$(if $(AGENTOS_CODEX_SESSIONS),ingestion/sources/codex.yaml)
+COMPOSE := docker compose $(if $(strip $(SOURCE_OVERLAYS)),-f compose.yaml $(addprefix -f ,$(SOURCE_OVERLAYS)))
 PROJECTS := $(sort $(dir $(wildcard */pyproject.toml packages/*/pyproject.toml infrastructure/*/pyproject.toml)))
 
 .PHONY: help up down reset ps catalog check-catalog check
@@ -7,7 +11,7 @@ PROJECTS := $(sort $(dir $(wildcard */pyproject.toml packages/*/pyproject.toml i
 help:
 	@echo "make up | down | reset | ps | catalog | check-catalog | check"
 
-up: .env      ## start Core (add PROFILES="finops ingestion" or PROFILES="*"; SOURCES=1 adds real ingestion roots)
+up: .env      ## start Core (add PROFILES="finops ingestion" or PROFILES="*")
 	$(COMPOSE) $(foreach p,$(PROFILES),--profile "$(p)") up -d --build --wait
 
 down:

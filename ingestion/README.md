@@ -24,11 +24,19 @@ tenant-scoped export.
 - **Default:** two built-in roots, `fixtures-claude-code` and `fixtures-codex`, hold the
   original synthetic files under [`fixtures/`](fixtures). Every tenant may bind them;
   their usage is flagged `simulated: true`. `AGENTOS_INGESTION_FIXTURES=off` hides them.
-- **Real data is opt-in:** an operator lists approved roots in `AGENTOS_INGESTION_ROOTS`
-  (JSON: `name`, `kind`, absolute container `path`, optional `tenants` allow-list) and
-  mounts them read-only. [`compose.sources.example.yaml`](compose.sources.example.yaml)
-  shows the overlay. Users can only bind a source to a root the operator approved for
-  their tenant; raw paths never appear in the API.
+- **Real data is opt-in:** the operator mounts a tool's folder read-only and names the
+  tenants it belongs to. `make up` adds [`sources/claude-code.yaml`](sources/claude-code.yaml)
+  and [`sources/codex.yaml`](sources/codex.yaml) when `AGENTOS_CLAUDE_PROJECTS` /
+  `AGENTOS_CODEX_SESSIONS` are set; they set `AGENTOS_INGESTION_CLAUDE_CODE_ROOT` /
+  `AGENTOS_INGESTION_CODEX_ROOT` and `AGENTOS_INGESTION_SOURCE_TENANTS`
+  (`AGENTOS_SOURCE_TENANT`, default Northwind Labs). Other layouts can be listed in
+  `AGENTOS_INGESTION_ROOTS` (JSON: `name`, `kind`, absolute container `path`, optional
+  `tenants` allow-list). Raw paths never appear in the API.
+- **Sources for approved roots:** when the worker starts, every tenant a real root is
+  approved for gets an enabled source named after the root, polled every
+  `AGENTOS_INGESTION_SOURCE_POLL_SECONDS` (60), unless the tenant already has a source on
+  that root. Its first import is queued at once. Users can add more sources, but only on
+  roots approved for their tenant.
 - A root may not be `/`, a system directory, the home directory or an ancestor of it.
   Symlinks are followed only when the target stays inside the root; files are opened with
   `O_NOFOLLOW` and their inode is checked again after opening.
@@ -186,5 +194,5 @@ locally, then `make up PROFILES=ingestion`.
   manifests are on `integration`.
 - Declined for now: a `tenant_id` column on the shared outbox; tenancy stays in the
   envelope.
-- Done: `compose.sources.yaml` is git-ignored and `make up PROFILES=ingestion SOURCES=1`
-  adds it; `usage.recorded.v1` 1.1 allows null categories and `missing_categories`.
+- Done: `make up` adds the `sources/` overlays for the folders set in `.env`;
+  `usage.recorded.v1` 1.1 allows null categories and `missing_categories`.
