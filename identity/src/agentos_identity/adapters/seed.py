@@ -1,4 +1,8 @@
-"""Development seed from contracts/auth/dev-accounts.json. Never runs outside development."""
+"""Development seed from contracts/auth/dev-accounts.json. Never runs outside development.
+
+By default only the developer and their own Local tenant (`workspace`) are seeded; the synthetic
+tenants and users the test suites sign in as need `samples` (AGENTOS_SAMPLE_DATA=on).
+"""
 
 import asyncio
 import json
@@ -30,8 +34,8 @@ class SeedRefusedError(RuntimeError):
 class Developer:
     """The person running the stack (AGENTOS_DEV_USER_EMAIL and _NAME), seeded with the
     development password as an admin of exactly `tenants` (AGENTOS_DEV_USER_TENANTS: the tenant
-    their local sessions are imported into), so sign-in lands there. Empty means every
-    development tenant."""
+    their local sessions are imported into), so sign-in lands there. Empty means every seeded
+    tenant."""
 
     email: str
     name: str
@@ -48,18 +52,26 @@ async def seed_dev_accounts(
     passwords: Passwords,
     *,
     env: str,
+    samples: bool = False,
     developer: Developer | None = None,
 ) -> SeedResult:
     if env != "development":
         raise SeedRefusedError("development accounts are only seeded when AGENTOS_ENV=development")
     document = json.loads(await asyncio.to_thread(path.read_text, encoding="utf-8"))
     password = str(document["password"])
-    tenant_ids = {item["slug"]: UUID(item["id"]) for item in document["tenants"]}
+    synthetic = [UUID(item["id"]) for item in document["tenants"]]
+    seeded = [
+        *([document["workspace"]] if developer is not None else []),
+        *(document["tenants"] if samples else []),
+    ]
+    tenant_ids = {item["slug"]: UUID(item["id"]) for item in seeded}
     users_created = memberships_created = 0
+    if developer is None and not samples:
+        _log.warning("no development account seeded; set AGENTOS_DEV_USER_EMAIL")
     async with store.transaction() as tx:
-        for item in document["tenants"]:
+        for item in seeded:
             await tx.upsert_tenant(UUID(item["id"]), item["slug"], item["name"])
-        for item in document["users"]:
+        for item in document["users"] if samples else []:
             user_id = UUID(item["id"])
             email = str(item["email"]).strip().lower()
             if not await tx.existing_user_ids([user_id], [email]):
@@ -100,8 +112,12 @@ async def seed_dev_accounts(
             development = set(tenant_ids.values())
             wanted = set(developer.tenants) or development
             if not wanted <= development:
-                raise ValueError("AGENTOS_DEV_USER_TENANTS names a non-development tenant")
-            for tenant_id in sorted(development, key=str):
+                raise ValueError(
+                    "AGENTOS_DEV_USER_TENANTS names a tenant that is not seeded "
+                    "(the synthetic tenants need AGENTOS_SAMPLE_DATA=on)"
+                )
+            # Also leaves synthetic tenants a stack seeded with samples before.
+            for tenant_id in sorted(development | set(synthetic), key=str):
                 if tenant_id in wanted:
                     memberships_created += int(
                         await tx.add_membership_if_missing(tenant_id, user_id, "admin")

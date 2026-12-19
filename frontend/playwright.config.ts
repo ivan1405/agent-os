@@ -3,7 +3,7 @@ import { defineConfig, devices } from "@playwright/test";
 const port = Number(process.env.E2E_PORT ?? 5174);
 const baseURL = `http://127.0.0.1:${port}`;
 
-/** Smoke journeys run against the Vite dev server with the typed mock API (no backend needed). */
+/** Smoke journeys run against the Vite dev server in `mocks` mode: the typed mock API, no backend. */
 export default defineConfig({
   testDir: "e2e",
   fullyParallel: true,
@@ -19,9 +19,8 @@ export default defineConfig({
     { name: "mobile", use: { ...devices["Pixel 7"] } },
   ],
   webServer: {
-    command: `npm run dev -- --host 127.0.0.1 --port ${port} --strictPort`,
+    command: `npm run dev -- --mode mocks --host 127.0.0.1 --port ${port} --strictPort`,
     url: baseURL,
     reuseExistingServer: !process.env.CI,
-    env: { VITE_API_MOCKS: "true" },
   },
 });

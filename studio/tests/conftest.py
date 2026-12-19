@@ -132,6 +132,8 @@ def make_settings(secrets_dir: Path, database_url: str | None = None) -> Setting
         database_user="studio",
         log_level="INFO",
         manifest_path=MANIFEST,
+        providers=("local", "openai", "anthropic"),
+        tools=("catalog.search",),
     )
 
 

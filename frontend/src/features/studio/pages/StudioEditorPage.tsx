@@ -82,8 +82,8 @@ function fromDraft(d: Draft): Local {
     name: d.name,
     description: d.description,
     instructions: d.instructions,
-    provider: d.model?.provider ?? "local",
-    model: d.model?.model ?? "deterministic",
+    provider: d.model?.provider ?? "",
+    model: d.model?.model ?? "",
     tools: d.tools,
     input_schema: d.input_schema ? JSON.stringify(d.input_schema, null, 2) : "",
     visibility: d.visibility,
@@ -152,7 +152,7 @@ function Editor({ draft, onReload }: { draft: Draft; onReload: () => void }) {
   const schemaError =
     local.input_schema.trim() && !schema ? "Enter a JSON object, or leave it empty." : null;
   const nextVersion = (draft.latest_version ?? 0) + 1;
-  const providers = options.data?.providers ?? [local.provider];
+  const providers = options.data?.providers ?? (local.provider ? [local.provider] : []);
   const localModels = options.data?.local_models ?? [local.model];
 
   const update = (patch: Partial<Local>) => setLocal((d) => ({ ...d, ...patch }));
@@ -375,6 +375,7 @@ function Editor({ draft, onReload }: { draft: Draft; onReload: () => void }) {
                         })
                       }
                     >
+                      {local.provider ? null : <option value="">Choose a provider</option>}
                       {providers.map((v) => (
                         <option key={v} value={v}>
                           {v}

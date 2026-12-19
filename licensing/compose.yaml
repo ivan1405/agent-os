@@ -3,8 +3,10 @@ x-licensing: &licensing
   image: agentos/licensing:${AGENTOS_TAG:-dev}
   environment:
     AGENTOS_ENV: ${AGENTOS_ENV:-production}
-    # Development only: licence every module for the development tenants (`all` or `none`).
+    # Development only: licence every module for the development tenants (`all` or `none`):
+    # your Local tenant, plus the synthetic tenants when AGENTOS_SAMPLE_DATA=on.
     AGENTOS_DEV_LICENSES: ${AGENTOS_DEV_LICENSES:-all}
+    AGENTOS_SAMPLE_DATA: ${AGENTOS_SAMPLE_DATA:-off}
     AGENTOS_MODULE_ID: licensing
     AGENTOS_SECRETS_DIR: /run/agentos
     AGENTOS_DATABASE_HOST: postgres

@@ -1,5 +1,6 @@
 {
   "password": "agentos-dev",
+  "workspace": {"id": "9e4c2a1f-7b3d-4f8e-a6c5-3d2b1e0f4a77", "slug": "local", "name": "Local"},
   "tenants": [
     {"id": "0b7d1c3e-5a40-4c5e-9a43-1f0a7c2e9b01", "slug": "northwind", "name": "Northwind Labs"},
     {"id": "6f2e8a91-3c4b-4d7e-8f10-2a9b5c6d7e02", "slug": "contoso", "name": "Contoso Retail"}

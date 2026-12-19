@@ -20,6 +20,7 @@ class Settings:
     expiry_interval_seconds: float = 30.0
     dev_licenses: str = "none"
     dev_accounts_path: Path = Path("/app/dev-accounts.json")
+    sample_data: bool = False
 
     @property
     def development(self) -> bool:
@@ -32,6 +33,9 @@ class Settings:
         dev_licenses = env.get("AGENTOS_DEV_LICENSES", "none")
         if dev_licenses not in ("all", "none"):
             raise ValueError("AGENTOS_DEV_LICENSES must be 'all' or 'none'")
+        samples = env.get("AGENTOS_SAMPLE_DATA") or "off"
+        if samples not in ("on", "off"):
+            raise ValueError("AGENTOS_SAMPLE_DATA must be on or off")
         return cls(
             env=env.get("AGENTOS_ENV", "production"),
             secrets_dir=secrets_dir,
@@ -44,6 +48,7 @@ class Settings:
             expiry_interval_seconds=float(env.get("AGENTOS_LICENSE_EXPIRY_INTERVAL", "30")),
             dev_licenses=dev_licenses,
             dev_accounts_path=Path(env.get("AGENTOS_DEV_ACCOUNTS", "/app/dev-accounts.json")),
+            sample_data=samples == "on",
         )
 
     def broker_password(self) -> str:

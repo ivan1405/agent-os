@@ -1,4 +1,4 @@
 /// <reference types="vite/client" />
 
-/** True only in `vite` dev with the typed mock API enabled; false in every production build. */
+/** True only in `vite --mode mocks` (the Playwright smoke suite); false for `npm run dev` and builds. */
 declare const __AGENTOS_MOCKS__: boolean;

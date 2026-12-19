@@ -85,7 +85,9 @@ def drop_database(admin_url: URL, url: URL) -> None:
 async def _seed(url: URL) -> None:
     engine = create_async_engine(url)
     try:
-        await seed_dev_accounts(IdentityStore(engine), DEV_ACCOUNTS, Passwords(), env="development")
+        await seed_dev_accounts(
+            IdentityStore(engine), DEV_ACCOUNTS, Passwords(), env="development", samples=True
+        )
     finally:
         await engine.dispose()
 

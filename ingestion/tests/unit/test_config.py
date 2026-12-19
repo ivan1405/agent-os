@@ -8,8 +8,15 @@ from agentos_ingestion.config import ConfigError, load_settings, parse_roots
 TENANT = "0b7d1c3e-5a40-4c5e-9a43-1f0a7c2e9b01"
 
 
-def test_default_settings_only_expose_synthetic_fixture_roots() -> None:
-    settings = load_settings({"AGENTOS_INGESTION_FIXTURES_DIR": "/app/fixtures"})
+def test_default_settings_expose_no_sample_roots() -> None:
+    assert load_settings({"AGENTOS_INGESTION_FIXTURES_DIR": "/app/fixtures"}).roots == ()
+
+
+@pytest.mark.parametrize("mode", ["on", "auto"])
+def test_sample_roots_are_opt_in(mode: str) -> None:
+    settings = load_settings(
+        {"AGENTOS_INGESTION_FIXTURES_DIR": "/app/fixtures", "AGENTOS_INGESTION_FIXTURES": mode}
+    )
     assert [(r.name, r.kind, r.path, r.fixtures) for r in settings.roots] == [
         ("fixtures-claude-code", "claude_code", Path("/app/fixtures/claude_code"), True),
         ("fixtures-codex", "codex", Path("/app/fixtures/codex"), True),
@@ -50,6 +57,14 @@ def test_connected_tool_folders_replace_the_sample_fixtures_unless_they_are_forc
         "fixtures-codex",
         "claude-code",
     ]
+
+
+def test_the_sample_data_switch_offers_the_sample_roots_unless_fixtures_say_otherwise() -> None:
+    base = {"AGENTOS_INGESTION_FIXTURES_DIR": "/app/fixtures", "AGENTOS_SAMPLE_DATA": "on"}
+    assert [r.name for r in load_settings(base).roots] == ["fixtures-claude-code", "fixtures-codex"]
+    assert load_settings({**base, "AGENTOS_INGESTION_FIXTURES": "off"}).roots == ()
+    with pytest.raises(ConfigError, match="AGENTOS_SAMPLE_DATA"):
+        load_settings({"AGENTOS_SAMPLE_DATA": "yes"})
 
 
 def test_fixture_switch_rejects_unknown_values() -> None:

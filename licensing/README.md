@@ -26,8 +26,9 @@ asks before a licensed action. HTTP contract:
   event to the transactional outbox in the same transaction; the relay in the
   API process publishes it to JetStream.
 - Development default: when `AGENTOS_ENV=development` and `AGENTOS_DEV_LICENSES=all`,
-  `agentos-licensing migrate` grants every licensable module to every tenant in
-  `contracts/auth/dev-accounts.json` (actor `system:dev-licenses`). It only creates
+  `agentos-licensing migrate` grants every licensable module to the Local `workspace`
+  tenant in `contracts/auth/dev-accounts.json`, plus its synthetic tenants when
+  `AGENTOS_SAMPLE_DATA=on` (actor `system:dev-licenses`). It only creates
   missing grants, so a grant an operator suspended or revoked stays that way on the
   next start. Outside development it never runs.
 - Operators (`op: true`) manage plans and grants and read the audit. Tenant
@@ -52,6 +53,7 @@ asks before a licensed action. HTTP contract:
 | `AGENTOS_LICENSE_EXPIRY_INTERVAL` | `30` |
 | `AGENTOS_DEV_LICENSES` | `none` (`all` in Compose; only used when `AGENTOS_ENV=development`) |
 | `AGENTOS_DEV_ACCOUNTS` | `/app/dev-accounts.json` |
+| `AGENTOS_SAMPLE_DATA` | `off`; `on` also licenses the synthetic tenants |
 
 ## Commands
 

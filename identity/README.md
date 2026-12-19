@@ -30,14 +30,18 @@ Implements [`contracts/auth/README.md`](../contracts/auth/README.md) and
   `service_secret` SHA-256 matches `service_clients.json`; the file is re-read
   when it changes) and `GET /internal/v1/tenants/{id}/approval-requirements`
   for governance, runtime, distribution, marketplace and registry.
-- `AGENTOS_ENV=development` seeds [`dev-accounts.json`](../contracts/auth/dev-accounts.json)
-  after migrations; any other environment refuses to seed.
+- `AGENTOS_ENV=development` seeds your own sign-in after migrations
+  (`AGENTOS_DEV_USER_EMAIL`, an admin of `AGENTOS_DEV_USER_TENANTS`, by default the Local
+  `workspace` tenant of [`dev-accounts.json`](../contracts/auth/dev-accounts.json)). The
+  synthetic tenants and users in that file are seeded only with `AGENTOS_SAMPLE_DATA=on`.
+  Any other environment refuses to seed.
 
 ## Configuration
 
 | Variable | Default |
 | --- | --- |
 | `AGENTOS_ENV` | `production` |
+| `AGENTOS_SAMPLE_DATA` | `off`; `on` also seeds the synthetic accounts (development only) |
 | `AGENTOS_SECRETS_DIR` | `/run/agentos` (`db_password`, `signing_key.pem`, optional `signing_key.previous.pem`, `service_clients.json`) |
 | `AGENTOS_DATABASE_HOST` / `_PORT` / `_NAME` / `_USER` | `postgres` / `5432` / `identity` / `identity` |
 | `AGENTOS_DATABASE_URL` | unset; overrides the above (tests) |

@@ -8,7 +8,6 @@
   },
   "scripts": {
     "dev": "vite",
-    "dev:gateway": "vite --mode gateway",
     "build": "vite build && node scripts/check-dist.mjs",
     "preview": "vite preview",
     "typecheck": "tsc -b",

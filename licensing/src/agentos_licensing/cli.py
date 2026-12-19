@@ -56,7 +56,9 @@ async def _grant_dev_licenses(settings: Any) -> None:
             Cursors.from_secret(settings.service_secret()),
         )
         await grant_dev_licenses(
-            service, dev_tenant_ids(settings.dev_accounts_path), env=settings.env
+            service,
+            dev_tenant_ids(settings.dev_accounts_path, samples=settings.sample_data),
+            env=settings.env,
         )
     finally:
         await engine.dispose()

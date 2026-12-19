@@ -3,6 +3,7 @@
 import asyncio
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 import httpx
 import pytest
@@ -14,6 +15,7 @@ from tests.integration.conftest import ALEMBIC_INI
 
 pytestmark = pytest.mark.integration
 DEV_ACCOUNTS = REPO_ROOT / "contracts/auth/dev-accounts.json"
+LOCAL = UUID("9e4c2a1f-7b3d-4f8e-a6c5-3d2b1e0f4a77")
 EVERY_MODULE = [("evaluations", "active"), ("finops", "active"), ("governance", "active")]
 
 
@@ -24,10 +26,12 @@ async def migrate(
     *,
     env: str,
     dev_licenses: str,
+    sample_data: str = "on",
 ) -> None:
     for name, value in {
         "AGENTOS_ENV": env,
         "AGENTOS_DEV_LICENSES": dev_licenses,
+        "AGENTOS_SAMPLE_DATA": sample_data,
         "AGENTOS_DATABASE_URL": database_url.render_as_string(hide_password=False),
         "AGENTOS_SECRETS_DIR": str(secrets_dir),
         "AGENTOS_CATALOG": str(CATALOG),
@@ -104,5 +108,26 @@ async def test_migrate_grants_nothing_outside_development_or_when_switched_off(
 ) -> None:
     await migrate(monkeypatch, database_url, secrets_dir, env=env, dev_licenses=dev_licenses)
 
+    assert await grants(client, tokens, TENANT_A) == []
+    assert await grants(client, tokens, TENANT_B) == []
+
+
+async def test_without_sample_data_only_the_local_tenant_is_licensed(
+    client: httpx.AsyncClient,
+    tokens: Tokens,
+    database_url: URL,
+    secrets_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    await migrate(
+        monkeypatch,
+        database_url,
+        secrets_dir,
+        env="development",
+        dev_licenses="all",
+        sample_data="off",
+    )
+
+    assert await grants(client, tokens, LOCAL) == EVERY_MODULE
     assert await grants(client, tokens, TENANT_A) == []
     assert await grants(client, tokens, TENANT_B) == []

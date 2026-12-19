@@ -10,8 +10,9 @@ import { applyTheme, resolveInitialTheme } from "./styles/ThemeProvider";
 async function start(): Promise<void> {
   const theme = resolveInitialTheme();
   applyTheme(theme);
-  // Development only: the typed mock API. The constant is false in production builds, so the
-  // bundler drops this branch and the mock layer (scripts/check-dist.mjs verifies it).
+  // Smoke tests only (`vite --mode mocks`): the typed mock API. The constant is false for
+  // `npm run dev` and production builds, so the bundler drops this branch and the mock layer
+  // (scripts/check-dist.mjs verifies it).
   if (__AGENTOS_MOCKS__) {
     const { startMockApi } = await import("./mocks/browser");
     await startMockApi();

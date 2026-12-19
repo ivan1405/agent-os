@@ -85,7 +85,9 @@ class Api:
 async def api(engine: AsyncEngine) -> AsyncIterator[Api]:
     platform = Platform()
     http = platform.http()
-    settings = load_settings({"AGENTOS_INGESTION_FIXTURES_DIR": str(FIXTURES)})
+    settings = load_settings(
+        {"AGENTOS_INGESTION_FIXTURES_DIR": str(FIXTURES), "AGENTOS_INGESTION_FIXTURES": "on"}
+    )
     roots = {root.name: root for root in settings.roots}
     roots["contoso-only"] = RootConfig(
         "contoso-only", "codex", FIXTURES / "codex", frozenset({CONTOSO})

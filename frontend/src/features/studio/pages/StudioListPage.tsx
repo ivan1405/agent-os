@@ -17,7 +17,13 @@ import { VISIBILITY_LABEL } from "@/features/registry/api";
 import { errorMessage, fieldErrors } from "@/lib/api/errors";
 import { useCan } from "@/lib/capabilities/CapabilitiesProvider";
 import { formatRelative } from "@/lib/format";
-import { useCreateDraft, useDrafts, type DraftVisibility } from "../api";
+import {
+  useCreateDraft,
+  useDrafts,
+  useStudioOptions,
+  type DraftVisibility,
+  type StudioOptions,
+} from "../api";
 
 export function StudioListPage() {
   const drafts = useDrafts();
@@ -104,16 +110,26 @@ export function StudioListPage() {
   );
 }
 
-/** New drafts start publishable: the deterministic local model and a single text input. */
-const STARTER = {
-  model: { provider: "local", model: "deterministic" },
-  input_schema: {
-    type: "object",
-    properties: { text: { type: "string", description: "What the agent should work on." } },
-    required: ["text"],
-    additionalProperties: false,
-  },
+const INPUT_SCHEMA = {
+  type: "object",
+  properties: { text: { type: "string", description: "What the agent should work on." } },
+  required: ["text"],
+  additionalProperties: false,
 };
+
+/**
+ * New drafts start with a single text input; the model is chosen in the editor. Only the simulated
+ * `local` provider, offered with sample data, starts them publishable on its first model.
+ */
+function starter(options: StudioOptions | undefined) {
+  const provider = options?.providers[0];
+  return provider === "local"
+    ? {
+        model: { provider, model: options?.local_models[0] ?? "deterministic" },
+        input_schema: INPUT_SCHEMA,
+      }
+    : { input_schema: INPUT_SCHEMA };
+}
 
 function NewAgentDialog({ onClose }: { onClose: () => void }) {
   const [form, setForm] = useState({
@@ -123,13 +139,14 @@ function NewAgentDialog({ onClose }: { onClose: () => void }) {
     visibility: "private" as DraftVisibility,
   });
   const create = useCreateDraft();
+  const options = useStudioOptions();
   const navigate = useNavigate();
   const toast = useToast();
   const errors = fieldErrors(create.error);
   const submit = (event: FormEvent) => {
     event.preventDefault();
     create.mutate(
-      { ...STARTER, ...form },
+      { ...starter(options.data), ...form },
       {
         onSuccess: (draft) => {
           toast.success(`Draft created for ${draft.name}.`);

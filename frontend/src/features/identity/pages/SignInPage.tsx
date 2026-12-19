@@ -6,7 +6,6 @@ import { Field, TextInput } from "@/components/ui/Form";
 import { InlineNotice } from "@/components/ui/States";
 import { ApiError } from "@/lib/api/client";
 import { useSession } from "@/lib/auth/session";
-import { DEV_PASSWORD, DEV_TENANTS, DEV_USERS } from "../devAccounts";
 
 function safeNext(value: string | null): string {
   return value && value.startsWith("/") && !value.startsWith("//") ? value : "/";
@@ -107,52 +106,7 @@ export function SignInPage() {
             </Button>
           </form>
         </section>
-        {import.meta.env.DEV ? (
-          <DevAccounts
-            onPick={(value) => {
-              setEmail(value);
-              setPassword(DEV_PASSWORD);
-              setError(null);
-            }}
-          />
-        ) : null}
       </div>
     </main>
-  );
-}
-
-/** Development only: the synthetic accounts from contracts/auth/dev-accounts.json. */
-function DevAccounts({ onPick }: { onPick: (email: string) => void }) {
-  const tenantName = (slug: string) => DEV_TENANTS.find((t) => t.slug === slug)?.name ?? slug;
-  return (
-    <section
-      aria-labelledby="dev-accounts"
-      className="rounded-lg border border-dashed border-line bg-surface-2 p-4"
-    >
-      <h2 id="dev-accounts" className="text-sm font-semibold">
-        Development accounts
-      </h2>
-      <p className="mt-0.5 text-xs text-muted">
-        Synthetic users. Password: {DEV_PASSWORD}. Not available in production builds.
-      </p>
-      <ul className="mt-3 flex flex-col gap-1">
-        {DEV_USERS.map((user) => (
-          <li key={user.id}>
-            <button
-              type="button"
-              onClick={() => onPick(user.email)}
-              className="flex w-full items-center justify-between gap-3 rounded-md px-2 py-1.5 text-left text-sm hover:bg-surface"
-            >
-              <span className="font-medium">{user.name}</span>
-              <span className="truncate text-xs text-fg-2">
-                {user.platform_operator
-                  ? "Platform operator"
-                  : user.memberships.map((m) => `${tenantName(m.tenant)} · ${m.role}`).join(", ")}
-              </span>
-            </button>
-          </li>
-        ))}
-      </ul>
-    </section>
   );
 }

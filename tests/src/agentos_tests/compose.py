@@ -84,6 +84,8 @@ class ComposeProject:
             env={
                 "AGENTOS_HTTP_PORT": http_port,
                 "AGENTOS_ENV": "development",
+                # The suites sign in as the synthetic accounts and run the simulated provider.
+                "AGENTOS_SAMPLE_DATA": "on",
                 "AGENTOS_DEV_LICENSES": "none",
                 "AGENTOS_FINOPS_LIST_PRICES": "off",
             },

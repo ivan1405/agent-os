@@ -1,4 +1,4 @@
-/** AGENTOS_MOCK_LAYER — loaded only by `vite` dev when VITE_API_MOCKS is not "false". */
+/** AGENTOS_MOCK_LAYER — loaded only by `vite --mode mocks`, the Playwright smoke suite's server. */
 import { setupWorker } from "msw/browser";
 import { db, type MockSession } from "./db";
 import { handlers } from "./handlers";

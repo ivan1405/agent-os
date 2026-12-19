@@ -100,7 +100,7 @@ export function IngestionPage() {
           {roots.length ? ", so only the built-in sample sessions are imported" : ""}.{" "}
           <code>make up</code> connects <code>~/.claude/projects</code>,{" "}
           <code>~/.codex/sessions</code> and <code>~/.copilot/session-state</code> when they exist,
-          to Northwind Labs unless <code>AGENTOS_SOURCE_TENANT</code> names another tenant.
+          to your Local tenant unless <code>AGENTOS_SOURCE_TENANT</code> names another tenant.
         </InlineNotice>
       ) : null}
       <QueryView
