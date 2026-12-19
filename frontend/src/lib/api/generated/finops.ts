@@ -447,7 +447,7 @@ export interface components {
              * Dimension
              * @enum {string}
              */
-            dimension: "team" | "agent" | "model" | "provider" | "source" | "date";
+            dimension: "team" | "agent" | "model" | "provider" | "source" | "session" | "date";
             freshness: components["schemas"]["FreshnessOut"];
             /** Items */
             items: components["schemas"]["CostGroupOut"][];
@@ -1601,7 +1601,7 @@ export interface operations {
             query: {
                 agent_id?: string | null;
                 basis?: ("provider_reported" | "estimated" | "unpriced") | null;
-                dimension: "team" | "agent" | "model" | "provider" | "source" | "date";
+                dimension: "team" | "agent" | "model" | "provider" | "source" | "session" | "date";
                 from?: string | null;
                 model?: string | null;
                 provider?: string | null;

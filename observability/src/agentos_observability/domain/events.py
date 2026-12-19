@@ -21,6 +21,14 @@ class _Model(BaseModel):
     model_config = ConfigDict(extra="ignore", frozen=True)
 
 
+class UsageAttributedV1(_Model):
+    """Imported sessions that now belong to a different registry agent (or to none)."""
+
+    source: Literal["claude_code", "codex", "copilot"]
+    session_ids: Annotated[tuple[Identifier, ...], Field(min_length=1, max_length=500)]
+    agent_id: UUID | None
+
+
 class SessionImportedV1(_Model):
     session_id: Identifier
     source: Literal["claude_code", "codex", "copilot"]

@@ -2,13 +2,15 @@
 
 Optional module (`kind: optional`, Compose profile and entitlement `ingestion`). It imports
 local agent session logs from Claude Code, Codex and GitHub Copilot CLI, plus versioned normalized batches,
-into metadata-only records, and publishes `session.imported.v1` and `usage.recorded.v1`
+into metadata-only records, and publishes `session.imported.v1`, `usage.recorded.v1` and
+`usage.attributed.v1`
 through a transactional outbox. FinOps and Observability read usage through the
 tenant-scoped export.
 
 - HTTP contract: [`contracts/http/ingestion/v1/openapi.yaml`](../contracts/http/ingestion/v1/openapi.yaml)
 - Events: [`session.imported`](../contracts/events/session.imported/v1/schema.json),
-  [`usage.recorded`](../contracts/events/usage.recorded/v1/schema.json)
+  [`usage.recorded`](../contracts/events/usage.recorded/v1/schema.json),
+  [`usage.attributed`](../contracts/events/usage.attributed/v1/schema.json)
 - Manifest: [`module.yaml`](module.yaml)
 
 ## Processes
@@ -161,6 +163,14 @@ skipped (schema drift does not fail an import).
 - Owners map a project or a whole source to a registry agent id. Imported sessions stay
   distinct from native registry agents; unmapped sessions and usage remain visible to
   every role allowed to read them (`mapped=false` filter).
+- A mapping change also moves usage that was already published: ingestion updates its own
+  usage rows and publishes `usage.attributed.v1` (tool, session ids, new agent or `null`),
+  and FinOps and Observability move their stored records. Usage published later carries
+  the new agent. Project mappings still win over source mappings.
+- `GET /api/v1/ingestion/tools` lists each coding tool with sources or sessions in the
+  tenant: session, mapped-session and project counts, first and last activity, models,
+  token sums and its sources' mappings. The Registry's "Discovered" list uses it; cost
+  comes from FinOps (`source` and `session` breakdowns). Sessions carry their token sums.
 
 ### Usage export
 

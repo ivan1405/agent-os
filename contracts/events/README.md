@@ -12,6 +12,7 @@ to subject `events.<type>.v<major>`.
 | `run.completed.v1` | runtime | observability, evaluations |
 | `usage.recorded.v1` | runtime and ingestion | observability, finops |
 | `session.imported.v1` | ingestion | observability |
+| `usage.attributed.v1` | ingestion | observability, finops |
 | `license.changed.v1` | licensing | api-gateway, finops, evaluations, governance, distribution |
 | `evaluation.completed.v1` | evaluations | governance, registry |
 | `approval.decided.v1` | governance | registry, marketplace, distribution |

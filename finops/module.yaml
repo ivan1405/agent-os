@@ -56,6 +56,7 @@ events:
   publishes: []
   consumes:
     - usage.recorded.v1
+    - usage.attributed.v1
     - license.changed.v1
 ui:
   feature: finops

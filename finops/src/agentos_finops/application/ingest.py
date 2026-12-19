@@ -17,14 +17,21 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from agentos_finops.adapters.licensing import LicenseGate, LicensingUnavailableError
 from agentos_finops.adapters.tables import backfills, dead_letters, event_inbox, license_states
 from agentos_finops.application.budgets import evaluate_budgets
-from agentos_finops.application.costlines import record_skip, store_usage
+from agentos_finops.application.costlines import reattribute_usage, record_skip, store_usage
 from agentos_finops.domain.budgets import month_of
-from agentos_finops.domain.usage import USAGE_PRODUCERS, UsageFact, UsageRecordedV1
+from agentos_finops.domain.usage import (
+    USAGE_PRODUCERS,
+    UsageAttributedV1,
+    UsageFact,
+    UsageRecordedV1,
+)
 from agentos_finops.settings import MODULE_ID
 
 USAGE_REF = "usage.recorded.v1"
 LICENSE_REF = "license.changed.v1"
+ATTRIBUTION_REF = "usage.attributed.v1"
 USAGE_CONSUMER = durable_name(MODULE_ID, USAGE_REF)
+ATTRIBUTION_CONSUMER = durable_name(MODULE_ID, ATTRIBUTION_REF)
 LICENSE_CONSUMER = durable_name(MODULE_ID, LICENSE_REF)
 ENTITLEMENT = MODULE_ID
 
@@ -119,6 +126,47 @@ class UsageConsumer:
                 await record_skip(
                     conn, envelope.tenant_id, occurred_at, "licensing_unavailable", self._clock()
                 )
+
+
+class AttributionConsumer:
+    """Moves stored imported usage to the agent its sessions now belong to. Usage stored later
+    already carries that agent; an unlicensed tenant has nothing stored to move."""
+
+    def __init__(self, engine: AsyncEngine, gate: LicenseGate, clock: Clock = utc_now) -> None:
+        self._engine = engine
+        self._gate = gate
+        self._clock = clock
+
+    async def handle(self, envelope: EventEnvelope) -> Outcome:
+        if envelope.ref != ATTRIBUTION_REF:
+            await _dead_letter(
+                self._engine, envelope, ATTRIBUTION_CONSUMER, "unexpected_event_type"
+            )
+            return "rejected"
+        if envelope.producer != "ingestion":
+            await _dead_letter(self._engine, envelope, ATTRIBUTION_CONSUMER, "unexpected_producer")
+            return "rejected"
+        try:
+            payload = UsageAttributedV1.model_validate(envelope.data)
+        except ValidationError:
+            await _dead_letter(self._engine, envelope, ATTRIBUTION_CONSUMER, "invalid_payload")
+            return "rejected"
+        status = await self._gate.status(envelope.tenant_id)
+        now = self._clock()
+        async with self._engine.begin() as conn:
+            if not await claim(conn, event_inbox, envelope, ATTRIBUTION_CONSUMER):
+                return "duplicate_event"
+            if status != "active":
+                return "skipped"
+            months = await reattribute_usage(
+                conn, envelope.tenant_id, payload.source, payload.session_ids, payload.agent_id
+            )
+            for month in sorted(months):
+                await evaluate_budgets(conn, envelope.tenant_id, month, now)
+        return "applied" if months else "ignored"
+
+    async def on_dead_letter(self, envelope: EventEnvelope, exc: BaseException) -> None:
+        await _dead_letter(self._engine, envelope, ATTRIBUTION_CONSUMER, "handler_failed")
 
 
 class LicenseConsumer:

@@ -5,13 +5,16 @@ from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
 
-from sqlalchemy import ColumnElement, Row, and_, func, or_, select, text, update
+from agentos_messaging.envelope import EventEnvelope
+from agentos_messaging.outbox import enqueue
+from sqlalchemy import ColumnElement, Row, and_, exists, func, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from agentos_ingestion.adapters.store import iso
 from agentos_ingestion.adapters.tables import (
+    event_outbox,
     export_counters,
     import_runs,
     projects,
@@ -21,7 +24,7 @@ from agentos_ingestion.adapters.tables import (
     sources,
     usage_records,
 )
-from agentos_ingestion.config import RootConfig
+from agentos_ingestion.config import MODULE_ID, RootConfig
 from agentos_ingestion.domain import identity
 from agentos_ingestion.domain.diagnostics import DETAILS, ERRORS
 from agentos_ingestion.domain.tokens import CATEGORIES
@@ -510,6 +513,28 @@ async def _source_agents(
     return {row.id: row.agent_id for row in result}
 
 
+_NO_TOKENS: dict[str, int | None] = dict.fromkeys(CATEGORIES)
+
+
+def _token_sums(row: Any) -> dict[str, int | None]:
+    """Sums of reported counts; a category no record reported stays null, never zero."""
+    return {name: None if row[name] is None else int(row[name]) for name in CATEGORIES}
+
+
+async def _session_tokens(
+    conn: AsyncConnection, tenant_id: UUID, session_pks: Sequence[UUID]
+) -> dict[UUID, dict[str, int | None]]:
+    if not session_pks:
+        return {}
+    u = usage_records.c
+    result = await conn.execute(
+        select(u.session_pk, *(func.sum(u[name]).label(name) for name in CATEGORIES))
+        .where(u.tenant_id == tenant_id, u.session_pk.in_(session_pks))
+        .group_by(u.session_pk)
+    )
+    return {row.session_pk: _token_sums(row._mapping) for row in result}
+
+
 def _label(key: str | None, project: Row[Any] | None) -> str | None:
     if key is None:
         return None
@@ -525,6 +550,7 @@ async def session_views(
         conn, tenant_id, sorted({row.project_key for row in rows if row.project_key})
     )
     agents = await _source_agents(conn, tenant_id, sorted({row.first_source_id for row in rows}))
+    tokens = await _session_tokens(conn, tenant_id, [row.id for row in rows])
     views = []
     for row in rows:
         project = project_rows.get(row.project_key) if row.project_key else None
@@ -550,6 +576,7 @@ async def session_views(
                 "tool_call_count": row.tool_call_count,
                 "tool_names": list(row.tool_names),
                 "models": list(row.models),
+                "tokens": tokens.get(row.id, _NO_TOKENS),
                 "revision": max(row.revision, 1),
                 "source_ids": list(row.source_ids),
             }
@@ -557,7 +584,8 @@ async def session_views(
     return views
 
 
-def _session_mapping_filter(tenant_id: UUID, mapped: bool | None, agent_id: UUID | None) -> Any:
+def _effective_agent(tenant_id: UUID) -> Any:
+    """The agent a session belongs to: its project's mapping, else its first source's."""
     project_agent = (
         select(projects.c.agent_id)
         .where(
@@ -571,7 +599,11 @@ def _session_mapping_filter(tenant_id: UUID, mapped: bool | None, agent_id: UUID
         .where(sources.c.tenant_id == tenant_id, sources.c.id == sessions.c.first_source_id)
         .scalar_subquery()
     )
-    effective = func.coalesce(project_agent, source_agent)
+    return func.coalesce(project_agent, source_agent)
+
+
+def _session_mapping_filter(tenant_id: UUID, mapped: bool | None, agent_id: UUID | None) -> Any:
+    effective = _effective_agent(tenant_id)
     conditions: list[ColumnElement[bool]] = []
     if mapped is True:
         conditions.append(effective.is_not(None))
@@ -673,6 +705,75 @@ async def list_projects(
     return items, ({"k": rows[-1].project_key} if more else None)
 
 
+TOOL_KINDS = ("claude_code", "codex", "copilot")
+
+
+async def list_tools(conn: AsyncConnection, tenant_id: UUID) -> list[dict[str, Any]]:
+    """Coding tools seen in this tenant's sources or sessions, with their activity and mapping."""
+    s = sessions.c
+    activity = {
+        row.kind: row
+        for row in await conn.execute(
+            select(
+                s.kind,
+                func.count().label("session_count"),
+                func.count().filter(_session_mapping_filter(tenant_id, True, None)).label("mapped"),
+                func.count(func.distinct(s.project_key)).label("project_count"),
+                func.min(s.started_at).label("first_active_at"),
+                func.max(func.coalesce(s.ended_at, s.started_at)).label("last_active_at"),
+            )
+            .where(s.tenant_id == tenant_id, s.revision > 0)
+            .group_by(s.kind)
+        )
+    }
+    u = usage_records.c
+    tokens = {
+        row.kind: row
+        for row in await conn.execute(
+            select(u.kind, *(func.sum(u[name]).label(name) for name in CATEGORIES))
+            .where(u.tenant_id == tenant_id)
+            .group_by(u.kind)
+        )
+    }
+    model = func.jsonb_array_elements_text(s.models).label("model")
+    models: dict[str, list[str]] = {}
+    for row in await conn.execute(
+        select(s.kind, model).where(s.tenant_id == tenant_id, s.revision > 0).distinct()
+    ):
+        models.setdefault(row.kind, []).append(row.model)
+    bound: dict[str, list[Any]] = {}
+    for source in await conn.execute(
+        select(sources.c.id, sources.c.kind, sources.c.agent_id)
+        .where(sources.c.tenant_id == tenant_id, sources.c.kind.in_(TOOL_KINDS))
+        .order_by(sources.c.created_at, sources.c.id)
+    ):
+        bound.setdefault(source.kind, []).append(source)
+    items = []
+    for kind in sorted(set(activity) | set(bound)):
+        stats = activity.get(kind)
+        sums = tokens.get(kind)
+        agents = {row.agent_id for row in bound.get(kind, [])}
+        agent = agents.pop() if len(agents) == 1 else None
+        items.append(
+            {
+                "kind": kind,
+                "agent_id": str(agent) if agent else None,
+                "sources": [
+                    {"id": str(row.id), "agent_id": str(row.agent_id) if row.agent_id else None}
+                    for row in bound.get(kind, [])
+                ],
+                "session_count": stats.session_count if stats else 0,
+                "mapped_session_count": stats.mapped if stats else 0,
+                "project_count": stats.project_count if stats else 0,
+                "first_active_at": _iso(stats.first_active_at) if stats else None,
+                "last_active_at": _iso(stats.last_active_at) if stats else None,
+                "models": sorted(models.get(kind, [])),
+                "tokens": _token_sums(sums._mapping) if sums else _NO_TOKENS,
+            }
+        )
+    return sorted(items, key=lambda item: (-int(item["session_count"]), str(item["kind"])))
+
+
 async def map_project(
     conn: AsyncConnection,
     tenant_id: UUID,
@@ -694,6 +795,72 @@ async def map_project(
         return None
     counts = await _session_counts(conn, tenant_id, [key])
     return _project_view(row, counts.get(key, 0))
+
+
+ATTRIBUTION_BATCH = 500
+
+
+async def reattribute(
+    conn: AsyncConnection,
+    tenant_id: UUID,
+    *,
+    source_id: UUID | None = None,
+    project_key: str | None = None,
+    correlation_id: str | None = None,
+) -> int:
+    """After a source or project mapping changed: point the published usage of its sessions at
+    their current agent and publish usage.attributed.v1 so FinOps and Observability follow.
+    Usage that is not published yet picks up the mapping when it is. Returns the sessions moved."""
+    s, u = sessions.c, usage_records.c
+    scope = (
+        s.first_source_id == source_id if source_id is not None else s.project_key == project_key
+    )
+    current = (
+        select(s.id, s.kind, s.session_id, _effective_agent(tenant_id).label("agent_id"))
+        .where(s.tenant_id == tenant_id, scope)
+        .subquery()
+    )
+    moved = exists(
+        select(u.id).where(
+            u.tenant_id == tenant_id,
+            u.session_pk == current.c.id,
+            u.sequence.is_not(None),
+            u.agent_id.is_distinct_from(current.c.agent_id),
+        )
+    )
+    rows = (
+        await conn.execute(
+            select(current).where(moved).order_by(current.c.kind, current.c.session_id)
+        )
+    ).all()
+    groups: dict[tuple[str, UUID | None], list[Row[Any]]] = {}
+    for row in rows:
+        groups.setdefault((row.kind, row.agent_id), []).append(row)
+    for (kind, agent), members in groups.items():
+        for start in range(0, len(members), ATTRIBUTION_BATCH):
+            batch = members[start : start + ATTRIBUTION_BATCH]
+            await conn.execute(
+                update(usage_records)
+                .where(
+                    u.tenant_id == tenant_id,
+                    u.session_pk.in_([row.id for row in batch]),
+                    u.sequence.is_not(None),
+                )
+                .values(agent_id=agent, updated_at=func.now())
+            )
+            envelope = EventEnvelope.new(
+                "usage.attributed.v1",
+                producer=MODULE_ID,
+                tenant_id=tenant_id,
+                correlation_id=correlation_id,
+                data={
+                    "source": kind,
+                    "session_ids": [row.session_id for row in batch],
+                    "agent_id": str(agent) if agent else None,
+                },
+            )
+            await enqueue(conn, event_outbox, envelope)
+    return len(rows)
 
 
 async def export_boundary(conn: AsyncConnection, tenant_id: UUID) -> int:

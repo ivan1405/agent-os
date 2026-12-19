@@ -23,7 +23,7 @@ import { errorResponse, guard, paginate, API } from "../http";
 
 const DAY = 86_400_000;
 const DECIMAL = /^[0-9]{1,12}(\.[0-9]{1,12})?$/;
-const DIMENSIONS = ["team", "agent", "model", "provider", "source", "date"] as const;
+const DIMENSIONS = ["team", "agent", "model", "provider", "source", "session", "date"] as const;
 const SCOPES = ["tenant", "team", "agent", "model", "source"] as const;
 const SOURCES: UsageSource[] = ["native", "claude_code", "codex"];
 const NOTICE = "Estimated from token usage and versioned price tables. Not an invoice.";
@@ -122,6 +122,8 @@ function keyOf(data: TenantData, u: MockUsageRecord, dimension: (typeof DIMENSIO
       return u.occurred_at.slice(0, 10);
     case "model":
       return `${u.provider}/${u.model}`;
+    case "session":
+      return u.session_id ?? "";
     default:
       return u[dimension];
   }

@@ -85,6 +85,17 @@ class UsageRecordedV1(_Model):
         )
 
 
+class UsageAttributedV1(_Model):
+    """contracts/events/usage.attributed/v1 `data`: imported sessions that changed agent."""
+
+    source: Literal["claude_code", "codex", "copilot"]
+    session_ids: Annotated[
+        tuple[Annotated[str, StringConstraints(min_length=1, max_length=300)], ...],
+        Field(min_length=1, max_length=500),
+    ]
+    agent_id: UUID | None
+
+
 @dataclass(frozen=True, slots=True)
 class UsageFact:
     """One tenant-scoped usage record as FinOps stores it. The key is (tenant_id, usage_id)."""

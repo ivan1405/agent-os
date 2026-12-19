@@ -35,7 +35,7 @@ from agentos_finops.adapters.tables import (
 from agentos_finops.application.ingest import USAGE_CONSUMER
 from agentos_finops.domain.pricing import MISSING_TOKENS, TOKEN_CATEGORIES
 
-DIMENSIONS = ("team", "agent", "model", "provider", "source", "date")
+DIMENSIONS = ("team", "agent", "model", "provider", "source", "session", "date")
 UNASSIGNED_TEAM = "unassigned"
 UNATTRIBUTED_AGENT = "unattributed"
 
@@ -124,6 +124,8 @@ def _key_expression(dimension: str) -> ColumnElement[Any]:
         return cost_lines.c.provider
     if dimension == "source":
         return cost_lines.c.source_kind
+    if dimension == "session":
+        return func.coalesce(cost_lines.c.session_id, literal_column("''"))
     if dimension == "date":
         return func.to_char(
             func.timezone(literal_column("'UTC'"), cost_lines.c.occurred_at),

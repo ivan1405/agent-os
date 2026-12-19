@@ -273,6 +273,7 @@
         "publishes": [],
         "consumes": [
           "usage.recorded.v1",
+          "usage.attributed.v1",
           "license.changed.v1"
         ]
       },
@@ -512,6 +513,7 @@
       "events": {
         "publishes": [
           "session.imported.v1",
+          "usage.attributed.v1",
           "usage.recorded.v1"
         ],
         "consumes": []
@@ -736,7 +738,8 @@
         "consumes": [
           "session.imported.v1",
           "run.completed.v1",
-          "usage.recorded.v1"
+          "usage.recorded.v1",
+          "usage.attributed.v1"
         ]
       },
       "ui": {

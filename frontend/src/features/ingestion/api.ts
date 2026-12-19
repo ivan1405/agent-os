@@ -21,6 +21,8 @@ export type IngestedSession = S["Session"];
 export type Project = S["Project"];
 export type Root = S["Root"];
 export type ToolKind = S["ToolKind"];
+export type DiscoveredTool = S["Tool"];
+export type SessionTokens = S["Tokens"];
 
 export const SOURCE_KIND_LABEL: Record<SourceKind, string> = {
   claude_code: "Claude Code",
@@ -61,6 +63,25 @@ export const QUARANTINE_CODE: Record<QuarantineEntry["code"], string> = {
   invalid_item: "Item does not match the expected shape",
   unsupported_shape: "Transcript format is not supported yet",
 };
+
+/** Organization behind each coding tool, recorded as the registered agent's provider. */
+export const TOOL_PROVIDER: Record<ToolKind, string> = {
+  claude_code: "Anthropic",
+  codex: "OpenAI",
+  copilot: "GitHub",
+};
+
+/** Billable tokens (reasoning is part of output). Null when no category was reported. */
+export function tokenTotal(tokens: SessionTokens): number | null {
+  const reported = [tokens.input_uncached, tokens.cache_read, tokens.cache_write, tokens.output];
+  const counts = reported.filter((v): v is number => v !== null);
+  return counts.length ? counts.reduce((sum, v) => sum + v, 0) : null;
+}
+
+/** A tool with imported sessions and at least one source not mapped to an agent yet. */
+export function isUnregistered(tool: DiscoveredTool): boolean {
+  return tool.session_count > 0 && tool.sources.some((s) => s.agent_id === null);
+}
 
 export function isBusy(source: Pick<Source, "status">): boolean {
   return source.status.state === "queued" || source.status.state === "running";
@@ -174,5 +195,58 @@ export function useSetProjectMapping() {
         body: { agent_id: agentId },
       }),
     onSuccess: () => client.invalidateQueries({ queryKey: key("ingestion") }),
+  });
+}
+
+export function useTools(enabled = true) {
+  const key = useTenantKey();
+  return useQuery({
+    queryKey: key("ingestion", "tools"),
+    queryFn: ({ signal }) =>
+      api<{ items: DiscoveredTool[] }>("/api/v1/ingestion/tools", { signal }),
+    enabled,
+  });
+}
+
+/**
+ * Registers a coding tool found in imported sessions as an external agent owned by the caller,
+ * then maps the tool's unmapped sources to it. Ingestion then attributes those sessions, and the
+ * usage and cost already recorded for them, to the new agent. The idempotency key makes a retry
+ * after a failed mapping reuse the agent instead of registering a second one.
+ */
+export function useRegisterTool() {
+  const key = useTenantKey();
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: async (tool: DiscoveredTool) => {
+      const label = SOURCE_KIND_LABEL[tool.kind];
+      const unmapped = tool.sources.filter((s) => s.agent_id === null);
+      const agent = await api<{ id: string; name: string }>("/api/v1/registry/agents", {
+        method: "POST",
+        headers: { "Idempotency-Key": `discovered:${tool.kind}:${unmapped[0]?.id ?? "none"}` },
+        body: {
+          kind: "external",
+          name: label,
+          description: `${label} sessions imported from this machine.`,
+          provider: TOOL_PROVIDER[tool.kind],
+          tags: ["coding-agent", "imported"],
+          capabilities: [],
+          visibility: "private",
+          lifecycle: "active",
+        },
+      });
+      for (const source of unmapped)
+        await api<Source>(`/api/v1/ingestion/sources/${encodeURIComponent(source.id)}`, {
+          method: "PATCH",
+          body: { agent_id: agent.id },
+        });
+      return agent;
+    },
+    onSettled: () =>
+      Promise.all(
+        [key("ingestion"), key("registry"), key("finops")].map((queryKey) =>
+          client.invalidateQueries({ queryKey }),
+        ),
+      ),
   });
 }

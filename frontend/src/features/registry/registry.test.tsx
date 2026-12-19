@@ -1,5 +1,5 @@
-import { screen, within } from "@testing-library/react";
-import { http } from "msw";
+import { screen, waitFor, within } from "@testing-library/react";
+import { http, HttpResponse } from "msw";
 import { describe, expect, it } from "vitest";
 import { API, errorResponse } from "@/mocks/http";
 import { server } from "@/mocks/node";
@@ -91,5 +91,136 @@ describe("Registry", () => {
     await user.click(await screen.findByRole("link", { name: "Invoice Triage" }));
     await findPage("Invoice Triage");
     expect(await screen.findByRole("region", { name: "Evaluation runs" })).toBeInTheDocument();
+  });
+
+  it("lists coding agents found in imported sessions with sessions, tokens and cost", async () => {
+    const unmapped = [{ id: "5e000000-0000-4000-8000-000000000001", agent_id: null }];
+    const tokens = (input: number | null, output: number | null) => ({
+      input_uncached: input,
+      cache_read: input === null ? null : 200,
+      cache_write: input === null ? null : 300,
+      output,
+      reasoning: null,
+    });
+    const tool = {
+      agent_id: null,
+      mapped_session_count: 0,
+      project_count: 1,
+      first_active_at: "2026-11-02T09:00:00Z",
+      last_active_at: "2026-11-03T14:20:04Z",
+    };
+    server.use(
+      http.get(`${API}/ingestion/tools`, () =>
+        HttpResponse.json({
+          items: [
+            {
+              ...tool,
+              kind: "claude_code",
+              sources: unmapped,
+              session_count: 3,
+              models: ["claude-sonnet-4-5"],
+              tokens: tokens(1000, 250),
+            },
+            {
+              ...tool,
+              kind: "copilot",
+              sources: [{ ...unmapped[0], id: "5e000000-0000-4000-8000-000000000002" }],
+              session_count: 2,
+              models: [],
+              tokens: tokens(null, null),
+            },
+            {
+              ...tool,
+              kind: "codex",
+              agent_id: "7a1b2c3d-0000-4000-8000-00000000000a",
+              sources: [
+                {
+                  id: "5e000000-0000-4000-8000-000000000003",
+                  agent_id: "7a1b2c3d-0000-4000-8000-00000000000a",
+                },
+              ],
+              session_count: 9,
+              mapped_session_count: 9,
+              models: ["gpt-5"],
+              tokens: tokens(5, 5),
+            },
+          ],
+        }),
+      ),
+      http.get(`${API}/finops/breakdown`, ({ request }) => {
+        const dimension = new URL(request.url).searchParams.get("dimension");
+        const group = (key: string, priced: boolean) => ({
+          key,
+          records: 2,
+          estimated_records: priced ? 2 : 0,
+          provider_reported_records: 0,
+          missing_rate_records: priced ? 0 : 2,
+          missing_token_records: 0,
+          costs: priced
+            ? [{ currency: "USD", estimated: "1.25", provider_reported: "0", total: "1.25" }]
+            : [],
+          tokens: { input_uncached: 1000, cache_read: 200, cache_write: 300, output: 250 },
+        });
+        return HttpResponse.json({
+          window: { from: "2026-11-02T00:00:00Z", until: "2026-12-20T00:00:00Z" },
+          dimension,
+          items:
+            dimension === "source" ? [group("claude_code", true), group("copilot", false)] : [],
+          freshness: {
+            as_of: "2026-12-19T12:00:00Z",
+            consumer_last_seen_at: null,
+            last_received_at: null,
+            missing_sources: [],
+            partial: false,
+            skipped_days_pending: 0,
+          },
+          notice: "Estimated.",
+        });
+      }),
+    );
+    signInAs("ada@northwind.example");
+    renderApp("/registry");
+    await findPage("Registry");
+    const table = await screen.findByRole("region", { name: "Discovered agents" });
+    const rows = within(table).getAllByRole("row").slice(1);
+    expect(rows.map((row) => within(row).getAllByRole("cell")[0]!.textContent)).toEqual([
+      "Claude Codeclaude-sonnet-4-5",
+      "Copilot CLINo model reported",
+    ]);
+    const claude = within(rows[0]!).getAllByRole("cell");
+    expect([claude[1]!.textContent, claude[3]!.textContent, claude[4]!.textContent]).toEqual([
+      "3",
+      "1,750",
+      "$1.25",
+    ]);
+    const copilot = within(rows[1]!).getAllByRole("cell");
+    expect([copilot[1]!.textContent, copilot[3]!.textContent, copilot[4]!.textContent]).toEqual([
+      "2",
+      "Not reported",
+      "Unpriced",
+    ]);
+  });
+
+  it("registers a discovered coding agent with the caller as owner and attributes its cost", async () => {
+    signInAs("ada@northwind.example");
+    const { user } = renderApp("/registry");
+    await findPage("Registry");
+    const discovered = await screen.findByRole("region", { name: "Discovered agents" });
+    await user.click(within(discovered).getByRole("button", { name: "Register Claude Code" }));
+    expect(await screen.findByText(/Claude Code registered with you as owner/)).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "Register Claude Code" })).toBeNull(),
+    );
+    const ownerAndCost = async () => {
+      const agents = screen.getByRole("region", { name: "Agents" });
+      const row = within(agents).getByRole("link", { name: "Claude Code" }).closest("tr")!;
+      const cells = within(row).getAllByRole("cell");
+      return [cells[2]!.textContent, cells.at(-1)!.textContent];
+    };
+    await waitFor(async () => {
+      const [owner, cost] = await ownerAndCost();
+      expect(owner).toContain("Ada Lovelace");
+      expect(cost).toMatch(/^\$[0-9,.]+$/);
+    });
   });
 });

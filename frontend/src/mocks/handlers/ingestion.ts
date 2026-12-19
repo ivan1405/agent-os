@@ -1,6 +1,15 @@
 /** AGENTOS_MOCK_LAYER — ingestion (contracts/http/ingestion/v1/openapi.yaml). */
 import { http, HttpResponse } from "msw";
-import type { ImportRun, Root, Source, SourceCreate, SourceUpdate } from "@/features/ingestion/api";
+import type {
+  DiscoveredTool,
+  ImportRun,
+  Root,
+  SessionTokens,
+  Source,
+  SourceCreate,
+  SourceUpdate,
+  ToolKind,
+} from "@/features/ingestion/api";
 import type { TenantData } from "../data/seed";
 import { errorResponse, guard, paginate, API } from "../http";
 
@@ -12,6 +21,58 @@ function roots(data: TenantData): Root[] {
     { name: "claude-code", kind: "claude_code", available: true },
     { name: "codex", kind: "codex", available: codex?.status.error?.code !== "root_unavailable" },
   ];
+}
+
+const TOOL_KINDS: ToolKind[] = ["claude_code", "codex", "copilot"];
+const CATEGORIES = ["input_uncached", "cache_read", "cache_write", "output", "reasoning"] as const;
+
+/** Per-tool activity as GET /ingestion/tools reports it. */
+function tools(data: TenantData): DiscoveredTool[] {
+  const items: DiscoveredTool[] = [];
+  for (const kind of TOOL_KINDS) {
+    const sessions = data.sessions.filter((s) => s.kind === kind);
+    const sources = data.sources.filter((s) => s.kind === kind);
+    if (!sessions.length && !sources.length) continue;
+    const agents = new Set(sources.map((s) => s.agent_id));
+    const [only] = agents;
+    const tokens = {} as SessionTokens;
+    for (const name of CATEGORIES) {
+      const counts = sessions.map((s) => s.tokens[name]).filter((v): v is number => v !== null);
+      tokens[name] = counts.length ? counts.reduce((a, b) => a + b, 0) : null;
+    }
+    const starts = sessions.map((s) => s.started_at).filter((v): v is string => v !== null);
+    const ends = sessions
+      .map((s) => s.ended_at ?? s.started_at)
+      .filter((v): v is string => v !== null);
+    items.push({
+      kind,
+      agent_id: agents.size === 1 ? (only ?? null) : null,
+      sources: sources.map((s) => ({ id: s.id, agent_id: s.agent_id })),
+      session_count: sessions.length,
+      mapped_session_count: sessions.filter((s) => s.mapping !== "unmapped").length,
+      project_count: new Set(sessions.map((s) => s.project_key)).size,
+      first_active_at: starts.sort()[0] ?? null,
+      last_active_at: ends.sort().at(-1) ?? null,
+      models: [...new Set(sessions.flatMap((s) => s.models))].sort(),
+      tokens,
+    });
+  }
+  return items.sort((a, b) => b.session_count - a.session_count || a.kind.localeCompare(b.kind));
+}
+
+/** Source mapping changed: its sessions without a project mapping, and their usage, follow it. */
+function attributeSource(data: TenantData, source: Source) {
+  const moved = new Set<string>();
+  for (const session of data.sessions) {
+    if (!session.source_ids.includes(source.id) || session.mapping === "project") continue;
+    session.agent_id = source.agent_id;
+    session.mapping = source.agent_id ? "source" : "unmapped";
+    session.revision += 1;
+    moved.add(session.session_id);
+  }
+  for (const u of data.usage)
+    if (u.session_id && moved.has(u.session_id))
+      u.agent = source.agent_id ? { id: source.agent_id, name: "" } : null;
 }
 
 /** Moves queued and running imports forward one step per poll, like the worker would. */
@@ -130,7 +191,10 @@ export const ingestionHandlers = [
     if (body.name !== undefined) source.name = body.name.trim();
     if (body.poll_interval_seconds !== undefined)
       source.poll_interval_seconds = body.poll_interval_seconds;
-    if (body.agent_id !== undefined) source.agent_id = body.agent_id;
+    if (body.agent_id !== undefined && body.agent_id !== source.agent_id) {
+      source.agent_id = body.agent_id;
+      attributeSource(ctx.data, source);
+    }
     if (body.enabled !== undefined && body.enabled !== source.enabled) {
       source.enabled = body.enabled;
       source.status.state = body.enabled
@@ -207,6 +271,11 @@ export const ingestionHandlers = [
     );
     return HttpResponse.json(paginate(items, url, 10));
   }),
+  http.get(`${API}/ingestion/tools`, async () => {
+    const ctx = await guard("ingestion.sessions.read");
+    if (ctx instanceof Response) return ctx;
+    return HttpResponse.json({ items: tools(ctx.data) });
+  }),
   http.get(`${API}/ingestion/projects`, async ({ request }) => {
     const ctx = await guard("ingestion.sessions.read");
     if (ctx instanceof Response) return ctx;
@@ -225,9 +294,13 @@ export const ingestionHandlers = [
     project.agent_id = agent_id;
     for (const session of ctx.data.sessions) {
       if (session.project_key !== project.project_key) continue;
-      session.agent_id = agent_id;
-      session.mapping = agent_id ? "project" : "unmapped";
+      const source = ctx.data.sources.find((s) => session.source_ids.includes(s.id));
+      session.agent_id = agent_id ?? source?.agent_id ?? null;
+      session.mapping = agent_id ? "project" : session.agent_id ? "source" : "unmapped";
       session.revision += 1;
+      for (const u of ctx.data.usage)
+        if (u.session_id === session.session_id)
+          u.agent = session.agent_id ? { id: session.agent_id, name: "" } : null;
     }
     return HttpResponse.json(project);
   }),

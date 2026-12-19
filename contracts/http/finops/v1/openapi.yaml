@@ -154,6 +154,7 @@ paths:
           - model
           - provider
           - source
+          - session
           - date
           type: string
           title: Dimension
@@ -1687,6 +1688,7 @@ components:
           - model
           - provider
           - source
+          - session
           - date
           title: Dimension
         items:

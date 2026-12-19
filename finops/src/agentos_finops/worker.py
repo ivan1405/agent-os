@@ -17,11 +17,14 @@ from agentos_finops.adapters.licensing import EntitlementGate
 from agentos_finops.adapters.tables import backfills, consumer_heartbeats
 from agentos_finops.application.backfill import BackfillRunner
 from agentos_finops.application.ingest import (
+    ATTRIBUTION_CONSUMER,
+    ATTRIBUTION_REF,
     ENTITLEMENT,
     LICENSE_CONSUMER,
     LICENSE_REF,
     USAGE_CONSUMER,
     USAGE_REF,
+    AttributionConsumer,
     LicenseConsumer,
     UsageConsumer,
 )
@@ -36,7 +39,7 @@ async def heartbeat(engine: AsyncEngine, broker: JetStreamBroker, stop: asyncio.
         if broker.connected:
             try:
                 async with engine.begin() as conn:
-                    for consumer in (USAGE_CONSUMER, LICENSE_CONSUMER):
+                    for consumer in (USAGE_CONSUMER, ATTRIBUTION_CONSUMER, LICENSE_CONSUMER):
                         statement = pg_insert(consumer_heartbeats).values(
                             consumer=consumer, last_seen_at=datetime.now(UTC)
                         )
@@ -107,6 +110,7 @@ async def run_worker(settings: Settings) -> None:
             HttpUsageExport(name, url, tokens, http) for name, url in settings.usage_sources.items()
         ]
         usage = UsageConsumer(engine, gate)
+        attributions = AttributionConsumer(engine, gate)
         licenses = LicenseConsumer(engine)
         runner = BackfillRunner(engine, gate, sources)
         broker = await connect_broker(settings, stop)
@@ -117,6 +121,9 @@ async def run_worker(settings: Settings) -> None:
         async def on_usage(envelope: EventEnvelope) -> None:
             await usage.handle(envelope)
 
+        async def on_attribution(envelope: EventEnvelope) -> None:
+            await attributions.handle(envelope)
+
         async def on_license(envelope: EventEnvelope) -> None:
             await licenses.handle(envelope)
 
@@ -124,6 +131,12 @@ async def run_worker(settings: Settings) -> None:
         try:
             await asyncio.gather(
                 broker.consume(USAGE_REF, on_usage, stop=stop, on_dead_letter=usage.on_dead_letter),
+                broker.consume(
+                    ATTRIBUTION_REF,
+                    on_attribution,
+                    stop=stop,
+                    on_dead_letter=attributions.on_dead_letter,
+                ),
                 broker.consume(LICENSE_REF, on_license, stop=stop),
                 backfill_loop(runner, stop),
                 heartbeat(engine, broker, stop),

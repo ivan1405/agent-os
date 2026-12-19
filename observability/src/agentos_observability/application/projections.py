@@ -14,7 +14,7 @@ from uuid import UUID
 from agentos_messaging import EventEnvelope, durable_name
 from agentos_messaging.outbox import claim
 from pydantic import BaseModel, ValidationError
-from sqlalchemy import and_, func
+from sqlalchemy import and_, func, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
@@ -31,6 +31,7 @@ from agentos_observability.adapters.tables import (
 from agentos_observability.domain.events import (
     RunCompletedV1,
     SessionImportedV1,
+    UsageAttributedV1,
     UsageRecordedV1,
     duration_ms,
 )
@@ -39,23 +40,33 @@ from agentos_observability.settings import MODULE_ID
 SESSION_REF = "session.imported.v1"
 RUN_REF = "run.completed.v1"
 USAGE_REF = "usage.recorded.v1"
-REFS = (SESSION_REF, RUN_REF, USAGE_REF)
+ATTRIBUTION_REF = "usage.attributed.v1"
+REFS = (SESSION_REF, RUN_REF, USAGE_REF, ATTRIBUTION_REF)
 CONSUMERS = {ref: durable_name(MODULE_ID, ref) for ref in REFS}
 STREAMS = {SESSION_REF: "sessions", RUN_REF: "runs", USAGE_REF: "usage"}
 PRODUCERS = {
     SESSION_REF: frozenset({"ingestion"}),
     RUN_REF: frozenset({"runtime"}),
     USAGE_REF: frozenset({"runtime", "ingestion"}),
+    ATTRIBUTION_REF: frozenset({"ingestion"}),
 }
 PAYLOADS: dict[str, type[BaseModel]] = {
     SESSION_REF: SessionImportedV1,
     RUN_REF: RunCompletedV1,
     USAGE_REF: UsageRecordedV1,
+    ATTRIBUTION_REF: UsageAttributedV1,
 }
 ENTITLEMENT = MODULE_ID
 
 Outcome = Literal[
-    "stored", "stale_revision", "duplicate_record", "duplicate_event", "skipped", "rejected"
+    "stored",
+    "stale_revision",
+    "duplicate_record",
+    "duplicate_event",
+    "skipped",
+    "rejected",
+    "applied",
+    "ignored",
 ]
 Clock = Callable[[], datetime]
 _log = logging.getLogger("agentos.observability.projections")
@@ -201,6 +212,24 @@ async def store_usage(
     return stored is not None
 
 
+async def reattribute_usage(
+    conn: AsyncConnection, tenant_id: UUID, payload: UsageAttributedV1
+) -> int:
+    """Move stored imported usage of these sessions to the agent they now belong to."""
+    result = await conn.execute(
+        update(usage_records)
+        .where(
+            usage_records.c.tenant_id == tenant_id,
+            usage_records.c.producer == "ingestion",
+            usage_records.c.source_kind == payload.source,
+            usage_records.c.session_id.in_(payload.session_ids),
+            usage_records.c.agent_id.is_distinct_from(payload.agent_id),
+        )
+        .values(agent_id=payload.agent_id, agent_version=None)
+    )
+    return result.rowcount
+
+
 async def _store_run(
     conn: AsyncConnection, envelope: EventEnvelope, payload: RunCompletedV1, now: datetime
 ) -> bool:
@@ -323,10 +352,16 @@ class Projector:
             if not await claim(conn, event_inbox, envelope, consumer):
                 return "duplicate_event"
             if status != "active":
+                if isinstance(payload, UsageAttributedV1):
+                    # Nothing stored to move; a later backfill exports the current agent.
+                    return "skipped"
                 await record_skip(
                     conn, envelope.tenant_id, STREAMS[ref], occurred_at(payload), status, now
                 )
                 return "skipped"
+            if isinstance(payload, UsageAttributedV1):
+                moved = await reattribute_usage(conn, envelope.tenant_id, payload)
+                return "applied" if moved else "ignored"
             if isinstance(payload, UsageRecordedV1):
                 stored = await store_usage(
                     conn, envelope.tenant_id, envelope.producer, payload, "live", now
@@ -346,7 +381,11 @@ class Projector:
     async def on_dead_letter(self, envelope: EventEnvelope, exc: BaseException) -> None:
         ref = envelope.ref
         consumer = CONSUMERS.get(ref, durable_name(MODULE_ID, ref))
-        if not isinstance(exc, LicensingUnavailableError) or ref not in PAYLOADS:
+        if (
+            not isinstance(exc, LicensingUnavailableError)
+            or ref not in PAYLOADS
+            or ref == ATTRIBUTION_REF
+        ):
             await _dead_letter(self._engine, envelope, consumer, "handler_failed")
             return
         try:

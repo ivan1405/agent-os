@@ -80,7 +80,7 @@ export interface paths {
          * Map a project to a registry agent and set its display alias
          * @description A project mapping overrides the source mapping. `agent_id: null` removes
          *     the mapping; the sessions stay visible as unmapped. Usage already
-         *     published keeps the agent it was published with. Action
+         *     published moves with its sessions (`usage.attributed.v1`). Action
          *     `ingestion.mappings.manage`.
          */
         put: operations["mapProject"];
@@ -207,7 +207,8 @@ export interface paths {
         /**
          * Rename, enable or disable polling, or map the source to a registry agent
          * @description `agent_id` maps every session of the source to a registry agent unless a
-         *     project mapping overrides it; `null` removes the mapping. Action
+         *     project mapping overrides it; `null` removes the mapping. Usage already
+         *     published moves with its sessions (`usage.attributed.v1`). Action
          *     `ingestion.mappings.manage` when `agent_id` is present, otherwise
          *     `ingestion.sources.manage`.
          */
@@ -262,6 +263,29 @@ export interface paths {
          *     content is never stored. Action `ingestion.sources.read`.
          */
         get: operations["listQuarantine"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ingestion/tools": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Coding tools found in imported sessions, with their activity and agent mapping
+         * @description One item per coding tool that has a source or imported sessions in the
+         *     caller's tenant, most sessions first. Counts and token sums cover every
+         *     imported session; cost is FinOps' (`source` dimension). Action
+         *     `ingestion.sessions.read`.
+         */
+        get: operations["listTools"];
         put?: never;
         post?: never;
         delete?: never;
@@ -532,6 +556,7 @@ export interface components {
             source_ids: string[];
             /** Format: date-time */
             started_at: string | null;
+            tokens: components["schemas"]["Tokens"];
             tool_call_count: number;
             tool_names: string[];
             usage_record_count: number;
@@ -606,11 +631,39 @@ export interface components {
             /** @description Subset of output. */
             reasoning: number | null;
         };
+        Tool: {
+            /**
+             * Format: uuid
+             * @description The registry agent every source of this tool maps to; null when a source is unmapped or they map to different agents.
+             */
+            agent_id: string | null;
+            /** Format: date-time */
+            first_active_at: string | null;
+            kind: components["schemas"]["ToolKind"];
+            /** Format: date-time */
+            last_active_at: string | null;
+            /** @description Sessions attributed to an agent through their project or source. */
+            mapped_session_count: number;
+            models: string[];
+            project_count: number;
+            session_count: number;
+            /** @description The tenant's sources of this tool. Mapping them attributes the tool's sessions. */
+            sources: {
+                /** Format: uuid */
+                agent_id: string | null;
+                /** Format: uuid */
+                id: string;
+            }[];
+            tokens: components["schemas"]["Tokens"];
+        };
         /**
          * @description The coding tool that produced the session.
          * @enum {string}
          */
         ToolKind: "claude_code" | "codex" | "copilot";
+        ToolList: {
+            items: components["schemas"]["Tool"][];
+        };
         UsagePage: {
             coverage: components["schemas"]["Coverage"];
             items: components["schemas"]["UsageRecord"][];
@@ -1119,6 +1172,29 @@ export interface operations {
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    listTools: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The tenant's coding tools. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ToolList"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
             503: components["responses"]["Error"];
         };
     };

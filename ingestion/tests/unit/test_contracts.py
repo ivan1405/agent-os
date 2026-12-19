@@ -19,7 +19,11 @@ def test_manifest_matches_module_schema_and_lists_owned_events() -> None:
         "ingestion",
         "ingestion",
     )
-    assert manifest["events"]["publishes"] == ["session.imported.v1", "usage.recorded.v1"]
+    assert manifest["events"]["publishes"] == [
+        "session.imported.v1",
+        "usage.attributed.v1",
+        "usage.recorded.v1",
+    ]
     for ref in manifest["events"]["publishes"]:
         name, version = ref.rsplit(".v", 1)
         assert (CONTRACTS / "events" / name / f"v{version}" / "schema.json").is_file()
