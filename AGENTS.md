@@ -1,7 +1,7 @@
 # Agent OS — instructions for agents and contributors
 
 Agent OS is a governance platform for AI agents: registry, studio, runtime,
-ingestion of local agent sessions (Claude Code, Codex), usage and cost
+ingestion of local agent sessions (Claude Code, Codex, Copilot CLI), usage and cost
 (FinOps), evaluations, approvals, licensing and distribution to ChatGPT,
 Claude, Microsoft 365 Copilot and MCP clients. The product brief is
 [`docs/brief.md`](docs/brief.md). Progress lives in
