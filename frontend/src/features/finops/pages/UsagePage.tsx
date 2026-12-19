@@ -117,7 +117,7 @@ export function UsagePage() {
     <PageFrame title="Usage & cost">
       <PageHeader
         title="Usage & cost"
-        description="Estimated spend across native runs, Claude Code and Codex sessions. Estimates, not invoices."
+        description="Estimated spend across native runs and Claude Code, Codex and Copilot CLI sessions. Estimates, not invoices."
         actions={canRunImports && ingestion === "available" ? <ImportButton /> : null}
       />
       <div role="search" aria-label="Filter usage" className="flex flex-wrap items-center gap-2">

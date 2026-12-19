@@ -13,6 +13,7 @@ import { useMemo } from "react";
 import { api } from "@/lib/api/client";
 import type { finops, observability } from "@/lib/api/generated";
 import { useTenantKey } from "@/lib/api/queryKeys";
+import { useCan, useModuleState } from "@/lib/capabilities/CapabilitiesProvider";
 import type { PricingStatus } from "@/lib/api/types";
 
 type F = finops.components["schemas"];
@@ -23,7 +24,7 @@ export type CurrencyCost = F["CurrencyCost"];
 export type CostSummary = F["SummaryOut"];
 export type CostBreakdown = F["BreakdownOut"];
 export type CostDimension = CostBreakdown["dimension"];
-export type CostGroupBy = Exclude<CostDimension, "date">;
+export type CostGroupBy = Exclude<CostDimension, "date" | "session">;
 export type CostLine = F["CostLineOut"];
 export type CostLinePage = F["CostLinePage"];
 export type CostBasis = CostLine["basis"];
@@ -93,6 +94,22 @@ export function usageWindow(range: string, now = Date.now()): { from: string; un
   const from = new Date(until);
   from.setUTCDate(from.getUTCDate() - days);
   return { from: from.toISOString(), until: until.toISOString() };
+}
+
+/** FinOps rejects windows longer than 400 days. */
+const MAX_WINDOW_DAYS = 366;
+
+/** Whole UTC days from the day of `since` through today, at most a year back. Null without `since`. */
+export function sinceWindow(
+  since: string | null | undefined,
+  now = Date.now(),
+): { from: string; until: string } | null {
+  if (!since) return null;
+  const { until } = usageWindow("1d", now);
+  const earliest = Date.parse(until) - MAX_WINDOW_DAYS * 86_400_000;
+  const from = new Date(Math.max(Date.parse(since), earliest));
+  from.setUTCHours(0, 0, 0, 0);
+  return { from: from.toISOString(), until };
 }
 
 export function dayWindow(day: string): { from: string; until: string } {
@@ -189,6 +206,29 @@ export function useCostBreakdown(f: UsageFilters, dimension: CostDimension, enab
     placeholderData: keepPreviousData,
     enabled,
   });
+}
+
+/** Cost groups for an explicit window keyed by group key; `enabled` is false without FinOps. */
+export function useCostGroups(
+  dimension: CostDimension,
+  window: { from: string; until: string } | null,
+  source = "",
+) {
+  const key = useTenantKey();
+  const available = useModuleState("finops") === "available";
+  const allowed = useCan("finops.cost.read");
+  const query = { ...window, source: source || null, dimension };
+  const breakdown = useQuery({
+    queryKey: key("finops", "breakdown", query),
+    queryFn: ({ signal }) => api<CostBreakdown>("/api/v1/finops/breakdown", { query, signal }),
+    placeholderData: keepPreviousData,
+    enabled: available && allowed && window !== null,
+  });
+  const groups = useMemo(
+    () => new Map<string, CostGroup>((breakdown.data?.items ?? []).map((g) => [g.key, g])),
+    [breakdown.data],
+  );
+  return { enabled: available && allowed, groups, query: breakdown };
 }
 
 /** Provider and model filter options for the window, independent of the other filters. */

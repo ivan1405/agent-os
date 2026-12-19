@@ -33,6 +33,7 @@ import {
   type AgentLifecycle,
   type Visibility,
 } from "../api";
+import { DiscoveredTools } from "./DiscoveredTools";
 
 const DEFAULTS: Record<"q" | "tab" | "team" | "lifecycle" | "visibility" | "view", string> = {
   q: "",
@@ -102,6 +103,7 @@ export function RegistryPage() {
           { value: "mine", label: "Owned by me" },
         ]}
       />
+      {s.tab === "all" ? <DiscoveredTools /> : null}
       <div role="search" aria-label="Filter agents" className="flex flex-wrap items-center gap-2">
         <SearchInput
           label="Filter agents"
@@ -183,7 +185,8 @@ export function RegistryPage() {
                   ) : null
                 }
               >
-                Build one in Studio or register an agent that runs elsewhere.
+                Build one in Studio, register an agent that runs elsewhere, or register a coding
+                agent discovered in your imported sessions.
               </EmptyState>
             )}
           </Panel>

@@ -10,8 +10,12 @@ and reprices with an audit trail. Estimates are not invoices.
 - HTTP: [`contracts/http/finops/v1/openapi.yaml`](../contracts/http/finops/v1/openapi.yaml)
   (regenerate with `uv run agentos-finops openapi --output ../contracts/http/finops/v1/openapi.yaml`;
   a unit test fails when it drifts). Every route is a licensed manifest action.
-- Consumes `usage.recorded.v1` (from `runtime` and `ingestion`) and
+- Consumes `usage.recorded.v1` (from `runtime` and `ingestion`),
+  `usage.attributed.v1` (ingestion: imported sessions moved to another agent; their stored
+  cost lines follow and the affected months' budgets are re-evaluated) and
   `license.changed.v1`. Publishes nothing.
+- Breakdowns group by `team`, `agent`, `model`, `provider`, `source`, `session` (the
+  imported tool's session id; native lines have an empty key) or `date`.
 - Calls identity (JWKS, service token), licensing (entitlement decisions) and,
   for backfills, the source modules' usage exports (see "Backfill").
 

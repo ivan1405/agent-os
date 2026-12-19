@@ -40,6 +40,8 @@ export interface MockUsageRecord {
   agent: { id: string; name: string } | null;
   agent_version: number | null;
   team: string | null;
+  /** Imported records: the tool's session id (FinOps `session` dimension). */
+  session_id?: string;
   provider: string;
   model: string;
   events: number;
@@ -1302,9 +1304,10 @@ export function seedTenant(slug: string): TenantData {
       const project = options[r.int(0, options.length - 1)]!;
       project.session_count += 1;
       const messages = r.int(12, 240);
+      u.session_id = r.uuid();
       return {
         id: r.uuid(),
-        session_id: r.uuid(),
+        session_id: u.session_id,
         kind,
         agent_id: project.agent_id,
         mapping: project.agent_id ? "project" : "unmapped",
@@ -1317,6 +1320,13 @@ export function seedTenant(slug: string): TenantData {
         tool_call_count: Math.round(messages * 0.4),
         tool_names: kind === "codex" ? ["shell", "apply_patch"] : ["Read", "Edit", "Bash"],
         usage_record_count: r.int(4, 60),
+        tokens: {
+          input_uncached: u.uncached_input,
+          cache_read: u.cache_read,
+          cache_write: u.cache_write,
+          output: u.output,
+          reasoning: null,
+        },
         revision: 1,
         source_ids: [kind === "codex" ? codexId : claudeId],
       };

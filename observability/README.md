@@ -11,9 +11,10 @@ drill-down from every aggregate to the usage records behind it.
   (regenerate with `uv run agentos-observability openapi --output ../contracts/http/observability/v1/openapi.yaml`;
   a unit test fails when it drifts). Reads need `observability.read` (viewer),
   backfills `observability.backfill.run` (admin); both are licensed.
-- Consumes `session.imported.v1` (ingestion), `run.completed.v1` (runtime) and
-  `usage.recorded.v1` (runtime, ingestion), one durable consumer each. Publishes
-  nothing. Session and run summaries never create usage or cost.
+- Consumes `session.imported.v1` (ingestion), `run.completed.v1` (runtime),
+  `usage.recorded.v1` (runtime, ingestion) and `usage.attributed.v1` (ingestion: stored
+  usage of the listed sessions moves to their new agent), one durable consumer each.
+  Publishes nothing. Session and run summaries never create usage or cost.
 - Calls identity (JWKS, service token), licensing (entitlement decisions) and,
   for backfills, the source modules' usage exports.
 
