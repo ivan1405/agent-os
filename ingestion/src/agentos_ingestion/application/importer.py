@@ -17,6 +17,7 @@ from agentos_ingestion.application.ports import Connector, Discovered, LineConte
 from agentos_ingestion.config import Limits, RootConfig
 from agentos_ingestion.connectors.claude_code import ClaudeCodeConnector
 from agentos_ingestion.connectors.codex import CodexConnector
+from agentos_ingestion.connectors.copilot import CopilotConnector
 from agentos_ingestion.connectors.filesystem import (
     RootUnavailableError,
     UnsafeRootError,
@@ -40,7 +41,11 @@ Progress = Callable[[UUID, UUID], Awaitable[None]]
 
 
 def default_connectors() -> dict[str, Connector]:
-    return {"claude_code": ClaudeCodeConnector(), "codex": CodexConnector()}
+    return {
+        "claude_code": ClaudeCodeConnector(),
+        "codex": CodexConnector(),
+        "copilot": CopilotConnector(),
+    }
 
 
 @dataclass(slots=True)

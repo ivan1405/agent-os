@@ -52,7 +52,8 @@
               "enum": [
                 "native",
                 "claude_code",
-                "codex"
+                "codex",
+                "copilot"
               ]
             },
             "run_id": {

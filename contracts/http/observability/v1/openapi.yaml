@@ -49,6 +49,7 @@ paths:
             - native
             - claude_code
             - codex
+            - copilot
             type: string
           - type: 'null'
           title: Source
@@ -175,6 +176,7 @@ paths:
             - native
             - claude_code
             - codex
+            - copilot
             type: string
           - type: 'null'
           title: Source
@@ -303,6 +305,7 @@ paths:
             - native
             - claude_code
             - codex
+            - copilot
             type: string
           - type: 'null'
           title: Source
@@ -419,6 +422,7 @@ paths:
             - native
             - claude_code
             - codex
+            - copilot
             type: string
           - type: 'null'
           title: Source
@@ -553,6 +557,7 @@ paths:
             - native
             - claude_code
             - codex
+            - copilot
             type: string
           - type: 'null'
           title: Source
@@ -738,6 +743,7 @@ paths:
             - native
             - claude_code
             - codex
+            - copilot
             type: string
           - type: 'null'
           title: Source
@@ -956,6 +962,7 @@ paths:
             - native
             - claude_code
             - codex
+            - copilot
             type: string
           - type: 'null'
           title: Source
@@ -1747,6 +1754,7 @@ components:
           - native
           - claude_code
           - codex
+          - copilot
           title: Source
         revision:
           type: integer
@@ -1818,6 +1826,7 @@ components:
           - native
           - claude_code
           - codex
+          - copilot
           title: Source
         revision:
           type: integer
@@ -1944,6 +1953,7 @@ components:
           - native
           - claude_code
           - codex
+          - copilot
           title: Source
         state:
           type: string
@@ -2109,6 +2119,7 @@ components:
           - native
           - claude_code
           - codex
+          - copilot
           title: Source
         producer:
           type: string

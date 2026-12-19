@@ -451,6 +451,7 @@ function SessionsPanel({ names }: { names: Names }) {
             { value: "all", label: "All" },
             { value: "claude_code", label: "Claude Code" },
             { value: "codex", label: "Codex" },
+            { value: "copilot", label: "Copilot CLI" },
           ]}
         />
       </div>

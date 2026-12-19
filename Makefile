@@ -2,7 +2,8 @@
 -include .env
 # Real session folders set in .env or the shell add their read-only ingestion overlay.
 SOURCE_OVERLAYS := $(if $(AGENTOS_CLAUDE_PROJECTS),ingestion/sources/claude-code.yaml) \
-	$(if $(AGENTOS_CODEX_SESSIONS),ingestion/sources/codex.yaml)
+	$(if $(AGENTOS_CODEX_SESSIONS),ingestion/sources/codex.yaml) \
+	$(if $(AGENTOS_COPILOT_SESSIONS),ingestion/sources/copilot.yaml)
 COMPOSE := docker compose $(if $(strip $(SOURCE_OVERLAYS)),-f compose.yaml $(addprefix -f ,$(SOURCE_OVERLAYS)))
 PROJECTS := $(sort $(dir $(wildcard */pyproject.toml packages/*/pyproject.toml infrastructure/*/pyproject.toml)))
 

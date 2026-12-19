@@ -38,7 +38,8 @@
         "source": {
           "enum": [
             "claude_code",
-            "codex"
+            "codex",
+            "copilot"
           ]
         },
         "revision": {

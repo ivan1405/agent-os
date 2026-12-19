@@ -100,8 +100,8 @@ def parse_roots(raw: str) -> tuple[RootConfig, ...]:
         name, kind, path = item.get("name"), item.get("kind"), item.get("path")
         if not isinstance(name, str) or not name or name.startswith("fixtures-"):
             raise ConfigError("root name must be a non-empty string not starting with fixtures-")
-        if kind not in ("claude_code", "codex"):
-            raise ConfigError(f"root {name}: kind must be claude_code or codex")
+        if kind not in ("claude_code", "codex", "copilot"):
+            raise ConfigError(f"root {name}: kind must be claude_code, codex or copilot")
         if not isinstance(path, str) or not path.startswith("/"):
             raise ConfigError(f"root {name}: path must be absolute")
         tenants_raw = item.get("tenants")
@@ -124,6 +124,7 @@ def parse_roots(raw: str) -> tuple[RootConfig, ...]:
 TOOL_ROOTS: tuple[tuple[str, ToolKind, str], ...] = (
     ("AGENTOS_INGESTION_CLAUDE_CODE_ROOT", "claude_code", "claude-code"),
     ("AGENTOS_INGESTION_CODEX_ROOT", "codex", "codex"),
+    ("AGENTOS_INGESTION_COPILOT_ROOT", "copilot", "copilot"),
 )
 
 

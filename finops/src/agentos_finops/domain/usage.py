@@ -14,7 +14,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstrai
 
 from agentos_finops.domain.money import parse_amount
 
-SourceKind = Literal["native", "claude_code", "codex"]
+SourceKind = Literal["native", "claude_code", "codex", "copilot"]
 TokenCategory = Literal["input_uncached", "cache_read", "cache_write", "output", "reasoning"]
 USAGE_PRODUCERS = frozenset({"runtime", "ingestion"})
 BILLABLE_CATEGORIES: tuple[str, ...] = ("input_uncached", "cache_read", "cache_write", "output")

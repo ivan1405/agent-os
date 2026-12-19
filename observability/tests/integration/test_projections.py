@@ -187,6 +187,7 @@ async def test_overview_reports_rates_and_p95_with_denominators_and_freshness(
         ("native", "active", 7, "2026-12-10T09:00:00Z"),
         ("claude_code", "active", 2, "2026-12-11T08:00:00Z"),
         ("codex", "no_telemetry", 0, None),
+        ("copilot", "no_telemetry", 0, None),
     ]
     assert body["freshness"] == {
         "as_of": "2026-12-18T12:00:00Z",
@@ -219,6 +220,7 @@ async def test_missing_telemetry_is_distinct_from_zero_activity(
         ("native", "no_telemetry"),
         ("claude_code", "no_telemetry"),
         ("codex", "no_telemetry"),
+        ("copilot", "no_telemetry"),
     ]
     assert (empty["runs"], empty["freshness"]["last_received_at"]) == (NO_RUNS, None)
 
@@ -234,6 +236,7 @@ async def test_missing_telemetry_is_distinct_from_zero_activity(
         ("native", "idle", 0),
         ("claude_code", "idle", 0),
         ("codex", "no_telemetry", 0),
+        ("copilot", "no_telemetry", 0),
     ]
     before = await get(
         api,
@@ -241,7 +244,7 @@ async def test_missing_telemetry_is_distinct_from_zero_activity(
         headers(),
         **{"from": "2026-11-01T00:00:00Z", "until": "2026-11-02T00:00:00Z"},
     )
-    assert [s["state"] for s in before["sources"]] == ["no_telemetry"] * 3
+    assert [s["state"] for s in before["sources"]] == ["no_telemetry"] * 4
     codex = await get(api, "/overview", headers(), source="codex", **WINDOW)
     assert [(s["source"], s["state"]) for s in codex["sources"]] == [("codex", "no_telemetry")]
     assert codex["runs"] == NO_RUNS
@@ -651,6 +654,7 @@ async def test_unlicensed_tenant_is_skipped_backfilled_once_and_revoked(
         ("native", "active"),
         ("claude_code", "no_telemetry"),
         ("codex", "active"),
+        ("copilot", "no_telemetry"),
     ]
     trend = await get(
         api, "/trends", b, **{"from": "2026-12-04T00:00:00Z", "until": "2026-12-08T00:00:00Z"}

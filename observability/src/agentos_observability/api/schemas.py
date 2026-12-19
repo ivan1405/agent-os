@@ -7,7 +7,7 @@ from uuid import UUID
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 RatioText = Annotated[str, Field(pattern=r"^[01](\.[0-9]{1,4})?$", examples=["0.6667"])]
-SourceKind = Literal["native", "claude_code", "codex"]
+SourceKind = Literal["native", "claude_code", "codex", "copilot"]
 RunStatus = Literal["succeeded", "failed", "cancelled", "timed_out"]
 Dimension = Literal["agent", "source", "provider", "model", "status"]
 Interval = Literal["hour", "day"]
