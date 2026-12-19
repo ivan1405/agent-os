@@ -2,6 +2,7 @@ import os
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from uuid import UUID
 
 from agentos_service_kit import read_secret
 from sqlalchemy.engine import URL
@@ -17,6 +18,7 @@ class Settings:
     log_level: str = "INFO"
     dev_user_email: str = ""
     dev_user_name: str = ""
+    dev_user_tenants: tuple[UUID, ...] = ()
     access_ttl_seconds: int = 15 * 60
     session_ttl_seconds: int = 8 * 60 * 60
     service_token_ttl_seconds: int = 5 * 60
@@ -44,6 +46,11 @@ class Settings:
             log_level=env.get("AGENTOS_LOG_LEVEL", "INFO"),
             dev_user_email=env.get("AGENTOS_DEV_USER_EMAIL", ""),
             dev_user_name=env.get("AGENTOS_DEV_USER_NAME", ""),
+            dev_user_tenants=tuple(
+                UUID(value.strip())
+                for value in env.get("AGENTOS_DEV_USER_TENANTS", "").split(",")
+                if value.strip()
+            ),
         )
 
 

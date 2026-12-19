@@ -48,7 +48,7 @@ async def _seed(settings: Any) -> None:
     engine = create_async_engine(settings.database_url)
     try:
         developer = (
-            Developer(settings.dev_user_email, settings.dev_user_name)
+            Developer(settings.dev_user_email, settings.dev_user_name, settings.dev_user_tenants)
             if settings.dev_user_email.strip()
             else None
         )

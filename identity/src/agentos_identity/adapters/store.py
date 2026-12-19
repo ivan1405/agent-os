@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Any, cast
 from uuid import UUID
 
-from sqlalchemy import func, or_, select, text, tuple_, update
+from sqlalchemy import delete, func, or_, select, text, tuple_, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
@@ -282,6 +282,14 @@ class IdentityTx:
             insert(memberships)
             .values(tenant_id=tenant_id, user_id=user_id, role=role)
             .on_conflict_do_nothing()
+            .returning(memberships.c.user_id)
+        )
+        return result.first() is not None
+
+    async def remove_membership_if_present(self, tenant_id: UUID, user_id: UUID) -> bool:
+        result = await self._conn.execute(
+            delete(memberships)
+            .where(memberships.c.tenant_id == tenant_id, memberships.c.user_id == user_id)
             .returning(memberships.c.user_id)
         )
         return result.first() is not None

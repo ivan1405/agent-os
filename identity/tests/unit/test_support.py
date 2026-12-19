@@ -1,4 +1,5 @@
 from pathlib import Path
+from uuid import UUID
 
 import pytest
 from agentos_service_kit import ApiError
@@ -81,3 +82,20 @@ def test_settings_development_flag(tmp_path: Path) -> None:
     )
     assert (settings.development, settings.secure_cookies) == (True, False)
     assert (settings.database_url.host, settings.database_url.port) == ("db", 5433)
+
+
+def test_settings_read_the_tenants_the_developer_signs_in_to() -> None:
+    url = {"AGENTOS_DATABASE_URL": "postgresql+psycopg://u:p@db:5433/identity_test"}
+    settings = Settings.from_env(
+        {
+            **url,
+            "AGENTOS_DEV_USER_TENANTS": (
+                " 0b7d1c3e-5a40-4c5e-9a43-1f0a7c2e9b01, 6f2e8a91-3c4b-4d7e-8f10-2a9b5c6d7e02 "
+            ),
+        }
+    )
+    assert settings.dev_user_tenants == (
+        UUID("0b7d1c3e-5a40-4c5e-9a43-1f0a7c2e9b01"),
+        UUID("6f2e8a91-3c4b-4d7e-8f10-2a9b5c6d7e02"),
+    )
+    assert Settings.from_env(url).dev_user_tenants == ()
