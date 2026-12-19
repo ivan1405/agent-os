@@ -517,7 +517,7 @@ export interface components {
              * Source
              * @enum {string}
              */
-            source: "native" | "claude_code" | "codex";
+            source: "native" | "claude_code" | "codex" | "copilot";
             /**
              * Started At
              * Format: date-time
@@ -553,7 +553,7 @@ export interface components {
              * Source
              * @enum {string}
              */
-            source: "native" | "claude_code" | "codex";
+            source: "native" | "claude_code" | "codex" | "copilot";
             /**
              * Started At
              * Format: date-time
@@ -611,7 +611,7 @@ export interface components {
              * Source
              * @enum {string}
              */
-            source: "native" | "claude_code" | "codex";
+            source: "native" | "claude_code" | "codex" | "copilot";
             /**
              * State
              * @description no_telemetry: nothing ever received; idle: telemetry exists, zero activity.
@@ -721,7 +721,7 @@ export interface components {
              * Source
              * @enum {string}
              */
-            source: "native" | "claude_code" | "codex";
+            source: "native" | "claude_code" | "codex" | "copilot";
             /**
              * Telemetry
              * @description incomplete when a billable token category was not reported.
@@ -978,7 +978,7 @@ export interface operations {
                 from?: string | null;
                 model?: string | null;
                 provider?: string | null;
-                source?: ("native" | "claude_code" | "codex") | null;
+                source?: ("native" | "claude_code" | "codex" | "copilot") | null;
                 status?: ("succeeded" | "failed" | "cancelled" | "timed_out") | null;
                 until?: string | null;
             };
@@ -1051,7 +1051,7 @@ export interface operations {
                 from?: string | null;
                 model?: string | null;
                 provider?: string | null;
-                source?: ("native" | "claude_code" | "codex") | null;
+                source?: ("native" | "claude_code" | "codex" | "copilot") | null;
                 status?: ("succeeded" | "failed" | "cancelled" | "timed_out") | null;
                 until?: string | null;
             };
@@ -1124,7 +1124,7 @@ export interface operations {
                 from?: string | null;
                 model?: string | null;
                 provider?: string | null;
-                source?: ("native" | "claude_code" | "codex") | null;
+                source?: ("native" | "claude_code" | "codex" | "copilot") | null;
                 status?: ("succeeded" | "failed" | "cancelled" | "timed_out") | null;
                 until?: string | null;
             };
@@ -1199,7 +1199,7 @@ export interface operations {
                 limit?: number;
                 model?: string | null;
                 provider?: string | null;
-                source?: ("native" | "claude_code" | "codex") | null;
+                source?: ("native" | "claude_code" | "codex" | "copilot") | null;
                 status?: ("succeeded" | "failed" | "cancelled" | "timed_out") | null;
                 until?: string | null;
             };
@@ -1341,7 +1341,7 @@ export interface operations {
                 limit?: number;
                 model?: string | null;
                 provider?: string | null;
-                source?: ("native" | "claude_code" | "codex") | null;
+                source?: ("native" | "claude_code" | "codex" | "copilot") | null;
                 status?: ("succeeded" | "failed" | "cancelled" | "timed_out") | null;
                 until?: string | null;
             };
@@ -1482,7 +1482,7 @@ export interface operations {
                 interval?: "hour" | "day";
                 model?: string | null;
                 provider?: string | null;
-                source?: ("native" | "claude_code" | "codex") | null;
+                source?: ("native" | "claude_code" | "codex" | "copilot") | null;
                 status?: ("succeeded" | "failed" | "cancelled" | "timed_out") | null;
                 until?: string | null;
             };
@@ -1559,7 +1559,7 @@ export interface operations {
                 provider?: string | null;
                 run_id?: string | null;
                 session_id?: string | null;
-                source?: ("native" | "claude_code" | "codex") | null;
+                source?: ("native" | "claude_code" | "codex" | "copilot") | null;
                 status?: ("succeeded" | "failed" | "cancelled" | "timed_out") | null;
                 /** @description incomplete: records missing a billable token category */
                 telemetry?: ("complete" | "incomplete") | null;

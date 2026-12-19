@@ -25,6 +25,7 @@ export type ToolKind = S["ToolKind"];
 export const SOURCE_KIND_LABEL: Record<SourceKind, string> = {
   claude_code: "Claude Code",
   codex: "Codex",
+  copilot: "Copilot CLI",
   normalized_batch: "Normalized batch",
 };
 

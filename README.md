@@ -31,7 +31,7 @@ grants, so a licence you suspend or revoke stays that way. Set
 yourself under **Modules & licenses**. `make down` stops the stack;
 `make reset` also deletes its data and generated secrets.
 
-### Import your real Claude Code and Codex sessions
+### Import your real Claude Code, Codex and Copilot CLI sessions
 
 The stack shows synthetic sample sessions until you point it at your own folders.
 Add the ones you use to `.env` as absolute paths (`~` is not expanded), then run
@@ -40,6 +40,7 @@ Add the ones you use to `.env` as absolute paths (`~` is not expanded), then run
 ```dotenv
 AGENTOS_CLAUDE_PROJECTS=/Users/you/.claude/projects
 AGENTOS_CODEX_SESSIONS=/Users/you/.codex/sessions
+AGENTOS_COPILOT_SESSIONS=/Users/you/.copilot/session-state
 ```
 
 Each folder is mounted read-only, and nothing else in your home directory is.

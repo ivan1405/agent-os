@@ -9,7 +9,7 @@ Interval = Annotated[int, Field(ge=10, le=86400)]
 class SourceCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: Annotated[str, Field(min_length=1, max_length=80)]
-    kind: Literal["claude_code", "codex", "normalized_batch"]
+    kind: Literal["claude_code", "codex", "copilot", "normalized_batch"]
     root: str | None = None
     poll_interval_seconds: Interval | None = None
     enabled: bool = True

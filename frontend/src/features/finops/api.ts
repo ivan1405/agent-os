@@ -44,12 +44,13 @@ export type AllocationList = F["AllocationList"];
 export type Overview = O["OverviewOut"];
 export type UsageSource = O["SourceTelemetryOut"]["source"];
 
-export const SOURCES: UsageSource[] = ["native", "claude_code", "codex"];
+export const SOURCES: UsageSource[] = ["native", "claude_code", "codex", "copilot"];
 
 export const SOURCE_LABEL: Record<UsageSource, string> = {
   native: "Native runtime",
   claude_code: "Claude Code",
   codex: "Codex",
+  copilot: "Copilot CLI",
 };
 
 export const BASIS_LABEL: Record<CostBasis, string> = {

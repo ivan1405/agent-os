@@ -395,8 +395,8 @@ def _validate_scope(scope: str, value: str | None) -> str | None:
             return str(UUID(value))
         except ValueError as exc:
             raise _invalid("scope_value", "an agent budget needs an agent id") from exc
-    if scope == "source" and value not in ("native", "claude_code", "codex"):
-        raise _invalid("scope_value", "source must be native, claude_code or codex")
+    if scope == "source" and value not in ("native", "claude_code", "codex", "copilot"):
+        raise _invalid("scope_value", "source must be native, claude_code, codex or copilot")
     return value
 
 

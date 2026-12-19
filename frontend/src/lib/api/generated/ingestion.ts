@@ -173,7 +173,7 @@ export interface paths {
         put?: never;
         /**
          * Bind an approved root (or a push-only batch source) to the caller's tenant
-         * @description `claude_code` and `codex` sources need a `root` authorized for the tenant
+         * @description `claude_code`, `codex` and `copilot` sources need a `root` authorized for the tenant
          *     whose kind matches. `normalized_batch` sources have no root and accept
          *     `POST /api/v1/ingestion/batches`. Names are unique per tenant. Action
          *     `ingestion.sources.manage`.
@@ -566,7 +566,7 @@ export interface components {
             root?: string | null;
         };
         /** @enum {string} */
-        SourceKind: "claude_code" | "codex" | "normalized_batch";
+        SourceKind: "claude_code" | "codex" | "copilot" | "normalized_batch";
         SourcePage: components["schemas"]["Page"] & {
             items?: components["schemas"]["Source"][];
         };
@@ -610,7 +610,7 @@ export interface components {
          * @description The coding tool that produced the session.
          * @enum {string}
          */
-        ToolKind: "claude_code" | "codex";
+        ToolKind: "claude_code" | "codex" | "copilot";
         UsagePage: {
             coverage: components["schemas"]["Coverage"];
             items: components["schemas"]["UsageRecord"][];

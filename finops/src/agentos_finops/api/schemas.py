@@ -12,7 +12,7 @@ RateText = Annotated[str, Field(pattern=r"^[0-9]{1,9}(\.[0-9]{1,10})?$", example
 Currency = Annotated[str, StringConstraints(pattern=r"^[A-Z]{3}$")]
 Label = Annotated[str, StringConstraints(min_length=1, max_length=200, strip_whitespace=True)]
 TeamName = Annotated[str, StringConstraints(min_length=1, max_length=80, strip_whitespace=True)]
-SourceKind = Literal["native", "claude_code", "codex"]
+SourceKind = Literal["native", "claude_code", "codex", "copilot"]
 Basis = Literal["provider_reported", "estimated", "unpriced"]
 Dimension = Literal["team", "agent", "model", "provider", "source", "date"]
 BudgetScope = Literal["tenant", "team", "agent", "model", "source"]

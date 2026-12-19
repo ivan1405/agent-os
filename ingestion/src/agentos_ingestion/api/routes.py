@@ -258,7 +258,7 @@ def build_router(ctx: RouteContext) -> APIRouter:
     async def list_sessions(
         cursor: CursorParam = None,
         limit: LimitParam = 50,
-        kind: Annotated[str | None, Query(pattern="^(claude_code|codex)$")] = None,
+        kind: Annotated[str | None, Query(pattern="^(claude_code|codex|copilot)$")] = None,
         source_id: UUID | None = None,
         agent_id: UUID | None = None,
         mapped: bool | None = None,

@@ -76,6 +76,7 @@ paths:
             - native
             - claude_code
             - codex
+            - copilot
             type: string
           - type: 'null'
           title: Source
@@ -219,6 +220,7 @@ paths:
             - native
             - claude_code
             - codex
+            - copilot
             type: string
           - type: 'null'
           title: Source
@@ -369,6 +371,7 @@ paths:
             - native
             - claude_code
             - codex
+            - copilot
             type: string
           - type: 'null'
           title: Source

@@ -1,7 +1,7 @@
 # Ingestion
 
 Optional module (`kind: optional`, Compose profile and entitlement `ingestion`). It imports
-local agent session logs from Claude Code and Codex, plus versioned normalized batches,
+local agent session logs from Claude Code, Codex and GitHub Copilot CLI, plus versioned normalized batches,
 into metadata-only records, and publishes `session.imported.v1` and `usage.recorded.v1`
 through a transactional outbox. FinOps and Observability read usage through the
 tenant-scoped export.
@@ -25,10 +25,10 @@ tenant-scoped export.
   original synthetic files under [`fixtures/`](fixtures). Every tenant may bind them;
   their usage is flagged `simulated: true`. `AGENTOS_INGESTION_FIXTURES=off` hides them.
 - **Real data is opt-in:** the operator mounts a tool's folder read-only and names the
-  tenants it belongs to. `make up` adds [`sources/claude-code.yaml`](sources/claude-code.yaml)
-  and [`sources/codex.yaml`](sources/codex.yaml) when `AGENTOS_CLAUDE_PROJECTS` /
-  `AGENTOS_CODEX_SESSIONS` are set; they set `AGENTOS_INGESTION_CLAUDE_CODE_ROOT` /
-  `AGENTOS_INGESTION_CODEX_ROOT` and `AGENTOS_INGESTION_SOURCE_TENANTS`
+  tenants it belongs to. `make up` adds the overlays in [`sources/`](sources/)
+  (`claude-code.yaml`, `codex.yaml`, `copilot.yaml`) when `AGENTOS_CLAUDE_PROJECTS`, `AGENTOS_CODEX_SESSIONS` or `AGENTOS_COPILOT_SESSIONS`
+  are set; they set `AGENTOS_INGESTION_CLAUDE_CODE_ROOT`, `AGENTOS_INGESTION_CODEX_ROOT` or
+  `AGENTOS_INGESTION_COPILOT_ROOT` and `AGENTOS_INGESTION_SOURCE_TENANTS`
   (`AGENTOS_SOURCE_TENANT`, default Northwind Labs). Other layouts can be listed in
   `AGENTOS_INGESTION_ROOTS` (JSON: `name`, `kind`, absolute container `path`, optional
   `tenants` allow-list). Raw paths never appear in the API.
@@ -95,6 +95,21 @@ counts. They never return message text, tool arguments or tool output.
   `input_tokens - cached_input_tokens`. A row that reports `cached_input_tokens` but no
   cache-write counter has cache write 0; a row without cache counters leaves cache read,
   cache write and uncached input `null`. `reasoning_output_tokens` is reasoning.
+
+### GitHub Copilot CLI (`kind: copilot`)
+
+- Files: the root is `~/.copilot/session-state`; each session is `<session>.jsonl` (older
+  CLI versions) or `<session>/events.jsonl`. Other files there are ignored.
+- Rows are `{type, data, timestamp, id}`. `session.start` gives the session id and working
+  directory (hashed into the project), `session.model_change` the model. `user.message`,
+  `assistant.message` (plus one tool-call record per `toolRequests` entry, name only) and
+  `tool.execution_complete` become records; messages from skills are skipped.
+- Usage: each `session.usage_record` receipt is one call (`data.usage`: `inputTokens`
+  includes `cacheReadTokens` and `cacheWriteTokens`; `outputTokens`, `reasoningTokens`).
+  Sessions without receipts report per-model totals in `session.shutdown.modelMetrics`;
+  those count until the first receipt and are skipped after it, because later shutdown
+  totals repeat what the receipts recorded. Provider is `github-copilot`; Claude model
+  names have dots replaced by dashes (`claude-sonnet-4.5` -> `claude-sonnet-4-5`).
 
 ### Tokens and money
 

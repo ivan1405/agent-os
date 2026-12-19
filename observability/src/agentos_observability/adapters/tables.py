@@ -39,7 +39,7 @@ sessions = Table(
     Column("models", JSONB, nullable=False, server_default=text("'[]'::jsonb")),
     Column("event_id", Uuid, nullable=False),
     Column("updated_at", DateTime(timezone=True), nullable=False),
-    CheckConstraint("source IN ('claude_code', 'codex')", name="ck_sessions_source"),
+    CheckConstraint("source IN ('claude_code', 'codex', 'copilot')", name="ck_sessions_source"),
     Index("ix_sessions_tenant_time", "tenant_id", "started_at", "session_id"),
 )
 

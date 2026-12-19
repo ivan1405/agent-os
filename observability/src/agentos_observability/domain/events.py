@@ -6,10 +6,10 @@ from uuid import UUID
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
-SourceKind = Literal["native", "claude_code", "codex"]
+SourceKind = Literal["native", "claude_code", "codex", "copilot"]
 RunStatus = Literal["succeeded", "failed", "cancelled", "timed_out"]
 RUN_STATUSES: tuple[RunStatus, ...] = ("succeeded", "failed", "cancelled", "timed_out")
-SOURCES: tuple[SourceKind, ...] = ("native", "claude_code", "codex")
+SOURCES: tuple[SourceKind, ...] = ("native", "claude_code", "codex", "copilot")
 Identifier = Annotated[str, StringConstraints(min_length=1, max_length=300)]
 Count = Annotated[int, Field(ge=0)]
 TokenCategory = Literal["input_uncached", "cache_read", "cache_write", "output", "reasoning"]
@@ -23,7 +23,7 @@ class _Model(BaseModel):
 
 class SessionImportedV1(_Model):
     session_id: Identifier
-    source: Literal["claude_code", "codex"]
+    source: Literal["claude_code", "codex", "copilot"]
     revision: Annotated[int, Field(ge=1)]
     project_label: Annotated[str, StringConstraints(max_length=200)] | None = None
     started_at: AwareDatetime

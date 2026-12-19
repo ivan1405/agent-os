@@ -62,6 +62,7 @@ def test_tool_folders_become_roots_for_the_source_tenants() -> None:
             "AGENTOS_INGESTION_FIXTURES": "off",
             "AGENTOS_INGESTION_CLAUDE_CODE_ROOT": "/sources/claude-code",
             "AGENTOS_INGESTION_CODEX_ROOT": "/sources/codex",
+            "AGENTOS_INGESTION_COPILOT_ROOT": "/sources/copilot",
             "AGENTOS_INGESTION_SOURCE_TENANTS": f"{TENANT}, {OTHER}",
         }
     )
@@ -69,6 +70,7 @@ def test_tool_folders_become_roots_for_the_source_tenants() -> None:
     assert [(r.name, r.kind, r.path, r.tenants, r.fixtures) for r in settings.roots] == [
         ("claude-code", "claude_code", Path("/sources/claude-code"), tenants, False),
         ("codex", "codex", Path("/sources/codex"), tenants, False),
+        ("copilot", "copilot", Path("/sources/copilot"), tenants, False),
     ]
     assert settings.source_poll_seconds == 60
 

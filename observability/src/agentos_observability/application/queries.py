@@ -2,7 +2,7 @@
 
 Filters: the date window applies to `started_at` of runs and sessions and to `occurred_at`
 of usage records. `source` is the producing tool (`native` runtime runs, `claude_code`,
-`codex`). `status` is a run status: it selects runs and the usage records of those runs;
+`codex`, `copilot`). `status` is a run status: it selects runs and the usage records of those runs;
 imported sessions have no status and are excluded when it is set. `provider` and `model`
 select usage records directly, runs that used them, and sessions with usage from them.
 """

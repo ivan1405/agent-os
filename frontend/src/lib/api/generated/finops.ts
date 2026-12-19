@@ -1606,7 +1606,7 @@ export interface operations {
                 model?: string | null;
                 provider?: string | null;
                 simulated?: boolean | null;
-                source?: ("native" | "claude_code" | "codex") | null;
+                source?: ("native" | "claude_code" | "codex" | "copilot") | null;
                 team?: string | null;
                 until?: string | null;
             };
@@ -1962,7 +1962,7 @@ export interface operations {
                 model?: string | null;
                 provider?: string | null;
                 simulated?: boolean | null;
-                source?: ("native" | "claude_code" | "codex") | null;
+                source?: ("native" | "claude_code" | "codex" | "copilot") | null;
                 team?: string | null;
                 until?: string | null;
             };
@@ -2582,7 +2582,7 @@ export interface operations {
                 model?: string | null;
                 provider?: string | null;
                 simulated?: boolean | null;
-                source?: ("native" | "claude_code" | "codex") | null;
+                source?: ("native" | "claude_code" | "codex" | "copilot") | null;
                 team?: string | null;
                 until?: string | null;
             };

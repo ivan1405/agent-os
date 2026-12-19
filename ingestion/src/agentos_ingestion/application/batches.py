@@ -21,7 +21,7 @@ SCHEMA_VERSION = 1
 MAX_BATCH_BYTES = 8 * 1024 * 1024
 
 Text200 = Annotated[str, Field(min_length=1, max_length=200)]
-ToolKindField = Literal["claude_code", "codex"]
+ToolKindField = Literal["claude_code", "codex", "copilot"]
 Count = Annotated[int, Field(ge=0)]
 
 
@@ -90,7 +90,11 @@ def batch_items(batch: NormalizedBatch) -> tuple[list[LineItem], list[dict[str, 
     position = 0
 
     def reject(section: str, index: int, raw: dict[str, Any]) -> None:
-        kind = raw.get("kind") if raw.get("kind") in ("claude_code", "codex") else "claude_code"
+        kind = (
+            raw.get("kind")
+            if raw.get("kind") in ("claude_code", "codex", "copilot")
+            else "claude_code"
+        )
         items.append(
             LineItem(str(kind), position + 1, position, 0, _digest(raw), quarantine="invalid_item")
         )
