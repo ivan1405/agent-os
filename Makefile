@@ -27,7 +27,7 @@ help:
 	@echo "make up | down | reset | ps | catalog | check-catalog | check"
 
 up: .env      ## start Core (add PROFILES="finops ingestion" or PROFILES="*")
-	@echo "Session folders (read-only): $(or $(strip $(AGENTOS_CLAUDE_PROJECTS) $(AGENTOS_CODEX_SESSIONS) $(AGENTOS_COPILOT_SESSIONS)),none found - sample data only)"
+	@echo "Session folders (read-only): $(or $(strip $(AGENTOS_CLAUDE_PROJECTS) $(AGENTOS_CODEX_SESSIONS) $(AGENTOS_COPILOT_SESSIONS)),none found)"
 	$(COMPOSE) $(foreach p,$(PROFILES),--profile "$(p)") up -d --build --wait
 	@$(if $(AGENTOS_DEV_USER_EMAIL),echo "Sign in as $(AGENTOS_DEV_USER_EMAIL) with password agentos-dev",true)
 

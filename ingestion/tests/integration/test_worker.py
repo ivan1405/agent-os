@@ -17,7 +17,12 @@ from .support import MODULE, NORTHWIND, Platform, make_worker, queue, scalar
 pytestmark = pytest.mark.integration
 ROOTS = {
     r.name: r
-    for r in load_settings({"AGENTOS_INGESTION_FIXTURES_DIR": str(MODULE / "fixtures")}).roots
+    for r in load_settings(
+        {
+            "AGENTOS_INGESTION_FIXTURES_DIR": str(MODULE / "fixtures"),
+            "AGENTOS_INGESTION_FIXTURES": "on",
+        }
+    ).roots
 }
 
 

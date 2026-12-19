@@ -8,7 +8,7 @@ import { defineConfig } from "vitest/config";
 
 const require = createRequire(import.meta.url);
 
-/** Serves the MSW worker script from node_modules during `vite` (dev) only, so it never lands in dist/. */
+/** Serves the MSW worker script from node_modules in `vite --mode mocks` only, so it never lands in dist/. */
 function mockServiceWorker(): Plugin {
   return {
     name: "agentos-mock-service-worker",
@@ -26,10 +26,11 @@ function mockServiceWorker(): Plugin {
 export default defineConfig(({ command, mode }) => {
   const env = loadEnv(mode, process.cwd(), "");
   const gateway = env.AGENTOS_GATEWAY_URL || "http://127.0.0.1:8080";
-  const useMocks = command === "serve" && mode !== "gateway" && env.VITE_API_MOCKS !== "false";
+  // The typed mock API only backs the Playwright smoke suite; `npm run dev` always calls the gateway.
+  const useMocks = command === "serve" && mode === "mocks";
 
   return {
-    plugins: [react(), tailwindcss(), mockServiceWorker()],
+    plugins: [react(), tailwindcss(), ...(useMocks ? [mockServiceWorker()] : [])],
     resolve: { alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) } },
     define: { __AGENTOS_MOCKS__: JSON.stringify(useMocks) },
     server: {

@@ -48,9 +48,9 @@ and connects the ones that exist, read-only:
 
 Nothing else in your home directory is mounted. Each folder becomes a source of
 Northwind Labs (set `AGENTOS_SOURCE_TENANT` for another tenant) that imports at
-once and then every minute. While no folder is connected, the stack shows
-synthetic sample sessions instead; once one is, the samples are no longer
-imported. Run `make reset` once to drop samples imported earlier.
+once and then every minute. The stack shows no sample sessions: set
+`AGENTOS_INGESTION_FIXTURES=on` in `.env` to also offer the built-in synthetic
+ones. Run `make reset` once to drop samples imported earlier.
 
 Progress is under **Ingestion**; each tool is listed under **Registry →
 Discovered on this machine**, and sessions and tokens appear under **Sessions**
@@ -75,7 +75,7 @@ look for these folders; use `make up`.
 | `identity/`, `licensing/`, `api-gateway/` | Core: sign-in, tenants, roles, module licences, the single public entry point |
 | `registry/`, `marketplace/` | Agent catalog, ownership, versions, discovery and access grants |
 | `studio/`, `runtime/`, `model-gateway/` | Build agents, run pinned versions, call model providers with metering |
-| `ingestion/` | Import local Claude Code and Codex sessions (synthetic fixtures by default) |
+| `ingestion/` | Import local Claude Code, Codex and Copilot CLI sessions |
 | `observability/`, `finops/` | Runs, traces, usage, rates, costs and budgets |
 | `evaluations/`, `governance/` | Evaluation suites, approval rules and policy enforcement |
 | `distribution/` | Channels: local MCP endpoint and setup guides for ChatGPT, Claude and Copilot |

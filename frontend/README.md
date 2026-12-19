@@ -9,13 +9,13 @@ descriptor (see `docs/architecture/frontend-features.md`).
 
 ```bash
 npm ci
-npm run dev            # http://localhost:5173 with the typed mock API (VITE_API_MOCKS=true)
-npm run dev:gateway    # mocks off; /api and /mcp proxied to AGENTOS_GATEWAY_URL (default :8080)
+npm run dev            # http://localhost:5173; /api and /mcp proxied to AGENTOS_GATEWAY_URL (default :8080)
 ```
 
-Sign in with any account from `contracts/auth/dev-accounts.json` (the sign-in page lists them in
-development). Append `?theme=a|b|c` to any URL to preview a design direction. Simulate stopped
-optional services with `localStorage["agentos.mocks.unavailable"] = "evaluations,finops"`.
+The dev server shows the real data of a running stack: start it first with `make up` at the
+repository root. Sign in with your own account or any from `contracts/auth/dev-accounts.json` (the
+sign-in page lists them in development). Append `?theme=a|b|c` to any URL to preview a design
+direction.
 
 ## Themes
 
@@ -35,9 +35,10 @@ is one line, `DEFAULT_THEME` in `src/styles/themes.ts`.
 `npm run api:generate` regenerates `src/lib/api/generated/` from every
 `contracts/http/<service>/v1/openapi.yaml`; `npm run api:check` fails when they are stale. Features
 without a published contract use typed request/response shapes from the brief. The MSW mock layer in
-`src/mocks/` (every file marked `AGENTOS_MOCK_LAYER`) serves both the dev server and Vitest. It is
-loaded only when `VITE_API_MOCKS=true` in development; `npm run build` runs `scripts/check-dist.mjs`,
-which fails if mock code reaches `dist/`.
+`src/mocks/` (every file marked `AGENTOS_MOCK_LAYER`) is the fake backend of Vitest and of the
+Playwright smoke suite, which serves it with `vite --mode mocks` (simulate stopped optional services
+there with `localStorage["agentos.mocks.unavailable"] = "evaluations,finops"`). `npm run dev` never
+loads it, and `npm run build` runs `scripts/check-dist.mjs`, which fails if mock code reaches `dist/`.
 
 ## Checks
 

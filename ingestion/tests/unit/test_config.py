@@ -8,8 +8,15 @@ from agentos_ingestion.config import ConfigError, load_settings, parse_roots
 TENANT = "0b7d1c3e-5a40-4c5e-9a43-1f0a7c2e9b01"
 
 
-def test_default_settings_only_expose_synthetic_fixture_roots() -> None:
-    settings = load_settings({"AGENTOS_INGESTION_FIXTURES_DIR": "/app/fixtures"})
+def test_default_settings_expose_no_sample_roots() -> None:
+    assert load_settings({"AGENTOS_INGESTION_FIXTURES_DIR": "/app/fixtures"}).roots == ()
+
+
+@pytest.mark.parametrize("mode", ["on", "auto"])
+def test_sample_roots_are_opt_in(mode: str) -> None:
+    settings = load_settings(
+        {"AGENTOS_INGESTION_FIXTURES_DIR": "/app/fixtures", "AGENTOS_INGESTION_FIXTURES": mode}
+    )
     assert [(r.name, r.kind, r.path, r.fixtures) for r in settings.roots] == [
         ("fixtures-claude-code", "claude_code", Path("/app/fixtures/claude_code"), True),
         ("fixtures-codex", "codex", Path("/app/fixtures/codex"), True),

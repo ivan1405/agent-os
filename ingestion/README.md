@@ -23,13 +23,12 @@ tenant-scoped export.
 
 ## Sources and safety
 
-- **Default:** two built-in roots, `fixtures-claude-code` and `fixtures-codex`, hold the
-  original synthetic files under [`fixtures/`](fixtures). Every tenant may bind them;
-  their usage is flagged `simulated: true`. With `AGENTOS_INGESTION_FIXTURES=auto` (the
-  default) they are only offered while no real root is configured; `on` keeps them next to
-  real roots and `off` hides them. `GET /api/v1/ingestion/tools` flags each source with
-  `simulated`.
-- **Real data is opt-in:** the operator mounts a tool's folder read-only and names the
+- **Samples are opt-in:** two built-in roots, `fixtures-claude-code` and `fixtures-codex`,
+  hold the original synthetic files under [`fixtures/`](fixtures). They are hidden by default
+  (`AGENTOS_INGESTION_FIXTURES=off`); `on` offers them next to real roots and `auto` only
+  while no real root is configured. Every tenant may bind them; their usage is flagged
+  `simulated: true`, and `GET /api/v1/ingestion/tools` flags each source with `simulated`.
+- **Real data:** the operator mounts a tool's folder read-only and names the
   tenants it belongs to. `make up` adds the overlays in [`sources/`](sources/)
   (`claude-code.yaml`, `codex.yaml`, `copilot.yaml`) when `AGENTOS_CLAUDE_PROJECTS`, `AGENTOS_CODEX_SESSIONS` or `AGENTOS_COPILOT_SESSIONS`
   are set; they set `AGENTOS_INGESTION_CLAUDE_CODE_ROOT`, `AGENTOS_INGESTION_CODEX_ROOT` or
