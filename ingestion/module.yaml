@@ -51,6 +51,7 @@ actions:
 events:
   publishes:
     - session.imported.v1
+    - usage.attributed.v1
     - usage.recorded.v1
   consumes: []
 ui:

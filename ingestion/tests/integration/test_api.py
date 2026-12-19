@@ -8,6 +8,7 @@ from typing import Any
 import httpx
 import pytest
 import yaml
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from agentos_ingestion.config import Limits, RootConfig, load_settings
@@ -32,6 +33,10 @@ from .support import (
 pytestmark = pytest.mark.integration
 FIXTURES = MODULE / "fixtures"
 AGENT = "7a1b2c3d-0000-4000-8000-00000000000a"
+OTHER_AGENT = "7a1b2c3d-0000-4000-8000-00000000000b"
+SESSION_1 = "5c0f6d1e-2b7a-4c1d-9e30-7a1f2b3c4d01"
+SESSION_2 = "5c0f6d1e-2b7a-4c1d-9e30-7a1f2b3c4d02"
+NO_TOKENS = dict.fromkeys(["input_uncached", "cache_read", "cache_write", "output", "reasoning"])
 
 
 @dataclass
@@ -483,4 +488,131 @@ async def test_normalized_batches_deduplicate_and_reject_items_individually(api:
     assert [(i["invocation_id"], i["confirmed"]) for i in usage] == [
         ("call-1", True),
         ("call-2", True),
+    ]
+
+
+async def _attributions(engine: AsyncEngine) -> list[dict[str, Any]]:
+    async with engine.connect() as conn:
+        rows = await conn.execute(
+            text(
+                "SELECT payload FROM event_outbox WHERE subject = 'events.usage.attributed.v1'"
+                " ORDER BY created_at"
+            )
+        )
+        return [dict(row.payload["data"]) for row in rows]
+
+
+async def test_tools_summarize_activity_per_tool_and_tenant(api: Api) -> None:
+    claude = await api.source("fixtures-claude-code", "claude_code")
+    codex = await api.source("fixtures-codex", "codex")
+    await api.imported(claude["id"])
+
+    tools = await api.client.get("/api/v1/ingestion/tools", headers=api.viewer())
+    assert tools.status_code == 200
+    assert tools.json()["items"] == [
+        {
+            "kind": "claude_code",
+            "agent_id": None,
+            "sources": [{"id": claude["id"], "agent_id": None}],
+            "session_count": 2,
+            "mapped_session_count": 0,
+            "project_count": 2,
+            "first_active_at": "2026-11-02T09:00:00Z",
+            "last_active_at": "2026-11-03T14:20:04Z",
+            "models": ["claude-haiku-4-5", "claude-sonnet-4-5"],
+            "tokens": {
+                "input_uncached": 40,
+                "cache_read": 800,
+                "cache_write": 620,
+                "output": 201,
+                "reasoning": None,
+            },
+        },
+        {
+            "kind": "codex",
+            "agent_id": None,
+            "sources": [{"id": codex["id"], "agent_id": None}],
+            "session_count": 0,
+            "mapped_session_count": 0,
+            "project_count": 0,
+            "first_active_at": None,
+            "last_active_at": None,
+            "models": [],
+            "tokens": NO_TOKENS,
+        },
+    ]
+    other = await api.client.get("/api/v1/ingestion/tools", headers=api.other())
+    assert other.json() == {"items": []}
+
+    sessions = (await api.client.get("/api/v1/ingestion/sessions", headers=api.viewer())).json()
+    tokens = {s["session_id"]: s["tokens"] for s in sessions["items"]}
+    assert tokens == {
+        SESSION_1: {
+            "input_uncached": 20,
+            "cache_read": 500,
+            "cache_write": 620,
+            "output": 137,
+            "reasoning": None,
+        },
+        SESSION_2: {
+            "input_uncached": 20,
+            "cache_read": 300,
+            "cache_write": 0,
+            "output": 64,
+            "reasoning": None,
+        },
+    }
+
+
+async def test_mapping_changes_move_published_usage_to_the_sessions_agent(api: Api) -> None:
+    claude = await api.source("fixtures-claude-code", "claude_code")
+    await api.imported(claude["id"])
+    assert await _attributions(api.engine) == []
+    source_path = f"/api/v1/ingestion/sources/{claude['id']}"
+
+    mapped = await api.client.patch(source_path, json={"agent_id": AGENT}, headers=api.admin())
+    assert mapped.status_code == 200, mapped.text
+    tool = (await api.client.get("/api/v1/ingestion/tools", headers=api.viewer())).json()["items"][
+        0
+    ]
+    assert (tool["agent_id"], tool["mapped_session_count"], tool["sources"]) == (
+        AGENT,
+        2,
+        [{"id": claude["id"], "agent_id": AGENT}],
+    )
+    assert await _attributions(api.engine) == [
+        {"source": "claude_code", "session_ids": [SESSION_1, SESSION_2], "agent_id": AGENT}
+    ]
+    usage = (await api.client.get("/api/v1/ingestion/usage", headers=api.viewer())).json()["items"]
+    assert [item["source"]["agent_id"] for item in usage] == [AGENT, AGENT, AGENT, AGENT]
+
+    again = await api.client.patch(source_path, json={"agent_id": AGENT}, headers=api.admin())
+    assert again.status_code == 200
+    assert len(await _attributions(api.engine)) == 1
+
+    sessions = (await api.client.get("/api/v1/ingestion/sessions", headers=api.viewer())).json()
+    second = next(s for s in sessions["items"] if s["session_id"] == SESSION_2)
+    project = await api.client.put(
+        f"/api/v1/ingestion/projects/{second['project_key']}/mapping",
+        json={"agent_id": OTHER_AGENT},
+        headers=api.admin(),
+    )
+    assert project.status_code == 200
+    assert (await _attributions(api.engine))[1:] == [
+        {"source": "claude_code", "session_ids": [SESSION_2], "agent_id": OTHER_AGENT}
+    ]
+
+    unmapped = await api.client.patch(source_path, json={"agent_id": None}, headers=api.admin())
+    assert unmapped.status_code == 200
+    assert (await _attributions(api.engine))[2:] == [
+        {"source": "claude_code", "session_ids": [SESSION_1], "agent_id": None}
+    ]
+    usage = (await api.client.get("/api/v1/ingestion/usage", headers=api.viewer())).json()["items"]
+    assert sorted(
+        (item["source"]["session_id"], item["source"]["agent_id"] or "") for item in usage
+    ) == [
+        (SESSION_1, ""),
+        (SESSION_1, ""),
+        (SESSION_1, ""),
+        (SESSION_2, OTHER_AGENT),
     ]

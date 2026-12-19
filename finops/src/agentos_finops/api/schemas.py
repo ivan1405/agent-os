@@ -14,7 +14,7 @@ Label = Annotated[str, StringConstraints(min_length=1, max_length=200, strip_whi
 TeamName = Annotated[str, StringConstraints(min_length=1, max_length=80, strip_whitespace=True)]
 SourceKind = Literal["native", "claude_code", "codex", "copilot"]
 Basis = Literal["provider_reported", "estimated", "unpriced"]
-Dimension = Literal["team", "agent", "model", "provider", "source", "date"]
+Dimension = Literal["team", "agent", "model", "provider", "source", "session", "date"]
 BudgetScope = Literal["tenant", "team", "agent", "model", "source"]
 Threshold = Annotated[int, Field(ge=1, le=1000)]
 

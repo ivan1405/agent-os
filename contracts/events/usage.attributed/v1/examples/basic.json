@@ -1,0 +1,18 @@
+{
+  "id": "e1000000-0000-4000-8000-000000000009",
+  "type": "usage.attributed",
+  "version": 1,
+  "occurred_at": "2026-12-19T12:40:00Z",
+  "producer": "ingestion",
+  "tenant_id": "0b7d1c3e-5a40-4c5e-9a43-1f0a7c2e9b01",
+  "correlation_id": "c0ffee00-0000-4000-8000-000000000002",
+  "causation_id": null,
+  "data": {
+    "source": "claude_code",
+    "session_ids": [
+      "5c0f6d1e-2b7a-4c1d-9e30-7a1f2b3c4d01",
+      "5c0f6d1e-2b7a-4c1d-9e30-7a1f2b3c4d02"
+    ],
+    "agent_id": "7a1b2c3d-0000-4000-8000-00000000000a"
+  }
+}

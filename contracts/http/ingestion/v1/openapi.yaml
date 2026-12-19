@@ -158,7 +158,8 @@ paths:
       summary: Rename, enable or disable polling, or map the source to a registry agent
       description: |
         `agent_id` maps every session of the source to a registry agent unless a
-        project mapping overrides it; `null` removes the mapping. Action
+        project mapping overrides it; `null` removes the mapping. Usage already
+        published moves with its sessions (`usage.attributed.v1`). Action
         `ingestion.mappings.manage` when `agent_id` is present, otherwise
         `ingestion.sources.manage`.
       requestBody:
@@ -355,6 +356,25 @@ paths:
         "401": {$ref: "#/components/responses/Error"}
         "403": {$ref: "#/components/responses/Error"}
         "503": {$ref: "#/components/responses/Error"}
+  /api/v1/ingestion/tools:
+    get:
+      tags: [sessions]
+      operationId: listTools
+      summary: Coding tools found in imported sessions, with their activity and agent mapping
+      description: |
+        One item per coding tool that has a source or imported sessions in the
+        caller's tenant, most sessions first. Counts and token sums cover every
+        imported session; cost is FinOps' (`source` dimension). Action
+        `ingestion.sessions.read`.
+      responses:
+        "200":
+          description: The tenant's coding tools.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ToolList"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
   /api/v1/ingestion/projects/{project_key}/mapping:
     parameters:
       - name: project_key
@@ -368,7 +388,7 @@ paths:
       description: |
         A project mapping overrides the source mapping. `agent_id: null` removes
         the mapping; the sessions stay visible as unmapped. Usage already
-        published keeps the agent it was published with. Action
+        published moves with its sessions (`usage.attributed.v1`). Action
         `ingestion.mappings.manage`.
       requestBody:
         required: true
@@ -682,7 +702,7 @@ components:
     Session:
       type: object
       additionalProperties: false
-      required: [id, kind, session_id, project_key, project_label, agent_id, mapping, started_at, ended_at, message_count, usage_record_count, tool_call_count, tool_names, models, revision, source_ids]
+      required: [id, kind, session_id, project_key, project_label, agent_id, mapping, started_at, ended_at, message_count, usage_record_count, tool_call_count, tool_names, models, tokens, revision, source_ids]
       properties:
         id: {type: string, format: uuid}
         kind: {$ref: "#/components/schemas/ToolKind"}
@@ -698,6 +718,7 @@ components:
         tool_call_count: {type: integer, minimum: 0}
         tool_names: {type: array, items: {type: string}}
         models: {type: array, items: {type: string}}
+        tokens: {$ref: "#/components/schemas/Tokens"}
         revision: {type: integer, minimum: 1}
         source_ids: {type: array, items: {type: string, format: uuid}}
     SessionPage:
@@ -716,6 +737,39 @@ components:
         alias: {type: [string, "null"]}
         agent_id: {type: [string, "null"], format: uuid}
         session_count: {type: integer, minimum: 0}
+    Tool:
+      type: object
+      additionalProperties: false
+      required: [kind, agent_id, sources, session_count, mapped_session_count, project_count, first_active_at, last_active_at, models, tokens]
+      properties:
+        kind: {$ref: "#/components/schemas/ToolKind"}
+        agent_id:
+          type: [string, "null"]
+          format: uuid
+          description: The registry agent every source of this tool maps to; null when a source is unmapped or they map to different agents.
+        sources:
+          type: array
+          description: The tenant's sources of this tool. Mapping them attributes the tool's sessions.
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, agent_id]
+            properties:
+              id: {type: string, format: uuid}
+              agent_id: {type: [string, "null"], format: uuid}
+        session_count: {type: integer, minimum: 0}
+        mapped_session_count: {type: integer, minimum: 0, description: Sessions attributed to an agent through their project or source.}
+        project_count: {type: integer, minimum: 0}
+        first_active_at: {type: [string, "null"], format: date-time}
+        last_active_at: {type: [string, "null"], format: date-time}
+        models: {type: array, items: {type: string}}
+        tokens: {$ref: "#/components/schemas/Tokens"}
+    ToolList:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: "#/components/schemas/Tool"}}
     ProjectPage:
       allOf:
         - {$ref: "../../common/v1/components.yaml#/components/schemas/Page"}

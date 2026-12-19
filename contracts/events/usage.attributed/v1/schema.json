@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-os.local/contracts/events/usage.attributed/v1/schema.json",
+  "title": "Imported usage attributed to an agent",
+  "description": "A source or project mapping changed, so these imported sessions now belong to a different registry agent (or to none). Consumers set agent_id on every usage record of these sessions that they already hold. usage.recorded.v1 events published afterwards already carry the new agent. Identifiers only.",
+  "x-owner": "ingestion",
+  "x-consumers": [
+    "observability",
+    "finops"
+  ],
+  "x-subject": "events.usage.attributed.v1",
+  "allOf": [
+    {
+      "$ref": "../../envelope/v1/schema.json"
+    }
+  ],
+  "properties": {
+    "type": {
+      "const": "usage.attributed"
+    },
+    "version": {
+      "const": 1
+    },
+    "data": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source",
+        "session_ids",
+        "agent_id"
+      ],
+      "properties": {
+        "source": {
+          "enum": [
+            "claude_code",
+            "codex",
+            "copilot"
+          ]
+        },
+        "session_ids": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 500,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          },
+          "description": "The tool's own session identifiers, as in usage.recorded.v1 source.session_id."
+        },
+        "agent_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid",
+          "description": "The registry agent the sessions now belong to. Null when they are no longer attributed."
+        }
+      }
+    }
+  }
+}

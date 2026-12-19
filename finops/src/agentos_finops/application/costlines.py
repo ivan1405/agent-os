@@ -1,16 +1,18 @@
 """Writing usage facts as cost lines. The (tenant_id, usage_id) key makes every path converge."""
 
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import Row, and_, func
+from sqlalchemy import Row, and_, func, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from agentos_finops.adapters.tables import cost_lines, skipped_periods
 from agentos_finops.application.prices import applicable_price
+from agentos_finops.domain.budgets import month_of
 from agentos_finops.domain.money import format_decimal
 from agentos_finops.domain.pricing import CostResult, price_usage
 from agentos_finops.domain.usage import UsageFact
@@ -135,6 +137,30 @@ async def store_usage(conn: AsyncConnection, fact: UsageFact, via: str, now: dat
         ),
     )
     return (await conn.execute(statement.returning(cost_lines.c.usage_id))).first() is not None
+
+
+async def reattribute_usage(
+    conn: AsyncConnection,
+    tenant_id: UUID,
+    source: str,
+    session_ids: Sequence[str],
+    agent_id: UUID | None,
+) -> set[str]:
+    """Move stored imported usage of these sessions to their agent. Returns the months it moved
+    in, so their budgets can be re-evaluated."""
+    rows = await conn.execute(
+        update(cost_lines)
+        .where(
+            cost_lines.c.tenant_id == tenant_id,
+            cost_lines.c.producer == "ingestion",
+            cost_lines.c.source_kind == source,
+            cost_lines.c.session_id.in_(session_ids),
+            cost_lines.c.agent_id.is_distinct_from(agent_id),
+        )
+        .values(agent_id=agent_id, agent_version=None)
+        .returning(cost_lines.c.occurred_at)
+    )
+    return {month_of(row.occurred_at) for row in rows}
 
 
 async def record_skip(

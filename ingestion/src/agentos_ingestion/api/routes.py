@@ -8,7 +8,7 @@ from typing import Annotated, Any
 from uuid import UUID
 
 from agentos_auth import Auth, Principal
-from agentos_service_kit import ApiError
+from agentos_service_kit import ApiError, current_correlation_id
 from fastapi import APIRouter, Depends, Query, Request
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncEngine
@@ -188,6 +188,10 @@ def build_router(ctx: RouteContext) -> APIRouter:
             except queries.ConflictError as exc:
                 raise ApiError(409, "conflict", "A source with this name exists.") from exc
             assert row is not None
+            if "agent_id" in changes:
+                await queries.reattribute(
+                    conn, tenant, source_id=source_id, correlation_id=current_correlation_id()
+                )
             return await queries.source_view(conn, tenant, row)
 
     @router.get("/api/v1/ingestion/sources/{source_id}/imports")
@@ -302,6 +306,12 @@ def build_router(ctx: RouteContext) -> APIRouter:
             )
         return page("projects", tenant, items, after)
 
+    @router.get("/api/v1/ingestion/tools")
+    async def list_tools(principal: Principal = read_sessions) -> dict[str, Any]:
+        tenant = _tenant(principal)
+        async with engine.connect() as conn:
+            return {"items": await queries.list_tools(conn, tenant)}
+
     @router.put("/api/v1/ingestion/projects/{project_key}/mapping")
     async def map_project(
         project_key: str,
@@ -320,6 +330,10 @@ def build_router(ctx: RouteContext) -> APIRouter:
                 alias=body.alias,
                 updated_by=principal.subject,
             )
+            if view is not None:
+                await queries.reattribute(
+                    conn, tenant, project_key=project_key, correlation_id=current_correlation_id()
+                )
         if view is None:
             raise _not_found("project")
         return view

@@ -894,3 +894,39 @@ async def test_a_source_the_tenant_is_not_licensed_for_does_not_make_the_backfil
     outage = await backfill()
     assert (outage["status"], outage["error_code"]) == ("partial", "incomplete_coverage")
     assert sources(outage)[0] == ("runtime", "unavailable", "http_503", [])
+
+
+def attribution(
+    session_ids: list[str], agent_id: str | None, producer: str = "ingestion"
+) -> EventEnvelope:
+    return EventEnvelope.new(
+        "usage.attributed.v1",
+        producer=producer,
+        tenant_id=TENANT_A,
+        data={"source": "claude_code", "session_ids": session_ids, "agent_id": agent_id},
+    )
+
+
+async def test_attribution_moves_imported_usage_to_the_sessions_agent(
+    api: httpx.AsyncClient, projector: Projector, headers: Callable[..., dict[str, str]]
+) -> None:
+    await seed(projector)
+    moved = attribution(["claude_code:sess-1"], str(AGENT_2))
+    assert await projector.handle(moved) == "applied"
+    assert await projector.handle(moved) == "duplicate_event"
+    assert await projector.handle(attribution(["claude_code:sess-1"], str(AGENT_2))) == "ignored"
+    forged = attribution(["claude_code:sess-1"], str(AGENT_1), producer="runtime")
+    assert await projector.handle(forged) == "rejected"
+
+    records = await get(api, "/usage-records", headers(), **WINDOW)
+    assert {item["usage_id"]: item["agent_id"] for item in records["items"]} == {
+        "native:run-1:step-1": str(AGENT_1),
+        "native:run-3:step-1": str(AGENT_2),
+        "claude_code:sess-1:msg-1": str(AGENT_2),
+    }
+    assert await ids(
+        api, "/usage-records", headers(), "usage_id", agent_id=str(AGENT_2), **WINDOW
+    ) == [
+        "native:run-3:step-1",
+        "claude_code:sess-1:msg-1",
+    ]
