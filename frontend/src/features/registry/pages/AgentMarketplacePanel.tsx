@@ -1,4 +1,5 @@
 import { useMutation } from "@tanstack/react-query";
+import { Share2 } from "lucide-react";
 import { Link } from "react-router";
 import { StatusPill } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -12,7 +13,7 @@ import { errorMessage, fieldErrors } from "@/lib/api/errors";
 import { useCan } from "@/lib/capabilities/CapabilitiesProvider";
 import { useSetAgentVisibility, type Agent } from "../api";
 
-export function AgentMarketplacePanel({ agent }: { agent: Agent }) {
+function useAgentMarketplaceShare(agent: Agent) {
   const canManage = useCan("marketplace.listings.manage");
   const canManageVisibility = useCan("registry.agents.manage");
   const canReadRequirements = useCan("identity.approvals.read");
@@ -48,6 +49,88 @@ export function AgentMarketplacePanel({ agent }: { agent: Agent }) {
   const approvalRequired =
     approvalBlocked || approvalRequirements.data?.required_actions.includes("agent.list");
 
+  return {
+    canManage,
+    canShare,
+    listingQuery,
+    isPublished,
+    needsListing,
+    needsVisibility,
+    hasVersion,
+    canList,
+    share,
+    withdraw,
+    approvalBlocked,
+    approvalRequired,
+    setVisibility,
+  };
+}
+
+function ApprovalNotice({ blocked, version }: { blocked: boolean; version: number | null }) {
+  return (
+    <InlineNotice tone={blocked ? "warn" : "neutral"}>
+      {blocked ? "Approval needed" : "Approval required"} to list v{version}.{" "}
+      <Link to="/approvals" className="underline">
+        Go to Approvals
+      </Link>
+    </InlineNotice>
+  );
+}
+
+export function AgentShareAction({ agent }: { agent: Agent }) {
+  const flow = useAgentMarketplaceShare(agent);
+  if (flow.isPublished && !flow.needsVisibility) return <StatusPill tone="ok">Shared</StatusPill>;
+  if (!flow.canShare) return null;
+  if (flow.listingQuery.isError)
+    return <InlineNotice tone="bad">{errorMessage(flow.listingQuery.error)}</InlineNotice>;
+  return (
+    <div className="flex flex-col items-start gap-2">
+      <Button
+        size="sm"
+        icon={<Share2 aria-hidden="true" />}
+        loading={flow.share.isPending}
+        disabled={!flow.canList || !flow.listingQuery.isSuccess}
+        aria-label={`Share ${agent.name} to marketplace`}
+        title={
+          !flow.canList
+            ? "Publish an active or deprecated agent version before sharing."
+            : flow.needsVisibility
+              ? "Share to Marketplace and make visible to your organization"
+              : "Share to Marketplace"
+        }
+        onClick={() => flow.share.mutate()}
+      >
+        Share
+      </Button>
+      {flow.needsListing && flow.canList && flow.approvalRequired ? (
+        <ApprovalNotice blocked={flow.approvalBlocked} version={agent.latest_version} />
+      ) : null}
+      {flow.share.isError && !flow.approvalBlocked ? (
+        <InlineNotice tone="bad">
+          {flow.setVisibility.isError ? "The listing exists, but visibility wasn't changed. " : ""}
+          {errorMessage(flow.share.error)}
+        </InlineNotice>
+      ) : null}
+    </div>
+  );
+}
+
+export function AgentMarketplacePanel({ agent }: { agent: Agent }) {
+  const {
+    canManage,
+    canShare,
+    listingQuery,
+    isPublished,
+    needsListing,
+    needsVisibility,
+    hasVersion,
+    canList,
+    share,
+    withdraw,
+    approvalBlocked,
+    approvalRequired,
+    setVisibility,
+  } = useAgentMarketplaceShare(agent);
   return (
     <Panel aria-labelledby="agent-marketplace">
       <PanelHeader id="agent-marketplace" title="Marketplace" />
@@ -99,13 +182,7 @@ export function AgentMarketplacePanel({ agent }: { agent: Agent }) {
                 </Button>
               ) : null}
               {needsListing && canList && approvalRequired ? (
-                <InlineNotice tone={approvalBlocked ? "warn" : "neutral"}>
-                  {approvalBlocked ? "Approval needed" : "Approval required"} to list v
-                  {agent.latest_version}.{" "}
-                  <Link to="/approvals" className="underline">
-                    Go to Approvals
-                  </Link>
-                </InlineNotice>
+                <ApprovalNotice blocked={approvalBlocked} version={agent.latest_version} />
               ) : null}
               {share.isError && !approvalBlocked ? (
                 <InlineNotice tone="bad">
