@@ -31,11 +31,10 @@ import { groupPricing, primaryCost, tokenSum, type CostGroup } from "@/features/
 import { usePeopleDirectory } from "@/features/identity/api";
 import { useSession } from "@/lib/auth/session";
 import { useCan } from "@/lib/capabilities/CapabilitiesProvider";
-import { formatCount } from "@/lib/format";
+import { formatCompact, formatCount } from "@/lib/format";
 import { useCursor, useSearchState } from "@/lib/hooks/useSearchState";
 import { useSearchText } from "@/lib/hooks/useSearchText";
 import { providerForAgent } from "@/lib/providers";
-import { useTheme } from "@/styles/ThemeProvider";
 import {
   ALL_AGENTS,
   KIND_LABEL,
@@ -97,13 +96,12 @@ function groupAgents(agents: Agent[], group: GroupKey, people: (id: string) => s
 export function RegistryPage() {
   const [s, set] = useSearchState(DEFAULTS);
   const { cursor, hasPrevious, next, previous } = useCursor();
-  const { theme } = useTheme();
   const { me, role } = useSession();
-  const view = (s.view || theme.discoveryView) === "cards" ? "cards" : "table";
+  const view = s.view === "table" ? "table" : "cards";
   const canWrite = useCan("registry.agents.register");
   const canImport = useCan("registry.imports.manage");
   const canReadMarketplace = useCan("marketplace.listings.read");
-  const showShare = s.tab === "mine" && canReadMarketplace;
+  const showShare = canReadMarketplace;
   const commitQuery = useCallback((q: string) => set({ q }), [set]);
   const [text, setText] = useSearchText(s.q, commitQuery);
   const organization = useOrgAgents(ALL_AGENTS);
@@ -196,7 +194,6 @@ export function RegistryPage() {
           ))}
         </dl>
       </Panel>
-      {admin ? <PossibleDuplicates query={duplicates} /> : null}
       <Tabs
         label="Agent source"
         value={s.tab}
@@ -364,16 +361,19 @@ export function RegistryPage() {
           );
         }}
       </QueryView>
+      {admin ? <PossibleDuplicates query={duplicates} /> : null}
       {s.tab === "all" || s.tab === "mine" ? <DiscoveredTools /> : null}
       {s.tab === "mine" ? <CloudAgents /> : null}
     </PageFrame>
   );
 }
 
-function Tokens({ costs, id }: { costs: Costs; id: string }) {
+function Tokens({ costs, id, compact = false }: { costs: Costs; id: string; compact?: boolean }) {
   const group = costs.costs.get(id);
   if (!costs.enabled || !group) return <span className="text-muted">—</span>;
-  return <span className="num">{formatCount(tokenSum(group.tokens))}</span>;
+  return (
+    <span className="num">{(compact ? formatCompact : formatCount)(tokenSum(group.tokens))}</span>
+  );
 }
 
 function Cost({ costs, id }: { costs: Costs; id: string }) {
@@ -476,37 +476,44 @@ function AgentCards({
       {agents.map((a) => (
         <li
           key={a.id}
-          className="flex min-w-0 flex-col gap-3 rounded-lg border border-line bg-surface p-4"
+          className="flex min-w-0 flex-col gap-4 rounded-xl border border-line bg-surface p-4 shadow-card transition-colors hover:border-accent/40"
         >
-          <div className="flex items-start gap-2">
-            <AgentProviderIcon agent={a} className="mt-0.5" />
-            <Link
-              to={`/registry/${a.id}`}
-              className="min-w-0 flex-1 font-semibold text-fg hover:underline"
-            >
-              {a.name}
-            </Link>
+          <div className="flex items-center justify-between gap-2">
+            <span className="grid size-10 shrink-0 place-items-center rounded-lg border border-line bg-surface-2">
+              {providerForAgent(a.kind, a.provider) ? (
+                <AgentProviderIcon agent={a} className="size-6" />
+              ) : (
+                <Boxes aria-hidden="true" className="size-5 text-accent-text" />
+              )}
+            </span>
             <AgentStatusPill lifecycle={a.lifecycle} />
           </div>
-          <p className="line-clamp-2 text-[13px] text-fg-2">{a.description}</p>
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[12.5px]">
-            <SourceLabel kind={a.kind} protocol={a.protocol} />
-            <span className="text-fg-2">
-              {people(a.owner_id)}
-              {a.team ? ` · ${a.team}` : ""}
-            </span>
+          <div className="space-y-1">
+            <h3 className="text-base leading-tight font-semibold">
+              <Link
+                to={`/registry/${a.id}`}
+                className="text-fg hover:text-accent-text hover:underline"
+              >
+                {a.name}
+              </Link>
+            </h3>
+            <p className="line-clamp-2 text-[13px] text-fg-2">{a.description}</p>
           </div>
-          <dl className="mt-auto grid grid-cols-3 gap-2 border-t border-line-soft pt-3 text-[12.5px]">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[12.5px]">
+            <Person name={people(a.owner_id)} detail={a.team ?? "No team"} />
+            <SourceLabel kind={a.kind} protocol={a.protocol} />
+          </div>
+          <dl className="mt-auto grid grid-cols-[auto_1fr_1fr] gap-3 rounded-lg bg-surface-2 px-3 py-2 text-[12.5px]">
             <div>
               <dt className="text-muted">Version</dt>
               <dd>
-                <VersionText version={a.latest_version} />
+                <VersionText version={a.latest_version} draft="—" />
               </dd>
             </div>
             <div>
               <dt className="text-muted">Tokens 30d</dt>
               <dd>
-                <Tokens costs={costs} id={a.id} />
+                <Tokens costs={costs} id={a.id} compact />
               </dd>
             </div>
             <div>

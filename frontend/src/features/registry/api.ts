@@ -243,6 +243,26 @@ export function useAgentVersions(agentId: string | null, enabled = true) {
   });
 }
 
+export function usePublishExternalVersion() {
+  const key = useTenantKey();
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ agentId, userId }: { agentId: string; userId: string }) => {
+      const path = `/api/v1/registry/agents/${encodeURIComponent(agentId)}`;
+      const current = await api<Agent>(path);
+      if (current.latest_version !== null) return current;
+      await api(`${path}/versions`, {
+        method: "POST",
+        headers: { "Idempotency-Key": `marketplace-version:${userId}:${current.revision}` },
+        body: {} satisfies R["ExternalVersionRequest"],
+      });
+      return api<Agent>(path);
+    },
+    onSuccess: (agent) => client.setQueryData(key("registry", "agent", agent.id), agent),
+    onSettled: () => client.invalidateQueries({ queryKey: key("registry") }),
+  });
+}
+
 export function useRegisterAgent() {
   const key = useTenantKey();
   const client = useQueryClient();

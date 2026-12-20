@@ -50,7 +50,7 @@ describe("Registry", () => {
   it("does not show the duplicate panel to viewers", async () => {
     signInAs("alan@northwind.example");
     renderApp("/registry");
-    await screen.findByRole("region", { name: "Agents" });
+    await screen.findByRole("list", { name: "Agents" });
     expect(screen.queryByRole("region", { name: "Possible duplicates" })).toBeNull();
     expect(
       within(screen.getByRole("region", { name: "Catalog summary" })).queryByText(
@@ -125,7 +125,7 @@ describe("Registry", () => {
 
   it("lists agents with owners, status and cost", async () => {
     signInAs("ada@northwind.example");
-    renderApp("/registry");
+    renderApp("/registry?view=table");
     await findPage("Registry");
     const table = await screen.findByRole("region", { name: "Agents" });
     expect(within(table).getAllByRole("row").length).toBeGreaterThan(5);
@@ -207,7 +207,7 @@ describe("Registry", () => {
     signInAs("ada@northwind.example");
     const { user } = renderApp("/registry");
     await findPage("Registry");
-    const agents = await screen.findByRole("region", { name: "Agents" });
+    const agents = await screen.findByRole("list", { name: "Agents" });
     await user.click(within(agents).getByRole("link", { name: "Invoice Triage" }));
     await findPage("Invoice Triage");
     expect(screen.getByRole("img", { name: "Parser" })).toBeInTheDocument();
@@ -334,7 +334,7 @@ describe("Registry", () => {
 
   it("registers a discovered coding agent with the caller as owner and attributes its cost", async () => {
     signInAs("ada@northwind.example");
-    const { user } = renderApp("/registry");
+    const { user } = renderApp("/registry?view=table");
     await findPage("Registry");
     await user.click(screen.getByRole("tab", { name: "Native" }));
     expect(screen.queryByRole("heading", { name: "Discovered agents" })).not.toBeInTheDocument();
@@ -458,8 +458,8 @@ describe("Registry", () => {
     await findPage("Support helper");
     expect(submitted).toEqual({ ...cloud, provider: "openai" });
     const marketplace = within(await screen.findByRole("region", { name: "Marketplace" }));
-    await user.click(await marketplace.findByRole("button", { name: "Share to marketplace" }));
-    expect(await marketplace.findByText("Published")).toBeInTheDocument();
+    await user.click(await marketplace.findByRole("button", { name: "Publish to marketplace" }));
+    expect(await marketplace.findByText("Listed")).toBeInTheDocument();
     await waitFor(() => expect(visibility).toBe("tenant"));
   });
 });

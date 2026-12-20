@@ -4,6 +4,7 @@ export interface RankedBarItem {
   key: string;
   label: ReactNode;
   value: number;
+  detail?: ReactNode;
 }
 
 export function RankedBars({
@@ -27,7 +28,10 @@ export function RankedBars({
             {i + 1}
           </span>
           <span className="min-w-0 truncate font-medium">{item.label}</span>
-          <span className="text-sm tabular-nums">{formatValue(item.value)}</span>
+          <span className="text-right text-sm tabular-nums">
+            {formatValue(item.value)}
+            {item.detail ? <span className="block text-xs text-muted">{item.detail}</span> : null}
+          </span>
           <span
             aria-hidden="true"
             className="col-span-2 col-start-2 h-1 overflow-hidden rounded-full bg-neutral-bg"

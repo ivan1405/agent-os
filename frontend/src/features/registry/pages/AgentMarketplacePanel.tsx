@@ -2,20 +2,24 @@ import { useMutation } from "@tanstack/react-query";
 import { Share2 } from "lucide-react";
 import { Link } from "react-router";
 import { StatusPill } from "@/components/ui/Badge";
-import { Button } from "@/components/ui/Button";
+import { Button, ButtonLink } from "@/components/ui/Button";
 import { Panel, PanelHeader } from "@/components/ui/Panel";
 import { QueryView } from "@/components/ui/QueryView";
 import { InlineNotice, LoadingState } from "@/components/ui/States";
 import { useApprovalRequirements } from "@/features/identity/api";
 import { useAgentListing, usePublishListing, useWithdrawListing } from "@/features/marketplace/api";
+import { useDraftForAgent } from "@/features/studio/api";
 import { isApiError } from "@/lib/api/client";
 import { errorMessage, fieldErrors } from "@/lib/api/errors";
-import { useCan } from "@/lib/capabilities/CapabilitiesProvider";
-import { useSetAgentVisibility, type Agent } from "../api";
+import { useSession } from "@/lib/auth/session";
+import { useCan, useModuleState } from "@/lib/capabilities/CapabilitiesProvider";
+import { usePublishExternalVersion, useSetAgentVisibility, type Agent } from "../api";
 
 function useAgentMarketplaceShare(agent: Agent) {
-  const canManage = useCan("marketplace.listings.manage");
+  const { me } = useSession();
+  const canManage = useCan("marketplace.listings.manage") && Boolean(agent.access?.manage);
   const canManageVisibility = useCan("registry.agents.manage");
+  const canPublishVersion = useCan("registry.versions.publish") && Boolean(agent.access?.publish);
   const canReadRequirements = useCan("identity.approvals.read");
   const canShare = canManage && (agent.visibility === "tenant" || canManageVisibility);
   const listingQuery = useAgentListing(agent.id);
@@ -23,12 +27,17 @@ function useAgentMarketplaceShare(agent: Agent) {
   const isPublished = listing?.status === "published";
   const needsListing = !isPublished;
   const needsVisibility = agent.visibility !== "tenant";
-  const hasVersion = agent.latest_version !== null;
-  const canList = hasVersion && (agent.lifecycle === "active" || agent.lifecycle === "deprecated");
+  const canCreateVersion =
+    canPublishVersion && agent.kind !== "native" && agent.latest_version === null;
+  const canList =
+    ((agent.latest_version !== null || canCreateVersion) &&
+      (agent.lifecycle === "active" || agent.lifecycle === "deprecated")) ||
+    (canCreateVersion && agent.lifecycle === "draft");
   const approvalRequirements = useApprovalRequirements(
     canShare && canReadRequirements && needsListing && canList,
   );
   const publish = usePublishListing();
+  const publishVersion = usePublishExternalVersion();
   const setVisibility = useSetAgentVisibility();
   const withdraw = useWithdrawListing();
   const share = useMutation({
@@ -36,11 +45,15 @@ function useAgentMarketplaceShare(agent: Agent) {
       publish.reset();
       setVisibility.reset();
       withdraw.reset();
+      const current =
+        canCreateVersion && me
+          ? await publishVersion.mutateAsync({ agentId: agent.id, userId: me.user.id })
+          : agent;
       if (needsListing) {
         await publish.mutateAsync({ agent_id: agent.id, category: listing?.category ?? "other" });
       }
-      if (needsVisibility) {
-        await setVisibility.mutateAsync({ agent, visibility: "tenant" });
+      if (current.visibility !== "tenant") {
+        await setVisibility.mutateAsync({ agent: current, visibility: "tenant" });
       }
     },
   });
@@ -56,7 +69,7 @@ function useAgentMarketplaceShare(agent: Agent) {
     isPublished,
     needsListing,
     needsVisibility,
-    hasVersion,
+    canCreateVersion,
     canList,
     share,
     withdraw,
@@ -66,10 +79,49 @@ function useAgentMarketplaceShare(agent: Agent) {
   };
 }
 
+function StudioPublishLink({ agent }: { agent: Agent }) {
+  const available = useModuleState("studio") === "available";
+  const canRead = useCan("studio.draft.read");
+  const draft = useDraftForAgent(agent.id, available && canRead);
+  return available && canRead ? (
+    <ButtonLink size="sm" to={draft.data ? `/studio/${draft.data.id}` : "/studio"}>
+      Publish version in Studio
+    </ButtonLink>
+  ) : (
+    <span className="text-sm text-muted">A Studio version is needed before listing.</span>
+  );
+}
+
+function ListingStatus({
+  current,
+  agent,
+  pendingApproval,
+}: {
+  current: ReturnType<typeof useAgentListing>["data"];
+  agent: Agent;
+  pendingApproval: boolean;
+}) {
+  const listed = current?.status === "published";
+  return (
+    <StatusPill tone={listed ? "ok" : pendingApproval ? "warn" : "neutral"}>
+      {listed
+        ? "Listed"
+        : pendingApproval
+          ? "Pending approval"
+          : current
+            ? "Withdrawn"
+            : agent.latest_version === null
+              ? "Not published"
+              : "Not listed"}
+    </StatusPill>
+  );
+}
+
 function ApprovalNotice({ blocked, version }: { blocked: boolean; version: number | null }) {
   return (
     <InlineNotice tone={blocked ? "warn" : "neutral"}>
-      {blocked ? "Approval needed" : "Approval required"} to list v{version}.{" "}
+      {blocked ? "Approval needed" : "Approval required"} to list{" "}
+      {version === null ? "this agent" : `v${version}`}.{" "}
       <Link to="/approvals" className="underline">
         Go to Approvals
       </Link>
@@ -79,30 +131,43 @@ function ApprovalNotice({ blocked, version }: { blocked: boolean; version: numbe
 
 export function AgentShareAction({ agent }: { agent: Agent }) {
   const flow = useAgentMarketplaceShare(agent);
-  if (flow.isPublished && !flow.needsVisibility) return <StatusPill tone="ok">Shared</StatusPill>;
-  if (!flow.canShare) return null;
   if (flow.listingQuery.isError)
     return <InlineNotice tone="bad">{errorMessage(flow.listingQuery.error)}</InlineNotice>;
+  if (!flow.listingQuery.isSuccess) return null;
   return (
     <div className="flex flex-col items-start gap-2">
-      <Button
-        size="sm"
-        icon={<Share2 aria-hidden="true" />}
-        loading={flow.share.isPending}
-        disabled={!flow.canList || !flow.listingQuery.isSuccess}
-        aria-label={`Share ${agent.name} to marketplace`}
-        title={
-          !flow.canList
-            ? "Publish an active or deprecated agent version before sharing."
-            : flow.needsVisibility
-              ? "Share to Marketplace and make visible to your organization"
-              : "Share to Marketplace"
-        }
-        onClick={() => flow.share.mutate()}
-      >
-        Share
-      </Button>
-      {flow.needsListing && flow.canList && flow.approvalRequired ? (
+      <ListingStatus
+        current={flow.listingQuery.data}
+        agent={agent}
+        pendingApproval={flow.approvalBlocked}
+      />
+      {flow.canShare && (flow.needsListing || flow.needsVisibility) ? (
+        flow.canList ? (
+          <Button
+            size="sm"
+            icon={<Share2 aria-hidden="true" />}
+            loading={flow.share.isPending}
+            aria-label={
+              flow.isPublished
+                ? `Make ${agent.name} visible to organization`
+                : `Publish ${agent.name} to marketplace`
+            }
+            title={
+              flow.needsVisibility
+                ? "Publishing makes this agent visible to your organization"
+                : undefined
+            }
+            onClick={() => flow.share.mutate()}
+          >
+            {flow.isPublished ? "Make visible to organization" : "Publish to marketplace"}
+          </Button>
+        ) : agent.kind === "native" &&
+          agent.latest_version === null &&
+          agent.lifecycle !== "retired" ? (
+          <StudioPublishLink agent={agent} />
+        ) : null
+      ) : null}
+      {flow.canShare && flow.needsListing && flow.canList && flow.approvalRequired ? (
         <ApprovalNotice blocked={flow.approvalBlocked} version={agent.latest_version} />
       ) : null}
       {flow.share.isError && !flow.approvalBlocked ? (
@@ -123,7 +188,7 @@ export function AgentMarketplacePanel({ agent }: { agent: Agent }) {
     isPublished,
     needsListing,
     needsVisibility,
-    hasVersion,
+    canCreateVersion,
     canList,
     share,
     withdraw,
@@ -143,30 +208,42 @@ export function AgentMarketplacePanel({ agent }: { agent: Agent }) {
         >
           {(current) => (
             <>
-              <StatusPill tone={isPublished ? "ok" : "neutral"}>
-                {isPublished ? "Published" : current ? "Withdrawn" : "Not listed"}
-              </StatusPill>
+              <ListingStatus current={current} agent={agent} pendingApproval={approvalBlocked} />
               {canShare && (needsListing || needsVisibility) ? (
                 <>
-                  {!canList ? (
+                  {!canList &&
+                  agent.kind === "native" &&
+                  agent.latest_version === null &&
+                  agent.lifecycle !== "retired" ? (
+                    <StudioPublishLink agent={agent} />
+                  ) : !canList ? (
                     <p className="text-sm text-muted">
-                      {!hasVersion
-                        ? "Publish an agent version before sharing it to the marketplace."
+                      {agent.latest_version === null
+                        ? "Publishing requires a version and permission to list this agent."
                         : "Only active or deprecated agents can be listed."}
                     </p>
-                  ) : needsVisibility ? (
-                    <p className="text-sm text-muted">
-                      Sharing makes this agent visible to everyone in your organization.
-                    </p>
-                  ) : null}
-                  <Button
-                    variant="primary"
-                    loading={share.isPending}
-                    disabled={!canList || withdraw.isPending}
-                    onClick={() => share.mutate()}
-                  >
-                    Share to marketplace
-                  </Button>
+                  ) : (
+                    <>
+                      {canCreateVersion || needsVisibility ? (
+                        <p className="text-sm text-muted">
+                          {canCreateVersion
+                            ? "Creates an immutable Registry version from the current metadata. "
+                            : null}
+                          {needsVisibility
+                            ? "Publishing makes this agent visible to everyone in your organization."
+                            : null}
+                        </p>
+                      ) : null}
+                      <Button
+                        variant="primary"
+                        loading={share.isPending}
+                        disabled={withdraw.isPending}
+                        onClick={() => share.mutate()}
+                      >
+                        {isPublished ? "Make visible to organization" : "Publish to marketplace"}
+                      </Button>
+                    </>
+                  )}
                 </>
               ) : null}
               {canManage && isPublished && current ? (
@@ -181,7 +258,7 @@ export function AgentMarketplacePanel({ agent }: { agent: Agent }) {
                   Withdraw
                 </Button>
               ) : null}
-              {needsListing && canList && approvalRequired ? (
+              {canShare && needsListing && canList && approvalRequired ? (
                 <ApprovalNotice blocked={approvalBlocked} version={agent.latest_version} />
               ) : null}
               {share.isError && !approvalBlocked ? (

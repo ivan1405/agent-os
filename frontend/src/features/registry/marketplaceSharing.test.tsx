@@ -25,8 +25,9 @@ describe("Marketplace sharing from My agents", () => {
     const { agent, state } = ownedAgentFixture();
     signInAs("ada@northwind.example");
     const { user } = renderApp(`/registry?tab=mine&view=${view}`);
+    await findPage("Registry");
     const action = await screen.findByRole("button", {
-      name: "Share Invoice Triage to marketplace",
+      name: "Publish Invoice Triage to marketplace",
     });
     await waitFor(() => expect(action).toBeEnabled());
     await user.click(action);
@@ -34,7 +35,7 @@ describe("Marketplace sharing from My agents", () => {
       expect(state.listings.find((item) => item.agent_id === agent.id)?.status).toBe("published");
       expect(state.agents.find((item) => item.id === agent.id)?.visibility).toBe("tenant");
       expect(
-        screen.queryByRole("button", { name: "Share Invoice Triage to marketplace" }),
+        screen.queryByRole("button", { name: "Publish Invoice Triage to marketplace" }),
       ).not.toBeInTheDocument();
     });
   });
@@ -51,7 +52,7 @@ describe("Marketplace sharing from My agents", () => {
     signInAs("ada@northwind.example");
     const { user } = renderApp("/registry?tab=mine&view=cards");
     const action = await screen.findByRole("button", {
-      name: "Share Invoice Triage to marketplace",
+      name: "Publish Invoice Triage to marketplace",
     });
     await waitFor(() => expect(action).toBeEnabled());
     await user.click(action);
@@ -62,6 +63,49 @@ describe("Marketplace sharing from My agents", () => {
 });
 
 describe("Marketplace sharing from the agent detail", () => {
+  it("creates one metadata version before listing a private external agent, including after an approval retry", async () => {
+    const { agent, state } = ownedAgentFixture();
+    Object.assign(agent, {
+      kind: "external",
+      latest_version: null,
+      endpoint_url: null,
+      protocol: null,
+    });
+    state.versions.delete(agent.id);
+    const versionKeys: Array<string | null> = [];
+    let approvalGranted = false;
+    server.use(
+      http.post(`${API}/registry/agents/${agent.id}/versions`, ({ request }) => {
+        versionKeys.push(request.headers.get("Idempotency-Key"));
+      }),
+      http.post(`${API}/marketplace/listings`, () => {
+        if (!approvalGranted) {
+          return errorResponse(403, "forbidden", "Approval missing.", [
+            { field: "approval", issue: "approval_required" },
+          ]);
+        }
+      }),
+    );
+
+    signInAs("ada@northwind.example");
+    const { user } = renderApp(`/registry/${agent.id}`);
+    const panel = within(await screen.findByRole("region", { name: "Marketplace" }));
+    await user.click(await panel.findByRole("button", { name: "Publish to marketplace" }));
+    expect(await panel.findByText("Pending approval")).toBeVisible();
+    expect(panel.getByText("Approval needed to list v1.")).toBeVisible();
+    expect(agent.visibility).toBe("private");
+    expect(state.listings.some((listing) => listing.agent_id === agent.id)).toBe(false);
+
+    approvalGranted = true;
+    await user.click(panel.getByRole("button", { name: "Publish to marketplace" }));
+    await waitFor(() => expect(agent.visibility).toBe("tenant"));
+    expect(state.listings.find((listing) => listing.agent_id === agent.id)?.status).toBe(
+      "published",
+    );
+    expect(state.versions.get(agent.id)?.map((version) => version.version)).toEqual([1]);
+    expect(versionKeys).toEqual([expect.stringMatching(/^marketplace-version:/)]);
+  });
+
   it("shares the owned agent and withdraws the listing without changing its visibility again", async () => {
     const { agent, state } = ownedAgentFixture();
     const visibilityWrites = vi.fn();
@@ -97,17 +141,17 @@ describe("Marketplace sharing from the agent detail", () => {
     const panel = within(await screen.findByRole("region", { name: "Marketplace" }));
 
     expect(await panel.findByText("Not listed")).toBeInTheDocument();
-    await user.click(panel.getByRole("button", { name: "Share to marketplace" }));
+    await user.click(panel.getByRole("button", { name: "Publish to marketplace" }));
     await waitFor(() => expect(screen.getByText(/Whole tenant|Whole organization/i)).toBeVisible());
     expect(visibilityWrites).toHaveBeenCalledWith({ visibility: "tenant" }, '"1"');
-    expect(panel.getByText("Published")).toBeInTheDocument();
-    expect(panel.queryByRole("button", { name: "Share to marketplace" })).not.toBeInTheDocument();
+    expect(panel.getByText("Listed")).toBeInTheDocument();
+    expect(panel.queryByRole("button", { name: "Publish to marketplace" })).not.toBeInTheDocument();
 
     await user.click(panel.getByRole("button", { name: "Withdraw" }));
     expect(await panel.findByText("Withdrawn")).toBeInTheDocument();
     expect(panel.queryByRole("button", { name: "Withdraw" })).not.toBeInTheDocument();
     await waitFor(() =>
-      expect(panel.getByRole("button", { name: "Share to marketplace" })).toBeEnabled(),
+      expect(panel.getByRole("button", { name: "Publish to marketplace" })).toBeEnabled(),
     );
     expect(visibilityWrites).toHaveBeenCalledTimes(1);
   });
@@ -130,9 +174,9 @@ describe("Marketplace sharing from the agent detail", () => {
     const { user } = renderApp(`/registry/${agent.id}`);
     const panel = within(await screen.findByRole("region", { name: "Marketplace" }));
 
-    await user.click(await panel.findByRole("button", { name: "Share to marketplace" }));
+    await user.click(await panel.findByRole("button", { name: "Publish to marketplace" }));
     expect(await panel.findByText("Approval needed to list v3.")).toBeVisible();
-    expect(panel.getByText("Not listed")).toBeVisible();
+    expect(panel.getByText("Pending approval")).toBeVisible();
     expect(visibilityWrites).not.toHaveBeenCalled();
     await user.click(panel.getByRole("link", { name: "Go to Approvals" }));
     await findPage("Approvals");
@@ -145,7 +189,9 @@ describe("Marketplace sharing from the agent detail", () => {
     signInAs("grace@northwind.example");
     renderApp(`/registry/${agent.id}`);
     await findPage("Invoice Triage");
-    expect(screen.queryByRole("button", { name: "Share to marketplace" })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Publish to marketplace" }),
+    ).not.toBeInTheDocument();
   });
 
   it("shows listing state but no share action to an owner who lacks marketplace write", async () => {
@@ -158,16 +204,17 @@ describe("Marketplace sharing from the agent detail", () => {
     renderApp(`/registry/${agent.id}`);
     const panel = within(await screen.findByRole("region", { name: "Marketplace" }));
     expect(await panel.findByText("Not listed")).toBeVisible();
-    expect(panel.queryByRole("button", { name: "Share to marketplace" })).not.toBeInTheDocument();
+    expect(panel.queryByRole("button", { name: "Publish to marketplace" })).not.toBeInTheDocument();
   });
 
   it("requires a published version before the agent can be shared", async () => {
     const { agent } = ownedAgentFixture();
+    agent.kind = "native";
     agent.latest_version = null;
     signInAs("ada@northwind.example");
     renderApp(`/registry/${agent.id}`);
     const panel = within(await screen.findByRole("region", { name: "Marketplace" }));
-    expect(await panel.findByText(/Publish an agent version before sharing/)).toBeVisible();
-    expect(panel.getByRole("button", { name: "Share to marketplace" })).toBeDisabled();
+    expect(await panel.findByRole("link", { name: "Publish version in Studio" })).toBeVisible();
+    expect(panel.queryByRole("button", { name: "Publish to marketplace" })).not.toBeInTheDocument();
   });
 });

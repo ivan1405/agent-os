@@ -6,7 +6,7 @@ test("shares from My agents and uses the community feed", async ({ page }, testI
   const screenshots = testInfo.project.name === "desktop" && process.env.MARKETPLACE_SCREENSHOTS;
   await signIn(page, "ada@northwind.example", "/registry?tab=mine&view=cards");
   const agent = "Translation Reviewer";
-  const share = page.getByRole("button", { name: `Share ${agent} to marketplace` });
+  const share = page.getByRole("button", { name: `Publish ${agent} to marketplace` });
   await expect(share).toBeEnabled();
   if (screenshots)
     await page.screenshot({ path: join(screenshots, "my-agents-share.png"), fullPage: true });
@@ -22,7 +22,7 @@ test("shares from My agents and uses the community feed", async ({ page }, testI
     page
       .getByRole("listitem")
       .filter({ has: page.getByRole("link", { name: agent, exact: true }) })
-      .getByText("Shared", { exact: true }),
+      .getByText("Listed", { exact: true }),
   ).toBeVisible();
 
   await (await openNav(page)).getByRole("link", { name: "Marketplace" }).click();
