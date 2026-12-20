@@ -5,6 +5,7 @@
 import { http, HttpResponse } from "msw";
 import type {
   Allocation,
+  BreakdownItem,
   Budget,
   BudgetInput,
   BudgetPatch,
@@ -16,6 +17,7 @@ import type {
   PriceVersionInput,
   Repricing,
   RepricingInput,
+  SeriesGroup,
   UsageSource,
 } from "@/features/finops/api";
 import type { MockBudget, MockUsageRecord, TenantData } from "../data/seed";
@@ -23,7 +25,18 @@ import { errorResponse, guard, paginate, API } from "../http";
 
 const DAY = 86_400_000;
 const DECIMAL = /^[0-9]{1,12}(\.[0-9]{1,12})?$/;
-const DIMENSIONS = ["team", "agent", "model", "provider", "source", "session", "date"] as const;
+const DIMENSIONS = [
+  "team",
+  "person",
+  "agent",
+  "model",
+  "provider",
+  "source",
+  "session",
+  "date",
+] as const;
+const SPLITS = ["team", "person", "agent", "model", "provider", "source"] as const;
+const GRANULARITIES = ["day", "week", "month"] as const;
 const SCOPES = ["tenant", "team", "agent", "model", "source"] as const;
 const SOURCES: UsageSource[] = ["native", "claude_code", "codex"];
 const NOTICE = "Estimated from token usage and versioned price tables. Not an invoice.";
@@ -46,9 +59,44 @@ function finopsFreshness() {
   };
 }
 
-function teamOf(data: TenantData, u: MockUsageRecord): string | null {
+function teamOf(data: TenantData, u: MockUsageRecord): string {
   const allocation = u.agent && data.allocations.find((a) => a.agent_id === u.agent!.id);
-  return allocation ? allocation.team : u.team;
+  return allocation ? allocation.team : (u.team ?? "unassigned");
+}
+
+function personOf(u: MockUsageRecord): string {
+  return u.imported_by ?? u.initiated_by ?? "unattributed";
+}
+
+/** Per-person spend needs finops.people.read, like the service. */
+async function peopleGuard(url: URL): Promise<Response | null> {
+  const p = url.searchParams;
+  if (!p.get("person") && p.get("dimension") !== "person" && p.get("split") !== "person")
+    return null;
+  const ctx = await guard("finops.people.read");
+  return ctx instanceof Response ? ctx : null;
+}
+
+/** UTC start of the day, ISO week (Monday) or month, as YYYY-MM-DD. */
+function periodOf(t: number, granularity: (typeof GRANULARITIES)[number]): string {
+  const d = new Date(t);
+  d.setUTCHours(0, 0, 0, 0);
+  if (granularity === "week") d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7));
+  if (granularity === "month") d.setUTCDate(1);
+  return d.toISOString().slice(0, 10);
+}
+
+function periodsIn(
+  window: { from: string; until: string },
+  granularity: (typeof GRANULARITIES)[number],
+): string[] {
+  const out: string[] = [];
+  const last = periodOf(Date.parse(window.until) - 1, granularity);
+  for (let t = Date.parse(window.from); ; t += DAY) {
+    const period = periodOf(t, granularity);
+    if (out.at(-1) !== period) out.push(period);
+    if (period === last) return out;
+  }
 }
 
 function basisOf(u: MockUsageRecord): CostBasis {
@@ -75,6 +123,7 @@ function select(data: TenantData, url: URL, userId: string) {
       t < until &&
       eq("agent_id", u.agent?.id ?? null) &&
       eq("team", teamOf(data, u)) &&
+      eq("person", personOf(u)) &&
       eq("provider", u.provider) &&
       eq("model", u.model) &&
       eq("source", u.source) &&
@@ -116,7 +165,9 @@ function group(key: string, records: MockUsageRecord[]): CostGroup {
 function keyOf(data: TenantData, u: MockUsageRecord, dimension: (typeof DIMENSIONS)[number]) {
   switch (dimension) {
     case "team":
-      return teamOf(data, u) ?? "";
+      return teamOf(data, u);
+    case "person":
+      return personOf(u);
     case "agent":
       return u.agent?.id ?? "";
     case "date":
@@ -249,6 +300,8 @@ export const finopsHandlers = [
   http.get(`${API}/finops/summary`, async ({ request }) => {
     const ctx = await guard("finops.cost.read");
     if (ctx instanceof Response) return ctx;
+    const denied = await peopleGuard(new URL(request.url));
+    if (denied) return denied;
     const sel = select(ctx.data, new URL(request.url), ctx.userId);
     if (sel instanceof Response) return sel;
     return HttpResponse.json({
@@ -267,14 +320,27 @@ export const finopsHandlers = [
       return errorResponse(422, "validation_failed", "Check the breakdown.", [
         { field: "dimension", issue: `Use one of ${DIMENSIONS.join(", ")}.` },
       ]);
+    const split = url.searchParams.get("split") as (typeof SPLITS)[number] | null;
+    if (split && (!SPLITS.includes(split) || split === dimension))
+      return errorResponse(422, "validation_failed", "Check the breakdown.", [
+        { field: "split", issue: "Use another dimension than the grouping." },
+      ]);
+    const denied = await peopleGuard(url);
+    if (denied) return denied;
     const sel = select(ctx.data, url, ctx.userId);
     if (sel instanceof Response) return sel;
-    const groups = new Map<string, MockUsageRecord[]>();
-    for (const u of sel.records) {
-      const key = keyOf(ctx.data, u, dimension);
-      groups.set(key, [...(groups.get(key) ?? []), u]);
-    }
-    const items = [...groups].map(([key, records]) => group(key, records));
+    const byKey = (records: MockUsageRecord[], dim: (typeof DIMENSIONS)[number]) => {
+      const groups = new Map<string, MockUsageRecord[]>();
+      for (const u of records) {
+        const key = keyOf(ctx.data, u, dim);
+        groups.set(key, [...(groups.get(key) ?? []), u]);
+      }
+      return groups;
+    };
+    const items: BreakdownItem[] = [...byKey(sel.records, dimension)].map(([key, records]) => ({
+      ...group(key, records),
+      splits: split ? [...byKey(records, split)].map(([sub, rows]) => group(sub, rows)) : undefined,
+    }));
     items.sort((a, b) =>
       dimension === "date"
         ? a.key.localeCompare(b.key)
@@ -282,16 +348,82 @@ export const finopsHandlers = [
     );
     return HttpResponse.json({
       dimension,
+      split,
       window: sel.window,
       freshness: finopsFreshness(),
       notice: NOTICE,
       items,
     });
   }),
+  http.get(`${API}/finops/series`, async ({ request }) => {
+    const ctx = await guard("finops.cost.read");
+    if (ctx instanceof Response) return ctx;
+    const url = new URL(request.url);
+    const p = url.searchParams;
+    const granularity = (p.get("granularity") ?? "day") as (typeof GRANULARITIES)[number];
+    const dimension = p.get("dimension") as (typeof SPLITS)[number] | null;
+    const top = Number(p.get("top") ?? 6);
+    if (!GRANULARITIES.includes(granularity) || (dimension && !SPLITS.includes(dimension)))
+      return errorResponse(422, "validation_failed", "Check the series.", [
+        { field: "granularity", issue: "Use day, week or month." },
+      ]);
+    const denied = await peopleGuard(url);
+    if (denied) return denied;
+    const sel = select(ctx.data, url, ctx.userId);
+    if (sel instanceof Response) return sel;
+    const periods = periodsIn(sel.window, granularity);
+    const build = (key: string, records: MockUsageRecord[]): SeriesGroup => {
+      const amounts = new Map<string, [number, number]>();
+      for (const u of records) {
+        const period = periodOf(Date.parse(u.occurred_at), granularity);
+        const [n, spent] = amounts.get(period) ?? [0, 0];
+        amounts.set(period, [n + 1, spent + Number(u.cost ?? 0)]);
+      }
+      return {
+        key,
+        records: records.length,
+        unpriced_records: records.filter((u) => u.cost === null).length,
+        total: records.reduce((s, u) => s + Number(u.cost ?? 0), 0).toFixed(6),
+        points: periods.map((period) => ({
+          period,
+          records: amounts.get(period)?.[0] ?? 0,
+          amount: (amounts.get(period)?.[1] ?? 0).toFixed(6),
+        })),
+      };
+    };
+    const groups = new Map<string, MockUsageRecord[]>();
+    for (const u of sel.records) {
+      const key = dimension ? keyOf(ctx.data, u, dimension) : "total";
+      groups.set(key, [...(groups.get(key) ?? []), u]);
+    }
+    const ranked = [...groups].sort(
+      ([ka, a], [kb, b]) =>
+        b.reduce((s, u) => s + Number(u.cost ?? 0), 0) -
+          a.reduce((s, u) => s + Number(u.cost ?? 0), 0) ||
+        b.length - a.length ||
+        ka.localeCompare(kb),
+    );
+    const rest = ranked.slice(top).flatMap(([, records]) => records);
+    return HttpResponse.json({
+      window: sel.window,
+      granularity,
+      dimension,
+      currency: sel.records.some((u) => u.cost !== null) ? "USD" : null,
+      periods,
+      series: ranked.slice(0, top).map(([key, records]) => build(key, records)),
+      other: rest.length ? build("other", rest) : null,
+      other_groups: Math.max(ranked.length - top, 0),
+      other_currency_records: 0,
+      freshness: finopsFreshness(),
+      notice: NOTICE,
+    });
+  }),
   http.get(`${API}/finops/cost-lines`, async ({ request }) => {
     const ctx = await guard("finops.cost.read");
     if (ctx instanceof Response) return ctx;
     const url = new URL(request.url);
+    const denied = await peopleGuard(url);
+    if (denied) return denied;
     const sel = select(ctx.data, url, ctx.userId);
     if (sel instanceof Response) return sel;
     const page = paginate(sel.records, url, 50);
@@ -494,6 +626,38 @@ export const finopsHandlers = [
     if (ctx instanceof Response) return ctx;
     ctx.data.allocations = ctx.data.allocations.filter((a) => a.agent_id !== params.agentId);
     return new HttpResponse(null, { status: 204 });
+  }),
+  http.get(`${API}/finops/member-teams`, async () => {
+    const ctx = await guard("finops.people.read");
+    if (ctx instanceof Response) return ctx;
+    return HttpResponse.json({
+      items: ctx.data.people.map((p) => ({
+        user_id: p.id,
+        team: p.team,
+        updated_by: ctx.data.people[0]!.id,
+        updated_at: "2026-11-02T09:00:00Z",
+      })),
+    });
+  }),
+  http.put(`${API}/finops/member-teams/:userId`, async ({ params, request }) => {
+    const ctx = await guard("finops.allocation.write");
+    if (ctx instanceof Response) return ctx;
+    const person = ctx.data.people.find((p) => p.id === params.userId);
+    if (!person) return errorResponse(404, "not_found", "Person not found.");
+    const { team } = (await request.json()) as { team?: string };
+    if (!team?.trim())
+      return errorResponse(422, "validation_failed", "Check the team.", [
+        { field: "team", issue: "Enter a team." },
+      ]);
+    person.team = team.trim();
+    for (const u of ctx.data.usage)
+      if (u.source !== "native" && personOf(u) === person.id) u.team = person.team;
+    return HttpResponse.json({
+      user_id: person.id,
+      team: person.team,
+      updated_by: ctx.userId,
+      updated_at: new Date().toISOString(),
+    });
   }),
   http.get(`${API}/observability/overview`, async ({ request }) => {
     const ctx = await guard("observability.read");

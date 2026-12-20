@@ -44,6 +44,8 @@ export interface MockUsageRecord {
   session_id?: string;
   /** Imported records: the user they were imported for (`imported_by=me`). */
   imported_by?: string;
+  /** Native records: the user who started the runs. */
+  initiated_by?: string;
   provider: string;
   model: string;
   events: number;
@@ -1339,6 +1341,16 @@ export function seedTenant(slug: string): TenantData {
         imported_by: u.imported_by ?? null,
       };
     });
+  // Every record names a person: who started the native runs (someone on the agent owner's
+  // team) or who the session was imported for. Imported spend lands on that person's team.
+  usage.forEach((u, i) => {
+    const teammates = spec.people.filter((p) => p.team === u.team);
+    const pool = teammates.length ? teammates : spec.people;
+    if (u.source === "native") u.initiated_by = pool[i % pool.length]!.id;
+    else u.imported_by ??= pool[i % pool.length]!.id;
+    const team = spec.people.find((p) => p.id === (u.imported_by ?? u.initiated_by))?.team;
+    if (u.source !== "native" && team) u.team = team;
+  });
   const totals = (kind: "claude_code" | "codex"): Counts => {
     const events = usage.filter((u) => u.source === kind).reduce((s, u) => s + u.events, 0);
     return { accepted: events * 23, duplicate: events * 2, failed: 0, skipped: events };

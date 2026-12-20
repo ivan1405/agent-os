@@ -23,6 +23,14 @@ export type CostGroup = F["CostGroupOut"];
 export type CurrencyCost = F["CurrencyCost"];
 export type CostSummary = F["SummaryOut"];
 export type CostBreakdown = F["BreakdownOut"];
+export type BreakdownItem = F["BreakdownItemOut"];
+export type SplitDimension = NonNullable<CostBreakdown["split"]>;
+export type CostSeries = F["SeriesOut"];
+export type SeriesGroup = F["SeriesGroupOut"];
+export type Granularity = CostSeries["granularity"];
+export type TenantSpendList = F["TenantSpendList"];
+export type MemberTeam = F["MemberTeamOut"];
+export type MemberTeamList = F["MemberTeamList"];
 export type CostDimension = CostBreakdown["dimension"];
 export type CostGroupBy = Exclude<CostDimension, "date" | "session">;
 export type CostLine = F["CostLineOut"];
@@ -67,7 +75,24 @@ export const RATE_CATEGORIES: { key: RateCategory; label: string }[] = [
   { key: "output", label: "Output" },
 ];
 
-export const RANGE_DAYS: Record<string, number> = { "7d": 7, "30d": 30, "90d": 90 };
+export const RANGE_DAYS: Record<string, number> = {
+  "7d": 7,
+  "30d": 30,
+  "90d": 90,
+  "180d": 180,
+  "365d": 365,
+};
+
+/** FinOps keys for usage with no team or no known person. */
+export const UNASSIGNED_TEAM = "unassigned";
+export const UNATTRIBUTED = "unattributed";
+export const OTHER_GROUP = "other";
+
+/** Days for short windows, ISO weeks up to a quarter, months beyond. */
+export function defaultGranularity(range: string): Granularity {
+  const days = RANGE_DAYS[range] ?? 30;
+  return days <= 31 ? "day" : days <= 120 ? "week" : "month";
+}
 
 export interface UsageFilters {
   range: string;
@@ -78,6 +103,9 @@ export interface UsageFilters {
   group: CostGroupBy;
   /** Only usage imported for the signed-in user (`imported_by=me`). */
   mine?: boolean;
+  /** Drill-down scope: one team, then one person within it. */
+  team?: string;
+  person?: string;
 }
 
 /** A drill-down from the chart (one UTC day) or the breakdown table (one group). */
@@ -137,12 +165,15 @@ function filterQuery(f: UsageFilters) {
     provider: f.provider || null,
     model: f.model || null,
     imported_by: f.mine ? "me" : null,
+    team: f.team || null,
+    person: f.person || null,
   };
 }
 
 const DRILL_PARAM: Record<CostGroupBy, string> = {
   agent: "agent_id",
   team: "team",
+  person: "person",
   model: "model",
   provider: "provider",
   source: "source",
@@ -200,14 +231,87 @@ export function useCostSummary(f: UsageFilters) {
   });
 }
 
-export function useCostBreakdown(f: UsageFilters, dimension: CostDimension, enabled = true) {
+export function useCostBreakdown(
+  f: UsageFilters,
+  dimension: CostDimension,
+  enabled = true,
+  split: SplitDimension | null = null,
+) {
   const key = useTenantKey();
-  const query = { ...filterQuery(f), dimension };
+  const query = { ...filterQuery(f), dimension, split };
   return useQuery({
     queryKey: key("finops", "breakdown", query),
     queryFn: ({ signal }) => api<CostBreakdown>("/api/v1/finops/breakdown", { query, signal }),
     placeholderData: keepPreviousData,
     enabled,
+  });
+}
+
+/** Spend per UTC period, one series per top group of `dimension` (or the total). */
+export function useCostSeries(
+  f: UsageFilters,
+  granularity: Granularity,
+  dimension: SplitDimension | null,
+  top = 6,
+) {
+  const key = useTenantKey();
+  const query = { ...filterQuery(f), granularity, dimension, top };
+  return useQuery({
+    queryKey: key("finops", "series", query),
+    queryFn: ({ signal }) => api<CostSeries>("/api/v1/finops/series", { query, signal }),
+    placeholderData: keepPreviousData,
+  });
+}
+
+/** The same filters over the window just before, for period-over-period deltas. */
+export function usePreviousSummary(f: UsageFilters) {
+  const key = useTenantKey();
+  const current = filterQuery(f);
+  const query = { ...current, ...usageWindow(f.range, Date.parse(current.from) - 1) };
+  return useQuery({
+    queryKey: key("finops", "summary", query),
+    queryFn: ({ signal }) => api<CostSummary>("/api/v1/finops/summary", { query, signal }),
+  });
+}
+
+/** Platform operators: spend per tenant across the deployment. */
+export function useTenantSpend(range: string, enabled: boolean) {
+  const key = useTenantKey();
+  const query = usageWindow(range);
+  return useQuery({
+    queryKey: key("finops", "platform", query),
+    queryFn: ({ signal }) =>
+      api<TenantSpendList>("/api/v1/finops/platform/tenants", { query, signal }),
+    enabled,
+  });
+}
+
+export function useMemberTeams(enabled = true) {
+  const key = useTenantKey();
+  return useQuery({
+    queryKey: key("finops", "member-teams"),
+    queryFn: ({ signal }) => api<MemberTeamList>("/api/v1/finops/member-teams", { signal }),
+    enabled,
+  });
+}
+
+export function useSetMemberTeam() {
+  const key = useTenantKey();
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: async ({
+      userId,
+      team,
+    }: {
+      userId: string;
+      team: string | null;
+    }): Promise<MemberTeam | null> => {
+      const path = `/api/v1/finops/member-teams/${encodeURIComponent(userId)}`;
+      if (team) return api<MemberTeam>(path, { method: "PUT", body: { team } });
+      await api(path, { method: "DELETE" });
+      return null;
+    },
+    onSuccess: () => client.invalidateQueries({ queryKey: key("finops") }),
   });
 }
 

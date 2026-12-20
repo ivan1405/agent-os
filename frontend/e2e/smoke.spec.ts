@@ -42,6 +42,11 @@ test("shows usage with cost, time zone and freshness", async ({ page }) => {
   await expect(page.getByRole("heading", { level: 1, name: "Usage & cost" })).toBeVisible();
   await expect(page.getByText("Estimated cost", { exact: true })).toBeVisible();
   await expect(page.getByLabel("Time zone")).toBeVisible();
+  await expect(page.getByRole("figure", { name: "Spend over time by team" })).toBeVisible();
+  await page.getByRole("list", { name: "Teams" }).getByRole("button").first().click();
+  await expect(page).toHaveURL(/team=/);
+  await expect(page.getByRole("heading", { name: /^Inside / })).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Spend scope" })).toBeVisible();
 });
 
 test("hides actions a viewer cannot take", async ({ page }) => {

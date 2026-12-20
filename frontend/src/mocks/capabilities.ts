@@ -88,6 +88,8 @@ export const ACTIONS: Record<string, [string, Role | "operator"][]> = {
     ["finops.budget.read", "viewer"],
     ["finops.budget.write", "admin"],
     ["finops.allocation.write", "admin"],
+    ["finops.people.read", "admin"],
+    ["finops.platform.read", "operator"],
     ["finops.reprice.run", "admin"],
     ["finops.backfill.run", "admin"],
   ],
