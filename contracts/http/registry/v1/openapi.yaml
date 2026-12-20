@@ -80,6 +80,35 @@ paths:
         "403": {$ref: "#/components/responses/Error"}
         "409": {$ref: "#/components/responses/Error"}
         "422": {$ref: "#/components/responses/Error"}
+  /api/v1/registry/agents/cloud:
+    post:
+      operationId: registerCloudAgent
+      summary: Register a private cloud agent and its first metadata-only version
+      description: |
+        Requires `registry.agents.register` and `registry.versions.publish`.
+        The caller owns the Registry record. This does not verify ownership at the
+        cloud provider or copy the agent's instructions, credentials, or execution.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/CloudAgentRegistration"}
+      responses:
+        "201":
+          description: Private external agent with a published metadata-only version.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Agent"}
+        "200":
+          description: The caller already registered this provider and external ID.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Agent"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+        "422": {$ref: "#/components/responses/Error"}
   /api/v1/registry/agents/{agent_id}:
     parameters:
       - $ref: "#/components/parameters/AgentId"
@@ -558,6 +587,7 @@ components:
         registered_by: {type: string, format: uuid}
         import_id: {type: [string, "null"], format: uuid}
         card_digest: {type: [string, "null"], pattern: "^sha256:[0-9a-f]{64}$"}
+        external_id: {type: [string, "null"], maxLength: 400, description: Provider ID for a cloud agent.}
         untrusted_fields:
           type: array
           items: {type: string}
@@ -627,6 +657,17 @@ components:
         endpoint_url: {type: [string, "null"], format: uri, maxLength: 500, description: http or https URL.}
         visibility: {$ref: "#/components/schemas/Visibility", default: private}
         lifecycle: {type: string, enum: [draft, active], default: active}
+    CloudAgentRegistration:
+      type: object
+      additionalProperties: false
+      required: [provider, external_id, name]
+      properties:
+        provider: {type: string, enum: [openai, anthropic, github_copilot, copilot_studio]}
+        external_id: {type: string, minLength: 1, maxLength: 400}
+        name: {type: string, minLength: 1, maxLength: 120}
+        description: {type: [string, "null"], minLength: 1, maxLength: 2000}
+        model: {type: [string, "null"], minLength: 1, maxLength: 120}
+        updated_at: {type: [string, "null"], format: date-time}
     AgentUpdate:
       type: object
       additionalProperties: false

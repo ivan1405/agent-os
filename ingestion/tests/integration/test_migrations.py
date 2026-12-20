@@ -15,4 +15,4 @@ def test_migrated_schema_matches_table_definitions(database_url: str) -> None:
         diff = compare_metadata(MigrationContext.configure(conn), metadata)
         version = conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one()
     engine.dispose()
-    assert (diff, version) == ([], "0003")
+    assert (diff, version) == ([], "0004")

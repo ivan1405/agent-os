@@ -32,14 +32,14 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * List remote account connections and their latest aggregate reports
+         * List the caller's cloud account connections and latest agent inventories
          * @description Action `ingestion.sources.read`.
          */
         get: operations["listConnections"];
         put?: never;
         /**
-         * Connect an organization account for automatic usage collection
-         * @description Action `ingestion.sources.manage`. Provider permissions are checked during synchronization.
+         * Connect a provider for automatic cloud agent inventory sync
+         * @description Action `ingestion.connections.manage`. Provider permissions are checked during synchronization.
          */
         post: operations["createConnection"];
         delete?: never;
@@ -59,8 +59,8 @@ export interface paths {
         put?: never;
         post?: never;
         /**
-         * Remove a connection and its stored credential and report
-         * @description Action `ingestion.sources.manage`. Does not revoke the provider credential or delete a registered agent.
+         * Remove a connection and its stored credential and inventory
+         * @description Action `ingestion.connections.manage`. Does not revoke the provider credential or delete a registered agent.
          */
         delete: operations["deleteConnection"];
         options?: never;
@@ -325,9 +325,9 @@ export interface paths {
         /**
          * Coding tools found in imported sessions, with their activity and agent mapping
          * @description One item per local coding tool that has a source or imported sessions,
-         *     and one per remote connection in the caller's tenant. Session counts
-         *     and token sums cover imported sessions only; remote reports are not
-         *     session records. Action `ingestion.sessions.read`.
+         *     for the caller's tenant. Session counts and token sums cover imported
+         *     local sessions only; cloud inventories are not session records.
+         *     Action `ingestion.sessions.read`.
          */
         get: operations["listTools"];
         put?: never;
@@ -420,9 +420,16 @@ export interface components {
             output?: number | null;
             reasoning?: number | null;
         };
+        CloudAgent: {
+            description: string | null;
+            external_id: string;
+            model: string | null;
+            name: string;
+            /** Format: date-time */
+            updated_at: string | null;
+        };
         Connection: {
-            /** Format: uuid */
-            agent_id: string | null;
+            agents: components["schemas"]["CloudAgent"][];
             /** Format: date-time */
             created_at: string;
             /** @enum {string|null} */
@@ -434,13 +441,24 @@ export interface components {
             last_sync_at: string | null;
             name: string;
             organization: string | null;
-            report: components["schemas"]["RemoteReport"] | null;
         };
         ConnectionCreate: {
+            /**
+             * Format: uuid
+             * @description Microsoft Entra application ID for Copilot Studio.
+             */
+            client_id?: string | null;
+            /** @description Dataverse environment origin for Copilot Studio. */
+            environment_url?: string | null;
             kind: components["schemas"]["RemoteKind"];
             name: string;
-            /** @description GitHub organization slug; required only for GitHub Copilot. */
+            /** @description GitHub scope: organization, owner/repository, or enterprise:<slug>. */
             organization?: string | null;
+            /**
+             * Format: uuid
+             * @description Microsoft Entra tenant ID for Copilot Studio.
+             */
+            tenant_id?: string | null;
             /** Format: password */
             token: string;
         };
@@ -599,22 +617,7 @@ export interface components {
             items?: components["schemas"]["QuarantineEntry"][];
         };
         /** @enum {string} */
-        RemoteKind: "github_copilot" | "openai";
-        RemoteReport: {
-            /** @description GitHub Copilot active users on end_day only. */
-            active_users: number | null;
-            /** Format: date */
-            end_day: string;
-            /** @description OpenAI completion input tokens including cached input. */
-            input_tokens: number | null;
-            models: string[];
-            output_tokens: number | null;
-            requests: number | null;
-            /** Format: date */
-            start_day: string;
-            /** @description USD billed by OpenAI across all API products in the reporting window. */
-            usd_amount: string | null;
-        };
+        RemoteKind: "github_copilot" | "openai" | "anthropic" | "copilot_studio";
         Root: {
             /** @description The mount exists and is readable. */
             available: boolean;
@@ -684,7 +687,7 @@ export interface components {
             root?: string | null;
         };
         /** @enum {string} */
-        SourceKind: "claude_code" | "codex" | "copilot" | "normalized_batch" | "github_copilot" | "openai";
+        SourceKind: "claude_code" | "codex" | "copilot" | "normalized_batch" | "github_copilot" | "openai" | "anthropic" | "copilot_studio";
         SourcePage: components["schemas"]["Page"] & {
             items?: components["schemas"]["Source"][];
         };
@@ -730,11 +733,9 @@ export interface components {
              * @description The registry agent every source of this tool maps to; null when a source is unmapped or they map to different agents.
              */
             agent_id: string | null;
-            /** @description Display name of a remote connection. */
-            connection_name?: string;
             /** Format: date-time */
             first_active_at: string | null;
-            kind: components["schemas"]["ToolKind"] | components["schemas"]["RemoteKind"];
+            kind: components["schemas"]["ToolKind"];
             /** Format: date-time */
             last_active_at: string | null;
             /** @description Sessions attributed to an agent through their project or source. */

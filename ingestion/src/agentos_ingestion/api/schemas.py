@@ -12,7 +12,10 @@ class ConnectionCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     kind: RemoteKind
     name: Annotated[str, Field(min_length=1, max_length=80, pattern=r"\S")]
-    organization: Annotated[str, Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9-]{0,38}$")] | None = None
+    organization: Annotated[str, Field(max_length=140)] | None = None
+    environment_url: Annotated[str, Field(max_length=200)] | None = None
+    tenant_id: UUID | None = None
+    client_id: UUID | None = None
     token: Annotated[SecretStr, Field(min_length=1, max_length=4096)]
 
 

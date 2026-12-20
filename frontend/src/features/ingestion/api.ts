@@ -1,9 +1,16 @@
 /** Ingestion API, typed from contracts/http/ingestion/v1/openapi.yaml. */
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  keepPreviousData,
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { api } from "@/lib/api/client";
 import type { ingestion } from "@/lib/api/generated";
 import { useTenantKey } from "@/lib/api/queryKeys";
 import type { Page } from "@/lib/api/types";
+import { useSession } from "@/lib/auth/session";
 
 type S = ingestion.components["schemas"];
 export type Source = S["Source"];
@@ -23,6 +30,10 @@ export type Root = S["Root"];
 export type ToolKind = S["ToolKind"];
 export type DiscoveredTool = S["Tool"];
 export type RemoteKind = S["RemoteKind"];
+export type CloudAgent = S["CloudAgent"];
+export type Connection = S["Connection"];
+export type ConnectionCreate = S["ConnectionCreate"];
+export const CONNECTIONS_PATH = "/api/v1/ingestion/connections";
 export type SessionTokens = S["Tokens"];
 
 export const SOURCE_KIND_LABEL: Record<SourceKind, string> = {
@@ -32,6 +43,8 @@ export const SOURCE_KIND_LABEL: Record<SourceKind, string> = {
   normalized_batch: "Normalized batch",
   github_copilot: "GitHub Copilot",
   openai: "OpenAI API",
+  anthropic: "Anthropic Managed Agents",
+  copilot_studio: "Microsoft Copilot Studio",
 };
 
 export const SOURCE_STATE: Record<
@@ -72,12 +85,20 @@ export const TOOL_PROVIDER: Record<DiscoveredTool["kind"], string> = {
   claude_code: "Anthropic",
   codex: "OpenAI",
   copilot: "GitHub",
-  github_copilot: "GitHub",
-  openai: "OpenAI",
 };
 
-export function isRemoteKind(kind: SourceKind): kind is RemoteKind {
-  return kind === "github_copilot" || kind === "openai";
+export function useCloudConnections(enabled = true) {
+  const key = useTenantKey();
+  const { me } = useSession();
+  return useInfiniteQuery({
+    queryKey: key("ingestion", "connections", me?.user.id ?? ""),
+    initialPageParam: null as string | null,
+    queryFn: ({ pageParam, signal }) =>
+      api<Page<Connection>>(CONNECTIONS_PATH, { query: { cursor: pageParam }, signal }),
+    getNextPageParam: (page) => page.next_cursor,
+    refetchInterval: 15000,
+    enabled,
+  });
 }
 
 /** Billable tokens (reasoning is part of output). Null when no category was reported. */
@@ -87,12 +108,9 @@ export function tokenTotal(tokens: SessionTokens): number | null {
   return counts.length ? counts.reduce((sum, v) => sum + v, 0) : null;
 }
 
-/** An active local tool or a connected remote provider not mapped to an agent yet. */
+/** An active local tool not mapped to an agent yet. */
 export function isUnregistered(tool: DiscoveredTool): boolean {
-  return (
-    (isRemoteKind(tool.kind) || tool.session_count > 0) &&
-    tool.sources.some((s) => s.agent_id === null)
-  );
+  return tool.session_count > 0 && tool.sources.some((s) => s.agent_id === null);
 }
 
 export function isBusy(source: Pick<Source, "status">): boolean {
@@ -242,17 +260,14 @@ export function useRegisterTool() {
   return useMutation({
     mutationFn: async (tool: DiscoveredTool) => {
       const label = SOURCE_KIND_LABEL[tool.kind];
-      const remote = isRemoteKind(tool.kind);
       const unmapped = tool.sources.filter((s) => s.agent_id === null);
       const agent = await api<{ id: string; name: string }>("/api/v1/registry/agents", {
         method: "POST",
         headers: { "Idempotency-Key": `discovered:${tool.kind}:${unmapped[0]?.id ?? "none"}` },
         body: {
           kind: "external",
-          name: tool.connection_name ?? label,
-          description: remote
-            ? `Connected ${label} organization usage reports.`
-            : `${label} sessions imported from this machine.`,
+          name: label,
+          description: `${label} sessions imported from this machine.`,
           provider: TOOL_PROVIDER[tool.kind],
           tags: ["coding-agent", "imported"],
           capabilities: [],

@@ -140,6 +140,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/registry/agents/cloud": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Register a private cloud agent and its first metadata-only version
+         * @description Requires `registry.agents.register` and `registry.versions.publish`.
+         *     The caller owns the Registry record. This does not verify ownership at the
+         *     cloud provider or copy the agent's instructions, credentials, or execution.
+         */
+        post: operations["registerCloudAgent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/registry/imports": {
         parameters: {
             query?: never;
@@ -542,6 +564,16 @@ export interface components {
             streaming?: boolean;
             tags?: components["schemas"]["Tags"];
         };
+        CloudAgentRegistration: {
+            description?: string | null;
+            external_id: string;
+            model?: string | null;
+            name: string;
+            /** @enum {string} */
+            provider: "openai" | "anthropic" | "github_copilot" | "copilot_studio";
+            /** Format: date-time */
+            updated_at?: string | null;
+        };
         EffectiveAccess: {
             launch: boolean;
             manage: boolean;
@@ -715,6 +747,8 @@ export interface components {
         Protocol: "a2a" | "mcp" | "rest" | null;
         Provenance: {
             card_digest?: string | null;
+            /** @description Provider ID for a cloud agent. */
+            external_id?: string | null;
             /** Format: uuid */
             import_id?: string | null;
             /** Format: uuid */
@@ -1153,6 +1187,44 @@ export interface operations {
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
+        };
+    };
+    registerCloudAgent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CloudAgentRegistration"];
+            };
+        };
+        responses: {
+            /** @description The caller already registered this provider and external ID. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Agent"];
+                };
+            };
+            /** @description Private external agent with a published metadata-only version. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Agent"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            422: components["responses"]["Error"];
         };
     };
     listImports: {

@@ -58,6 +58,8 @@ remote_connections = Table(
     Column("last_sync_at", DateTime(timezone=True)),
     Column("failure", Text),
     Column("report", JSONB),
+    Column("settings", JSONB),
+    Column("inventory", JSONB),
     ForeignKeyConstraint(
         ("tenant_id", "source_id"), ("sources.tenant_id", "sources.id"), ondelete="CASCADE"
     ),

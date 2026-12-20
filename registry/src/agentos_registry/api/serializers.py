@@ -31,6 +31,7 @@ def _agent_base(agent: Agent) -> dict[str, Any]:
             "import_id": agent.provenance.import_id,
             "card_digest": agent.provenance.card_digest,
             "untrusted_fields": agent.provenance.untrusted_fields,
+            "external_id": agent.provenance.external_id,
         },
         "execution": {"mode": agent.execution_mode, "endpoint_verified": False},
         "latest_version": agent.latest_version,

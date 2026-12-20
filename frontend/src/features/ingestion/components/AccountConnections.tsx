@@ -1,6 +1,5 @@
-import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
-import { Link } from "react-router";
 import { ProviderIcon } from "@/components/domain/ProviderIcon";
 import { Button } from "@/components/ui/Button";
 import { ConfirmDialog, Dialog } from "@/components/ui/Dialog";
@@ -10,22 +9,32 @@ import { InlineNotice, LoadingState } from "@/components/ui/States";
 import { useToast } from "@/components/ui/Toast";
 import { api } from "@/lib/api/client";
 import { errorMessage } from "@/lib/api/errors";
-import type { ingestion } from "@/lib/api/generated";
 import { useTenantKey } from "@/lib/api/queryKeys";
-import type { Page } from "@/lib/api/types";
-import { formatCount, formatMoney } from "@/lib/format";
 import { providerForSource } from "@/lib/providers";
-import { SOURCE_KIND_LABEL, type RemoteKind } from "../api";
+import {
+  CONNECTIONS_PATH as PATH,
+  SOURCE_KIND_LABEL,
+  useCloudConnections,
+  type Connection,
+  type ConnectionCreate,
+  type RemoteKind,
+} from "../api";
 
-type Schemas = ingestion.components["schemas"];
-type Connection = Schemas["Connection"];
-type ConnectionCreate = Schemas["ConnectionCreate"];
-const PATH = "/api/v1/ingestion/connections";
 const FAILURE_MESSAGE: Record<NonNullable<Connection["failure"]>, string> = {
   invalid_credentials: "The credential was rejected. Check its permissions, then reconnect.",
-  invalid_report: "The provider returned an unsupported usage report.",
+  invalid_report: "The provider returned an unsupported or oversized agent inventory.",
   not_licensed: "Ingestion is not licensed for this organization.",
-  provider_unavailable: "The provider report is unavailable. Sync will retry automatically.",
+  provider_unavailable: "The provider inventory is unavailable. Sync will retry automatically.",
+};
+
+const CREDENTIAL_HINT: Record<RemoteKind, string> = {
+  github_copilot:
+    "Use a GitHub token with Contents read access, and Enterprise AI controls read access for enterprise discovery.",
+  openai:
+    "Use a project API key for the OpenAI Agents API. Personal ChatGPT GPTs and Workspace Agents are not included.",
+  anthropic:
+    "Use a Claude workspace API key with Managed Agents access. Claude.ai projects are not included.",
+  copilot_studio: "Use the client secret of a Dataverse application user with Agent read access.",
 };
 
 export function AccountConnections({ canManage }: { canManage: boolean }) {
@@ -34,14 +43,7 @@ export function AccountConnections({ canManage }: { canManage: boolean }) {
   const toast = useToast();
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState<Connection | null>(null);
-  const connections = useInfiniteQuery({
-    queryKey: key("ingestion", "connections"),
-    initialPageParam: null as string | null,
-    queryFn: ({ pageParam, signal }) =>
-      api<Page<Connection>>(PATH, { query: { cursor: pageParam }, signal }),
-    getNextPageParam: (page) => page.next_cursor,
-    refetchInterval: 15000,
-  });
+  const connections = useCloudConnections();
   const remove = useMutation({
     mutationFn: (id: string) =>
       api<undefined>(`${PATH}/${encodeURIComponent(id)}`, { method: "DELETE" }),
@@ -58,7 +60,7 @@ export function AccountConnections({ canManage }: { canManage: boolean }) {
       <PanelHeader
         id="account-connections"
         title="Connect account"
-        subtitle="Sync organization-level usage reports from GitHub Copilot or OpenAI. These reports do not contain individual sessions."
+        subtitle="Sync reusable agents into Registry → My agents. Only you can browse your connection’s inventory."
         actions={canManage ? <Button onClick={() => setAdding(true)}>Add connection</Button> : null}
       />
       <div className="space-y-3 px-5 py-4">
@@ -93,7 +95,7 @@ export function AccountConnections({ canManage }: { canManage: boolean }) {
             if (!open) setRemoving(null);
           }}
           title="Remove connection"
-          description={`Remove ${removing.name} and its stored report and credential? Any registered agent remains in the registry.`}
+          description={`Remove ${removing.name} and its stored inventory and credential? Registered agents remain in the registry.`}
           confirmLabel="Remove"
           danger
           busy={remove.isPending}
@@ -105,7 +107,6 @@ export function AccountConnections({ canManage }: { canManage: boolean }) {
 }
 
 function ConnectionRow({ item, remove }: { item: Connection; remove?: () => void }) {
-  const report = item.report;
   return (
     <div className="flex flex-wrap items-start justify-between gap-3 rounded-md border border-line p-3">
       <div className="space-y-1 text-sm">
@@ -120,41 +121,12 @@ function ConnectionRow({ item, remove }: { item: Connection; remove?: () => void
         <p className="text-muted">
           {item.failure
             ? FAILURE_MESSAGE[item.failure]
-            : report
-              ? "Synced"
+            : item.last_sync_at
+              ? `Synced · ${item.agents.length} ${item.agents.length === 1 ? "agent" : "agents"}`
               : "Waiting for first sync"}
         </p>
-        {report ? (
-          <>
-            <p className="text-muted">
-              Report: {report.start_day} to {report.end_day}
-            </p>
-            {report.requests !== null &&
-            report.input_tokens !== null &&
-            report.output_tokens !== null ? (
-              <p>
-                {formatCount(report.requests)} completion requests ·{" "}
-                {formatCount(report.input_tokens)} input tokens ·{" "}
-                {formatCount(report.output_tokens)} output tokens
-              </p>
-            ) : null}
-            {report.usd_amount !== null ? (
-              <p>{formatMoney(report.usd_amount, "USD")} billed across OpenAI API products</p>
-            ) : null}
-            {report.active_users !== null ? (
-              <p>
-                {formatCount(report.active_users)} active users on {report.end_day}
-              </p>
-            ) : null}
-          </>
-        ) : null}
       </div>
       <div className="flex items-center gap-3">
-        {item.agent_id ? (
-          <Link className="text-sm hover:underline" to={`/registry/${item.agent_id}`}>
-            Open agent
-          </Link>
-        ) : null}
         {remove ? (
           <Button size="sm" onClick={remove} aria-label={`Remove ${item.name}`}>
             Remove
@@ -169,6 +141,9 @@ function ConnectDialog({ onClose }: { onClose: () => void }) {
   const [kind, setKind] = useState<RemoteKind>("github_copilot");
   const [name, setName] = useState("");
   const [organization, setOrganization] = useState("");
+  const [environment, setEnvironment] = useState("");
+  const [tenant, setTenant] = useState("");
+  const [application, setApplication] = useState("");
   const [token, setToken] = useState("");
   const key = useTenantKey();
   const cache = useQueryClient();
@@ -183,12 +158,20 @@ function ConnectDialog({ onClose }: { onClose: () => void }) {
     },
   });
   const isGitHub = kind === "github_copilot";
+  const isStudio = kind === "copilot_studio";
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     create.mutate({
       kind,
       name: name.trim(),
       organization: isGitHub ? organization.trim() : null,
+      ...(isStudio
+        ? {
+            environment_url: environment.trim(),
+            tenant_id: tenant.trim(),
+            client_id: application.trim(),
+          }
+        : {}),
       token,
     });
     setToken("");
@@ -225,12 +208,12 @@ function ConnectDialog({ onClose }: { onClose: () => void }) {
             <Select
               {...props}
               value={kind}
-              onChange={(event) =>
-                setKind(event.target.value === "openai" ? "openai" : "github_copilot")
-              }
+              onChange={(event) => setKind(event.target.value as RemoteKind)}
             >
               <option value="github_copilot">GitHub Copilot</option>
               <option value="openai">OpenAI API</option>
+              <option value="anthropic">Anthropic Managed Agents</option>
+              <option value="copilot_studio">Microsoft Copilot Studio</option>
             </Select>
           )}
         </Field>
@@ -246,27 +229,58 @@ function ConnectDialog({ onClose }: { onClose: () => void }) {
           )}
         </Field>
         {isGitHub ? (
-          <Field label="GitHub organization slug" required>
+          <Field
+            label="GitHub scope"
+            hint="Organization, owner/repository, or enterprise:<slug>"
+            required
+          >
             {(props) => (
               <TextInput
                 {...props}
                 required
-                maxLength={39}
+                maxLength={140}
                 value={organization}
                 onChange={(event) => setOrganization(event.target.value)}
               />
             )}
           </Field>
         ) : null}
-        <Field
-          label="Provider credential"
-          required
-          hint={
-            isGitHub
-              ? "Use a credential with permission to view the organization’s Copilot metrics."
-              : "Use an OpenAI organization Admin API key."
-          }
-        >
+        {isStudio ? (
+          <>
+            <Field label="Dataverse environment URL" required>
+              {(props) => (
+                <TextInput
+                  {...props}
+                  type="url"
+                  required
+                  value={environment}
+                  onChange={(e) => setEnvironment(e.target.value)}
+                />
+              )}
+            </Field>
+            <Field label="Entra tenant ID" required>
+              {(props) => (
+                <TextInput
+                  {...props}
+                  required
+                  value={tenant}
+                  onChange={(e) => setTenant(e.target.value)}
+                />
+              )}
+            </Field>
+            <Field label="Entra application ID" required>
+              {(props) => (
+                <TextInput
+                  {...props}
+                  required
+                  value={application}
+                  onChange={(e) => setApplication(e.target.value)}
+                />
+              )}
+            </Field>
+          </>
+        ) : null}
+        <Field label="Provider credential" required hint={CREDENTIAL_HINT[kind]}>
           {(props) => (
             <TextInput
               {...props}

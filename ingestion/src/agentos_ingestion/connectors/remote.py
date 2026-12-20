@@ -1,198 +1,251 @@
-"""Organization-only OpenAI and GitHub Copilot usage, without user or prompt data."""
+"""Pull only the display metadata of reusable cloud agents."""
 
-import json
 import re
-from collections.abc import AsyncIterator
-from datetime import UTC, date, datetime, time, timedelta
-from decimal import Decimal
+from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime
 from typing import Any
+from urllib.parse import urlparse
 
 import httpx
+import yaml
 
-from agentos_ingestion.application.remote_ports import RemoteConnector, RemoteReport
-
-MAX_BYTES = 8 * 1024 * 1024
-MODEL = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,159}")
-
-
-class ReportError(ValueError):
-    pass
-
-
-def obj(value: object) -> dict[str, Any]:
-    if not isinstance(value, dict):
-        raise ReportError("Invalid report object")
-    return value
+type Agent = dict[str, str | None]
+type Fetch = Callable[[str, str | None, dict[str, str]], Awaitable[list[Agent]]]
+MAX_PAGES = 20
+GITHUB = "https://api.github.com"
+GITHUB_NAME = r"[a-zA-Z0-9][a-zA-Z0-9-]{0,38}"
+GITHUB_REPO = r"[a-zA-Z0-9_.-]{1,100}"
+GITHUB_SCOPE = re.compile(rf"^(?:enterprise:{GITHUB_NAME}|{GITHUB_NAME}(?:/{GITHUB_REPO})?)$")
+DATAVERSE = re.compile(r"^https://[a-z0-9-]+\.crm[0-9]*\.dynamics\.com$", re.IGNORECASE)
 
 
-def items(value: object) -> list[Any]:
-    if not isinstance(value, list):
-        raise ReportError("Invalid report list")
-    return value
+def _text(value: object, limit: int) -> str | None:
+    return (value.strip()[:limit] or None) if isinstance(value, str) else None
 
 
-def count(value: object) -> int:
-    if type(value) is not int or not 0 <= value <= 2**53 - 1:
-        raise ReportError("Invalid report count")
-    return value
+def _agent(
+    identifier: str, name: object, description: object, model: object, updated: object
+) -> Agent:
+    if not isinstance(identifier, str) or not identifier or len(identifier) > 400:
+        raise ValueError("Invalid agent identifier")
+    return {
+        "external_id": identifier,
+        "name": _text(name, 120) or identifier[:120],
+        "description": _text(description, 2000),
+        "model": _text(model, 120),
+        "updated_at": (
+            datetime.fromtimestamp(updated, UTC).isoformat()
+            if isinstance(updated, int)
+            else datetime.fromisoformat(updated).isoformat()
+            if isinstance(updated, str)
+            else None
+        ),
+    }
 
 
-def day(value: str) -> date:
-    return date.fromisoformat(value)
-
-
-def model_names(values: list[object]) -> tuple[str, ...]:
-    # Fine-tuned model IDs can contain customer-selected names and organization IDs.
-    return tuple(
-        sorted(
-            {
-                value
-                for value in values
-                if isinstance(value, str) and not value.startswith("ft:") and MODEL.fullmatch(value)
-            }
-        )[:100]
-    )
-
-
-class HttpReports:
+class Inventory:
     def __init__(self, http: httpx.AsyncClient) -> None:
         self.http = http
 
-    async def read(
-        self,
-        url: str,
-        headers: dict[str, str] | None = None,
-        params: dict[str, str | int] | None = None,
-    ) -> bytes:
-        data = bytearray()
-        async with self.http.stream(
-            "GET", url, headers=headers, params=params, follow_redirects=False
-        ) as response:
-            response.raise_for_status()
-            async for chunk in response.aiter_bytes(chunk_size=65536):
-                data.extend(chunk)
-                if len(data) > MAX_BYTES:
-                    raise ReportError("Report exceeds size limit")
-        return bytes(data)
+    async def json(self, url: str, **kwargs: Any) -> Any:
+        response = await self.http.get(url, **kwargs)
+        response.raise_for_status()
+        return response.json()
 
-
-class OpenAIReports(HttpReports):
-    async def _results(
-        self, resource: str, token: str, start: date, end: date
-    ) -> AsyncIterator[dict[str, Any]]:
-        params: dict[str, int | str] = {
-            "start_time": int(datetime.combine(start, time.min, UTC).timestamp()),
-            "end_time": int(datetime.combine(end, time.min, UTC).timestamp()),
-            "bucket_width": "1d",
-            "limit": 28,
-        }
-        if resource == "usage/completions":
-            params["group_by"] = "model"
-        headers = {"Authorization": f"Bearer {token}"}
-        pages: set[str] = set()
-        for _ in range(50):
-            raw = await self.read(
-                f"https://api.openai.com/v1/organization/{resource}", headers, params
+    async def openai(
+        self, token: str, _organization: str | None, _settings: dict[str, str]
+    ) -> list[Agent]:
+        headers = {"Authorization": f"Bearer {token}", "OpenAI-Beta": "agents=v1"}
+        params: dict[str, str | int] = {"limit": 100}
+        agents: list[Agent] = []
+        for _ in range(MAX_PAGES):
+            page = await self.json(
+                "https://api.openai.com/v1/agents", headers=headers, params=params
             )
-            page = obj(json.loads(raw, parse_float=Decimal))
-            for bucket in items(page.get("data")):
-                for row in items(obj(bucket).get("results")):
-                    yield obj(row)
-            if page.get("has_more") is False:
-                return
-            next_page = page.get("next_page")
-            if not isinstance(next_page, str) or not next_page or next_page in pages:
-                raise ReportError("Invalid report pagination")
-            pages.add(next_page)
-            params["page"] = next_page
-        raise ReportError("Report exceeds page limit")
+            agents.extend(
+                _agent(a["id"], a.get("name"), None, a.get("model"), a.get("updated_at"))
+                for a in page["data"]
+            )
+            if not page["has_more"]:
+                return agents
+            params["after"] = page["last_id"]
+        raise ValueError("Agent page limit exceeded")
 
-    async def discover(self, token: str, organization: str | None, now: datetime) -> RemoteReport:
-        end = now.date()
-        start = end - timedelta(days=28)
-        inputs = outputs = requests = 0
-        models: list[object] = []
-        async for row in self._results("usage/completions", token, start, end):
-            inputs += count(row.get("input_tokens"))
-            outputs += count(row.get("output_tokens"))
-            requests += count(row.get("num_model_requests"))
-            models.append(row.get("model"))
-        usd = Decimal(0)
-        async for row in self._results("costs", token, start, end):
-            amount = obj(row.get("amount"))
-            value = amount.get("value")
-            if (
-                amount.get("currency") not in ("usd", "USD")
-                or not isinstance(value, (int, Decimal))
-                or isinstance(value, bool)
-            ):
-                raise ReportError("Invalid report currency or amount")
-            decimal = Decimal(value)
-            exponent = decimal.as_tuple().exponent
-            if not isinstance(exponent, int) or abs(decimal) > 10**15 or exponent < -30:
-                raise ReportError("Invalid report amount")
-            usd += decimal
-        return RemoteReport(
-            start, end - timedelta(days=1), model_names(models), inputs, outputs, requests, usd=usd
+    async def anthropic(
+        self, token: str, _organization: str | None, _settings: dict[str, str]
+    ) -> list[Agent]:
+        headers = {
+            "x-api-key": token,
+            "anthropic-version": "2026-10-21",
+            "anthropic-beta": "managed-agents-2026-04-01",
+        }
+        params: dict[str, str | int] = {"limit": 100}
+        agents: list[Agent] = []
+        for _ in range(MAX_PAGES):
+            page = await self.json(
+                "https://api.anthropic.com/v1/agents", headers=headers, params=params
+            )
+            agents.extend(
+                _agent(
+                    a["id"], a["name"], a.get("description"), a["model"]["id"], a.get("updated_at")
+                )
+                for a in page["data"]
+            )
+            if not page.get("next_page"):
+                return agents
+            params["page"] = page["next_page"]
+        raise ValueError("Agent page limit exceeded")
+
+    async def copilot_studio(
+        self, secret: str, _organization: str | None, settings: dict[str, str]
+    ) -> list[Agent]:
+        environment = settings["environment_url"]
+        if not DATAVERSE.fullmatch(environment):
+            raise ValueError("Invalid Dataverse environment")
+        response = await self.http.post(
+            f"https://login.microsoftonline.com/{settings['tenant_id']}/oauth2/v2.0/token",
+            data={
+                "client_id": settings["client_id"],
+                "client_secret": secret,
+                "grant_type": "client_credentials",
+                "scope": f"{environment}/.default",
+            },
         )
+        response.raise_for_status()
+        headers = {
+            "Authorization": f"Bearer {response.json()['access_token']}",
+            "Prefer": "odata.maxpagesize=100",
+        }
+        endpoint = f"{environment}/api/data/v9.2/bots"
+        url = str(
+            httpx.URL(
+                endpoint,
+                params={
+                    "$select": "botid,name,modifiedon",
+                    "$expand": "bot_botcomponent($select=description;$filter=componenttype eq 15)",
+                },
+            )
+        )
+        agents: list[Agent] = []
+        for _ in range(MAX_PAGES):
+            if url.split("?", 1)[0] != endpoint:
+                raise ValueError("Invalid Dataverse pagination link")
+            page = await self.json(url, headers=headers)
+            agents.extend(
+                _agent(
+                    a["botid"],
+                    a["name"],
+                    next(
+                        (
+                            c["description"]
+                            for c in a.get("bot_botcomponent", [])
+                            if c.get("description")
+                        ),
+                        None,
+                    ),
+                    None,
+                    a.get("modifiedon"),
+                )
+                for a in page["value"]
+            )
+            url = page.get("@odata.nextLink")
+            if not url:
+                return agents
+        raise ValueError("Agent page limit exceeded")
 
-
-def _github_download_url(value: object) -> str:
-    if not isinstance(value, str):
-        raise ReportError("Invalid report URL")
-    url = httpx.URL(value)
-    host = url.host
-    if (
-        url.scheme != "https"
-        or url.port not in (None, 443)
-        or url.userinfo
-        or not (host.endswith(".blob.core.windows.net") or host.endswith(".githubusercontent.com"))
-    ):
-        raise ReportError("Unrecognized GitHub report host")
-    return str(url)
-
-
-class GitHubReports(HttpReports):
-    async def discover(self, token: str, organization: str | None, now: datetime) -> RemoteReport:
-        if not organization or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9-]{0,38}", organization):
-            raise ReportError("GitHub organization is required")
-        endpoint = f"https://api.github.com/orgs/{organization}/copilot/metrics/reports"
-        manifest = obj(
-            json.loads(
-                await self.read(
-                    f"{endpoint}/organization-28-day/latest",
-                    {
-                        "Authorization": f"Bearer {token}",
-                        "Accept": "application/vnd.github+json",
-                        "X-GitHub-Api-Version": "2022-11-28",
-                    },
+    async def github(
+        self, token: str, organization: str | None, _settings: dict[str, str]
+    ) -> list[Agent]:
+        if organization is None or not GITHUB_SCOPE.fullmatch(organization):
+            raise ValueError("Invalid GitHub scope")
+        headers = {"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"}
+        entries: list[tuple[str, str]] = []
+        if organization.startswith("enterprise:"):
+            slug = organization.removeprefix("enterprise:")
+            for number in range(1, MAX_PAGES + 1):
+                page = await self.json(
+                    f"{GITHUB}/enterprises/{slug}/copilot/custom-agents",
+                    headers={**headers, "X-GitHub-Api-Version": "2026-03-10"},
+                    params={"per_page": 100, "page": number},
+                )
+                items = page["custom_agents"] or []
+                for item in items:
+                    parts = urlparse(item["url"]).path.split("/")
+                    if (
+                        len(parts) < 3
+                        or not re.fullmatch(GITHUB_NAME, parts[1])
+                        or parts[2] != ".github-private"
+                    ):
+                        raise ValueError("Invalid enterprise agent repository")
+                    entries.append((f"{parts[1]}/.github-private", item["file_path"]))
+                if len(items) < 100:
+                    break
+            else:
+                raise ValueError("Agent page limit exceeded")
+        else:
+            repositories = (
+                [(organization, ".github/agents")]
+                if "/" in organization
+                else [
+                    (f"{organization}/{name}", "agents") for name in (".github", ".github-private")
+                ]
+            )
+            for repo, directory in repositories:
+                path = f"{GITHUB}/repos/{repo}/contents/{directory}"
+                response = await self.http.get(path, headers=headers)
+                if response.status_code == 404:
+                    continue
+                response.raise_for_status()
+                entries.extend(
+                    (repo, item["path"])
+                    for item in response.json()
+                    if item["type"] == "file" and item["name"].endswith(".md")
+                )
+        agents = []
+        for repo, path in entries:
+            if not re.fullmatch(r"(?:\.github/)?agents/[^/\\?#%]+\.md", path):
+                raise ValueError("Invalid agent profile path")
+            url = f"{GITHUB}/repos/{repo}/contents/{path}"
+            response = await self.http.get(
+                url, headers={**headers, "Accept": "application/vnd.github.raw+json"}
+            )
+            response.raise_for_status()
+            lines = response.text.splitlines()
+            if not lines or lines[0].strip() != "---":
+                continue
+            end = next((i for i, line in enumerate(lines[1:], 1) if line.strip() == "---"), 0)
+            if not end:
+                continue
+            try:
+                metadata = yaml.safe_load("\n".join(lines[1:end]))
+            except yaml.YAMLError:
+                continue
+            if not isinstance(metadata, dict):
+                continue
+            commits = await self.json(
+                f"{GITHUB}/repos/{repo}/commits",
+                headers=headers,
+                params={"path": path, "per_page": 1},
+            )
+            updated = commits[0]["commit"]["committer"]["date"] if commits else None
+            filename = path.rsplit("/", 1)[-1].removesuffix(".md").removesuffix(".agent")
+            agents.append(
+                _agent(
+                    f"{repo.lower()}:{path}",
+                    metadata.get("name") or filename,
+                    metadata.get("description"),
+                    metadata.get("model"),
+                    updated,
                 )
             )
-        )
-        start = day(manifest["report_start_day"])
-        end = day(manifest["report_end_day"])
-        links = items(manifest.get("download_links"))
-        if end < start or not 1 <= len(links) <= 16:
-            raise ReportError("Invalid report manifest")
-        models: list[object] = []
-        activity: dict[date, int] = {}
-        for link in links:
-            # The signed URL is already authorized; never forward the GitHub token.
-            report = await self.read(_github_download_url(link))
-            for line in report.splitlines():
-                if not line.strip():
-                    continue
-                for value in items(obj(json.loads(line)).get("day_totals")):
-                    row = obj(value)
-                    observed = day(row["day"])
-                    if start <= observed <= end:
-                        activity[observed] = count(row.get("daily_active_users"))
-                        models.extend(
-                            obj(entry).get("model")
-                            for entry in items(row.get("totals_by_model_feature", []))
-                        )
-        return RemoteReport(start, end, model_names(models), active_users=activity.get(end))
+        return agents
 
 
-def connectors(http: httpx.AsyncClient) -> dict[str, RemoteConnector]:
-    return {"github_copilot": GitHubReports(http), "openai": OpenAIReports(http)}
+def connectors(http: httpx.AsyncClient) -> dict[str, Fetch]:
+    inventory = Inventory(http)
+    return {
+        "github_copilot": inventory.github,
+        "openai": inventory.openai,
+        "anthropic": inventory.anthropic,
+        "copilot_studio": inventory.copilot_studio,
+    }

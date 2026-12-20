@@ -1,7 +1,9 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { describe, expect, it } from "vitest";
-import { API, errorResponse } from "@/mocks/http";
+import { contractState, type Agent } from "@/mocks/data/state";
+import { publishVersion, withAccess } from "@/mocks/handlers/registry";
+import { API, errorResponse, guard } from "@/mocks/http";
 import { server } from "@/mocks/node";
 import { findPage, renderApp, signInAs } from "@/test/render";
 
@@ -244,62 +246,104 @@ describe("Registry", () => {
     expect(within(registered).getByRole("img", { name: "Anthropic" })).toBeInTheDocument();
   });
 
-  it("registers a remote connection without treating its aggregate usage as sessions", async () => {
-    const connectionId = "90000000-0000-4000-8000-000000000001";
-    let mappedAgent: string | null = null;
+  it("registers a synced cloud agent and shares its published version from My agents", async () => {
+    const id = "90000000-0000-4000-8000-000000000001";
+    const date = "2026-12-18T12:00:00Z";
+    const cloud = {
+      external_id: "agent_123",
+      name: "Support helper",
+      description: "Answers customer questions.",
+      model: "gpt-5",
+      updated_at: date,
+    };
+    let submitted: unknown;
+    let visibility: Agent["visibility"] = "private";
     server.use(
-      http.get(`${API}/ingestion/tools`, () =>
+      http.get(`${API}/ingestion/connections`, () =>
         HttpResponse.json({
           items: [
             {
+              id: "90000000-0000-4000-8000-000000000002",
               kind: "openai",
-              connection_name: "API activity",
-              agent_id: mappedAgent,
-              sources: [{ id: connectionId, agent_id: mappedAgent, simulated: false }],
-              session_count: 0,
-              mapped_session_count: 0,
-              project_count: 0,
-              first_active_at: null,
-              last_active_at: null,
-              models: ["gpt-5"],
-              tokens: {
-                input_uncached: null,
-                cache_read: null,
-                cache_write: null,
-                output: null,
-                reasoning: null,
-              },
+              name: "Cloud account",
+              organization: null,
+              failure: null,
+              created_at: date,
+              last_sync_at: date,
+              agents: [cloud],
             },
           ],
+          next_cursor: null,
         }),
       ),
-      http.patch(`${API}/ingestion/sources/${connectionId}`, async ({ request }) => {
-        const body = (await request.json()) as { agent_id: string };
-        mappedAgent = body.agent_id;
-        return HttpResponse.json({ id: connectionId, agent_id: mappedAgent });
+      http.post(`${API}/registry/agents/cloud`, async ({ request }) => {
+        submitted = await request.json();
+        const ctx = await guard("registry.agents.register");
+        if (ctx instanceof Response) return ctx;
+        const state = contractState(ctx.data);
+        const agent: Agent = {
+          id,
+          tenant_id: state.tenantId,
+          name: cloud.name,
+          description: cloud.description,
+          owner_id: ctx.userId,
+          kind: "external",
+          team: null,
+          tags: [],
+          capabilities: [],
+          provider: "OpenAI",
+          protocol: null,
+          endpoint_url: null,
+          visibility: "private",
+          lifecycle: "active",
+          execution: { mode: "external", endpoint_verified: false },
+          provenance: {
+            source: "manual",
+            registered_by: ctx.userId,
+            untrusted_fields: [],
+            external_id: cloud.external_id,
+          },
+          latest_version: null,
+          revision: 1,
+          created_at: date,
+          updated_at: date,
+        };
+        state.agents.push(agent);
+        publishVersion(state, agent, {
+          source: "manual",
+          published_by: ctx.userId,
+          model: { provider: "OpenAI", name: "gpt-5" },
+          tools: [],
+          capabilities: [],
+        });
+        return HttpResponse.json(withAccess(agent, ctx), { status: 201 });
+      }),
+      http.patch(`${API}/registry/agents/${id}`, async ({ request }) => {
+        const ctx = await guard("registry.agents.manage");
+        if (ctx instanceof Response) return ctx;
+        const agent = contractState(ctx.data).agents.find((item) => item.id === id)!;
+        const body = (await request.json()) as { visibility: Agent["visibility"] };
+        agent.visibility = visibility = body.visibility;
+        return HttpResponse.json(withAccess(agent, ctx));
       }),
     );
     signInAs("ada@northwind.example");
     const { user } = renderApp("/registry");
     await findPage("Registry");
-    const panel = await screen.findByRole("region", { name: "Discovered agents" });
+    expect(screen.queryByRole("heading", { name: "Cloud agents" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("tab", { name: "My agents" }));
+    const panel = await screen.findByRole("region", { name: "Cloud agents" });
+    expect(await within(panel).findByText("Support helper")).toBeInTheDocument();
     expect(within(panel).getByRole("img", { name: "OpenAI" })).toBeInTheDocument();
-    expect(within(panel).getByRole("link", { name: "Account reports" })).toHaveAttribute(
-      "href",
-      "/ingestion",
+    expect(within(panel).queryByText("Cloud account")).not.toBeInTheDocument();
+    await user.click(
+      within(panel).getByRole("button", { name: "Register or open Support helper" }),
     );
-    await user.click(within(panel).getByRole("button", { name: "Register API activity" }));
-    expect(
-      await screen.findByText("API activity registered with you as owner."),
-    ).toBeInTheDocument();
-    await waitFor(() =>
-      expect(screen.queryByRole("button", { name: "Register API activity" })).toBeNull(),
-    );
-    expect(mappedAgent).toMatch(/^[\da-f-]{36}$/);
-    const agents = screen.getByRole("region", { name: "Agents" });
-    expect(await within(agents).findByRole("link", { name: "API activity" })).toHaveAttribute(
-      "href",
-      `/registry/${mappedAgent}`,
-    );
+    await findPage("Support helper");
+    expect(submitted).toEqual({ ...cloud, provider: "openai" });
+    const marketplace = within(await screen.findByRole("region", { name: "Marketplace" }));
+    await user.click(await marketplace.findByRole("button", { name: "Share to marketplace" }));
+    expect(await marketplace.findByText("Published")).toBeInTheDocument();
+    await waitFor(() => expect(visibility).toBe("tenant"));
   });
 });

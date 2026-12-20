@@ -59,6 +59,7 @@ export function IngestionPage() {
   const roots = useRoots(true).data?.items;
   const canRun = useCan("ingestion.imports.run");
   const canManage = useCan("ingestion.sources.manage");
+  const canManageConnections = useCan("ingestion.connections.manage");
   const names = useAgentNames(useCan("registry.agents.read"));
   const start = useStartImport();
   const toast = useToast();
@@ -135,7 +136,7 @@ export function IngestionPage() {
           </div>
         )}
       </QueryView>
-      <AccountConnections canManage={canManage} />
+      <AccountConnections canManage={canManageConnections} />
       <SessionsPanel names={names.data} />
       <ProjectsPanel names={names.data} />
       {adding ? <AddSourceDialog onClose={() => setAdding(false)} /> : null}

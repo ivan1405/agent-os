@@ -13,36 +13,59 @@ tenant-scoped export.
   [`usage.attributed`](../contracts/events/usage.attributed/v1/schema.json)
 - Manifest: [`module.yaml`](module.yaml)
 
-## Remote account reports
+## Cloud agent inventory
 
-Organization admins can add a connection in **Ingestion → Connect account**. The worker
-automatically refreshes reports roughly every six hours and retries failures. Credentials
-are encrypted using a key derived from ingestion's mounted `service_secret` and are never
-returned. If the service secret is rotated, remove and reconnect the affected accounts.
-Removing a connection deletes its stored credential and report, not the key at the provider
-or any registry agent previously registered for it.
+Builders can add a personal connection in **Ingestion → Connect account**. The worker
+refreshes roughly every six hours and retries failures, keeping the last successful
+inventory. **Registry → My agents → Cloud agents** shows the reusable agent objects
+visible to the credential; connecting does not imply provider-side ownership. The
+inventory stores provider ID, name, description, model and modification time when
+available. Instructions, arbitrary metadata, provider responses, and session data
+are not stored. Register creates a private, metadata-only external agent and version
+that can be shared through the usual Marketplace listing approval flow. It does not
+copy agent execution or credentials.
 
-- **GitHub Copilot**: provide a GitHub organization slug with Copilot usage metrics enabled,
-  and a fine-grained token with **View Organization Copilot Metrics** permission, or a classic
-  token with `read:org` from an authorized user. Ingestion reads the [latest organization
-  report](https://docs.github.com/en/rest/copilot/copilot-usage-metrics#get-download-links-for-the-latest-28-day-organization-copilot-usage-metrics-report),
-  retaining only model names and the latest day's active-user count. The worker needs HTTPS
-  egress to `api.github.com` and its HTTPS report storage
-  (`*.blob.core.windows.net` or `*.githubusercontent.com`).
-- **OpenAI API**: provide an [organization Admin API
-  key](https://platform.openai.com/docs/api-reference/administration). Ingestion reads
-  [organization Usage and Costs](https://platform.openai.com/docs/api-reference/usage) on
-  `api.openai.com` for the previous 28 complete UTC days. It reports completion requests
-  and tokens, and the organization-wide USD amount across all OpenAI API products. This
-  does not cover ChatGPT or Codex subscription activity.
-- **Anthropic Claude Code**: there is no remote Claude Code session API. Keep using local
-  read-only folder ingestion for Claude Code sessions.
+Provider APIs checked in December 2026:
 
-Organization reports do not contain per-user transcripts or local projects. No prompts,
-raw provider reports or user-level activity are stored; aggregate reports are shown on
-the connection, not published as sessions or counted in local session usage or FinOps.
-Connections appear under **Discovered agents** and can be mapped to registry agents
-without implying those agents generated all organization activity.
+- **OpenAI API**: use a project API key for [List agents](https://developers.openai.com/api/reference/resources/beta/subresources/agents/methods/list),
+  `GET /v1/agents` with `OpenAI-Beta: agents=v1`. This lists reusable API agents, not
+  personal ChatGPT GPTs or Workspace Agents. The Workspace Agents public API
+  [triggers known agents](https://developers.openai.com/workspace-agents); it is not
+  an inventory API. [Assistants](https://developers.openai.com/api/docs/assistants/migration)
+  and [Agent Builder](https://developers.openai.com/api/docs/guides/agent-builder)
+  are shut down, and [legacy ChatGPT GPTs are retiring](https://help.openai.com/en/articles/8555535-managing-gpt-access-in-enterprise-and-edu-workspaces).
+  ChatGPT Enterprise/Edu compliance exports are a separate admin integration and
+  are not used here. The API agent list does not expose a dedicated description field.
+- **Anthropic**: use an API key for the Claude workspace with
+  [Managed Agents](https://platform.claude.com/docs/en/api/beta/agents/list),
+  `GET /v1/agents` with `anthropic-beta: managed-agents-2026-04-01`. This is
+  not a list of [Claude.ai Projects](https://platform.claude.com/docs/en/api/compliance/apps/projects/list),
+  [Skills](https://platform.claude.com/docs/en/api/beta/skills/list), or Claude Code
+  sessions. Projects group work, and skills are components, not standalone agents.
+- **Microsoft Copilot Studio**: use an [Entra service principal](https://learn.microsoft.com/en-us/power-apps/developer/data-platform/use-single-tenant-server-server-authentication)
+  configured as a Dataverse application user with read access to Agent records.
+  Enter the environment HTTPS origin, Entra tenant ID, application ID and client
+  secret. Ingestion reads [Dataverse bots](https://learn.microsoft.com/en-us/power-apps/developer/data-platform/webapi/reference/bot?view=dataverse-latest)
+  (`GET /api/data/v9.2/bots`) for ID, name and modified time, expanding the Custom
+  GPT component for its [description only](https://learn.microsoft.com/en-us/microsoft-copilot-studio/guidance/kit-agent-inventory-data-source).
+  Grant read access to Agent Component records too. The inventory does not fetch
+  model configuration from component content.
+- **GitHub Copilot**: enter `owner/repository` for repository agents or an
+  organization slug for organization agents in `.github` and `.github-private`.
+  Use a token with read access to the relevant repositories' Contents. Ingestion
+  reads [GitHub Contents](https://docs.github.com/en/rest/repos/contents#get-repository-content)
+  at `.github/agents` (repository) or `agents` (organization); it reads only
+  name, description and model from profile frontmatter, discards the body, and
+  gets the modification time from the latest file commit. For
+  `enterprise:<slug>`, the [enterprise custom agent list](https://docs.github.com/en/enterprise-cloud@latest/rest/copilot/copilot-custom-agents#get-custom-agents-for-an-enterprise)
+  additionally requires Enterprise AI controls read access (or classic
+  `admin:enterprise`), plus repository Contents read access.
+
+Previous usage-only connections no longer appear as agents or generate reports.
+Reconnect with inventory permissions if your existing credential cannot list agents.
+Credentials are encrypted using the mounted `service_secret` and never returned.
+If the service secret is rotated, reconnect the affected accounts. Disconnecting
+deletes the stored inventory and credential, not the provider key or registered agent.
 
 ## Processes
 

@@ -70,6 +70,7 @@ export const ACTIONS: Record<string, [string, Role | "operator"][]> = {
   ingestion: [
     ["ingestion.sources.read", "viewer"],
     ["ingestion.sources.manage", "admin"],
+    ["ingestion.connections.manage", "builder"],
     ["ingestion.imports.run", "builder"],
     ["ingestion.sessions.read", "viewer"],
     ["ingestion.mappings.manage", "admin"],

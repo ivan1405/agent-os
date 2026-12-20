@@ -105,6 +105,55 @@ async def launch_check(
     return body
 
 
+async def test_cloud_registration_claims_a_private_agent_and_publishes_one_safe_version(
+    registry: httpx.AsyncClient, as_user: UserHeaders
+) -> None:
+    body = {
+        "provider": "anthropic",
+        "external_id": "agent_support",
+        "name": "Cloud Support",
+        "description": "Answers support questions.",
+        "model": "claude-model",
+        "updated_at": "2026-12-18T12:00:00Z",
+    }
+    path = f"{API}/agents/cloud"
+    grace = as_user(GRACE, NORTHWIND, "builder")
+    assert (
+        await registry.post(path, json=body, headers=as_user(ALAN, NORTHWIND, "viewer"))
+    ).status_code == 403
+    rejected = await registry.post(path, json={**body, "instructions": INSTRUCTIONS}, headers=grace)
+    assert rejected.status_code == 422
+    assert INSTRUCTIONS not in rejected.text
+    response = await registry.post(path, json=body, headers=grace)
+    assert response.status_code == 201, response.text
+    agent = response.json()
+    assert (agent["owner_id"], agent["kind"], agent["visibility"], agent["latest_version"]) == (
+        str(GRACE),
+        "external",
+        "private",
+        1,
+    )
+    assert (agent["provider"], agent["provenance"]["external_id"]) == ("Anthropic", "agent_support")
+    version = await registry.get(f"{API}/agents/{agent['id']}/versions/1", headers=grace)
+    assert version.status_code == 200
+    assert version.json()["snapshot"] == {
+        "has_instructions": False,
+        "model": {"provider": "Anthropic", "name": "claude-model", "parameters": {}},
+        "tools": [],
+        "input_schema": None,
+        "pricing_ref": None,
+        "endpoint": None,
+        "capabilities": [],
+        "external_version": "2026-12-18T12:00:00Z",
+    }
+    replay = await registry.post(path, json={**body, "model": "later-model"}, headers=grace)
+    assert replay.status_code == 200
+    assert (replay.json()["id"], replay.json()["latest_version"]) == (agent["id"], 1)
+    other = await registry.post(path, json=body, headers=as_user(MAYA, CONTOSO, "builder"))
+    assert other.status_code == 201
+    assert other.json()["id"] != agent["id"]
+
+
 async def test_manual_external_registration_workflow(
     registry: httpx.AsyncClient, probe: EventProbe, as_user: UserHeaders, as_service: ServiceHeaders
 ) -> None:
@@ -127,6 +176,7 @@ async def test_manual_external_registration_workflow(
         "import_id": None,
         "card_digest": None,
         "untrusted_fields": [],
+        "external_id": None,
     }
     assert agent["execution"] == {"mode": "external", "endpoint_verified": False}
     assert agent["access"] == {"view": True, "launch": False, "manage": True, "publish": True}

@@ -12,20 +12,18 @@ it("connects and removes an OpenAI account without showing its credential", asyn
     name: "API activity",
     kind: "openai",
     organization: null,
-    agent_id: null,
     created_at: "2026-12-19T09:00:00Z",
     last_sync_at: "2026-12-19T09:15:00Z",
     failure: null,
-    report: {
-      start_day: "2026-11-21",
-      end_day: "2026-12-18",
-      models: ["gpt-5"],
-      input_tokens: 24,
-      output_tokens: 12,
-      requests: 4,
-      active_users: null,
-      usd_amount: "1.25",
-    },
+    agents: [
+      {
+        external_id: "agent_1",
+        name: "API helper",
+        description: null,
+        model: "gpt-5",
+        updated_at: null,
+      },
+    ],
   };
   let items: (typeof connection)[] = [];
   let submitted: unknown;
@@ -48,14 +46,14 @@ it("connects and removes an OpenAI account without showing its credential", asyn
   await user.click(within(panel).getByRole("button", { name: "Add connection" }));
   const dialog = screen.getByRole("dialog", { name: "Connect a provider account" });
   await user.selectOptions(within(dialog).getByLabelText("Provider"), "openai");
-  expect(within(dialog).queryByLabelText(/^GitHub organization slug/)).not.toBeInTheDocument();
+  expect(within(dialog).queryByLabelText(/^GitHub scope/)).not.toBeInTheDocument();
   await user.type(within(dialog).getByLabelText(/^Connection name/), "API activity");
   const token = within(dialog).getByLabelText(/^Provider credential/);
   expect(token).toHaveAttribute("type", "password");
   await user.type(token, "test-credential");
   await user.click(within(dialog).getByRole("button", { name: "Connect" }));
   expect(await within(panel).findByText("API activity")).toBeInTheDocument();
-  expect(within(panel).getByText("$1.25 billed across OpenAI API products")).toBeInTheDocument();
+  expect(within(panel).getByText("Synced · 1 agent")).toBeInTheDocument();
   expect(screen.queryByDisplayValue("test-credential")).not.toBeInTheDocument();
   expect(submitted).toEqual({
     name: "API activity",

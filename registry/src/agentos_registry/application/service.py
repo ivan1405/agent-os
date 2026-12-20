@@ -51,6 +51,12 @@ from agentos_registry.domain.text import clean_text, http_url_issue
 MAX_INPUT_SCHEMA_BYTES = 32 * 1024
 INTERNAL_VERSION_LIMIT = 100
 UNTRUSTED_CARD_FIELDS = ("name", "description", "provider", "capabilities", "tags")
+_CLOUD_PROVIDERS = {
+    "openai": "OpenAI",
+    "anthropic": "Anthropic",
+    "github_copilot": "GitHub Copilot",
+    "copilot_studio": "Copilot Studio",
+}
 _UPDATE_CHANGE = {
     "name": "name",
     "description": "description",
@@ -367,6 +373,63 @@ class RegistryService:
             await self._complete(repo, actor.tenant_id, scope, key, agent.id)
             permissions = await repo.permissions(actor.tenant_id, actor.user_id, [agent.id])
         return AgentView(agent, permissions.get(agent.id)), True
+
+    async def register_cloud_agent(
+        self, actor: Actor, data: dict[str, Any]
+    ) -> tuple[AgentView, bool]:
+        provider = _CLOUD_PROVIDERS[data["provider"]]
+        identity = _request_hash([str(actor.user_id), data["provider"], data["external_id"]])
+        scope = "agents.register_cloud"
+        async with self._uow() as repo:
+            replay = await self._replay(repo, actor.tenant_id, scope, identity, identity)
+            if replay is not None:
+                agent, permission = await self._authorize(
+                    repo, actor, replay[0], AccessAction.VIEW, lock=False
+                )
+                return AgentView(agent, permission), False
+            name, name_issues = clean_text(data["name"], 120)
+            if not name or "instruction_like_text" in name_issues:
+                name = f"{provider} agent"
+            if await repo.name_taken(actor.tenant_id, name):
+                name = f"{name[:93]} ({provider[:13]} {identity[:8]})"
+            description, desc_issues = clean_text(
+                data.get("description") or "", 2000, multiline=True
+            )
+            if not description or "instruction_like_text" in desc_issues:
+                description = f"Cloud agent registered from {provider}. Metadata only."
+            agent = self._new_agent(
+                tenant_id=actor.tenant_id,
+                kind=AgentKind.EXTERNAL,
+                name=name,
+                description=description,
+                owner_id=actor.user_id,
+                provenance=Provenance(
+                    ProvenanceSource.MANUAL,
+                    actor.user_id,
+                    untrusted_fields=["name", "description"],
+                    external_id=data["external_id"],
+                ),
+                visibility=Visibility.PRIVATE,
+                lifecycle=Lifecycle.ACTIVE,
+                provider=provider,
+            )
+            await self._insert_agent(repo, agent)
+            model = data.get("model")
+            snapshot = build_snapshot(
+                instructions=None,
+                model={"provider": provider, "name": model, "parameters": {}} if model else None,
+                tools=[],
+                input_schema=None,
+                pricing_ref=None,
+                endpoint=None,
+                capabilities=[],
+                external_version=data.get("updated_at"),
+            )
+            version = await self._append_version(
+                repo, agent, snapshot, ProvenanceSource.MANUAL, actor.user_id
+            )
+            await self._complete(repo, actor.tenant_id, scope, identity, agent.id, version.version)
+        return AgentView(agent, None), True
 
     async def get_agent(self, actor: Actor, agent_id: UUID) -> AgentView:
         async with self._uow() as repo:

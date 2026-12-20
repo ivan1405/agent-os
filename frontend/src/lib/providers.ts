@@ -31,7 +31,10 @@ export function providerForSource(source: string): ProviderKey {
     case "copilot":
       return providerForTool(source);
     case "github_copilot":
+    case "copilot_studio":
       return "microsoft";
+    case "anthropic":
+      return "anthropic";
     case "openai":
       return "openai";
     default:
@@ -57,6 +60,7 @@ export function providerForRegistry(provider: string | null | undefined): Provid
     case "github copilot":
     case "copilot":
     case "copilot cli":
+    case "copilot studio":
       return "microsoft";
     case "google":
     case "gemini":
