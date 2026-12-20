@@ -203,6 +203,23 @@ export const registryHandlers = [
     return HttpResponse.json(withAccess(agent, ctx));
   }),
 
+  http.patch(`${API}/registry/agents/:id`, async ({ params, request }) => {
+    const ctx = await guard("registry.agents.manage");
+    if (ctx instanceof Response) return ctx;
+    const agent = contractState(ctx.data).agents.find((a) => a.id === params.id);
+    if (!agent) return errorResponse(404, "not_found", "Agent not found.");
+    if (!withAccess(agent, ctx).access?.manage)
+      return errorResponse(403, "forbidden", "You do not manage this agent.");
+    const match = request.headers.get("If-Match");
+    if (match && match !== `"${agent.revision}"`)
+      return errorResponse(412, "precondition_failed", "The agent was updated.");
+    const { visibility } = (await request.json()) as R["AgentUpdate"];
+    if (!visibility || !["private", "restricted", "tenant"].includes(visibility))
+      return invalid([{ field: "visibility", issue: "Choose a valid visibility." }]);
+    Object.assign(agent, { visibility, revision: agent.revision + 1, updated_at: now() });
+    return HttpResponse.json(withAccess(agent, ctx));
+  }),
+
   http.get(`${API}/registry/agents/:id/versions`, async ({ params, request }) => {
     const ctx = await guard("registry.agents.read");
     if (ctx instanceof Response) return ctx;

@@ -37,6 +37,7 @@ export interface ContractState {
   publications: Publication[];
   runs: Run[];
   listings: Listing[];
+  community: Map<string, { likes: Set<string>; adopters: Set<string>; comments: M["Comment"][] }>;
   channels: Channel[];
   credentials: Credential[];
 }
@@ -417,10 +418,33 @@ function build(data: TenantData): ContractState {
 
   const launchable = agents.filter((a) => a.lifecycle === "active" && a.latest_version !== null);
   const listings = launchable
-    .filter((_, i) => i % 3 !== 2)
+    .filter((agent, i) => i % 3 !== 2 && agent.id !== "agt_translation-reviewer")
     .map((a) =>
       listingOf(a, versions.get(a.id)![0]!, categoryFor(a.team), a.owner_id, a.updated_at),
     );
+  const members = [...new Set(agents.map((agent) => agent.owner_id))];
+  const community: ContractState["community"] = new Map(
+    listings.map((listing, index) => [
+      listing.id,
+      {
+        likes: new Set(
+          members.filter((member) => member !== listing.published_by).slice(0, (index % 4) + 1),
+        ),
+        adopters: new Set(members.slice(0, (index % 5) + 1)),
+        comments:
+          index % 2
+            ? []
+            : [
+                {
+                  id: `cmt_${hex(listing.id)}`,
+                  author_id: listing.published_by,
+                  body: "Try this on a sample first, and let me know how it fits your team's workflow.",
+                  created_at: listing.published_at,
+                },
+              ],
+      },
+    ]),
+  );
 
   const channels: Channel[] = [];
   for (const a of launchable) {
@@ -457,6 +481,7 @@ function build(data: TenantData): ContractState {
     publications,
     runs,
     listings,
+    community,
     channels,
     credentials: [],
   };

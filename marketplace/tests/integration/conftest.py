@@ -34,7 +34,7 @@ from tests.conftest import CONTOSO, FABRIKAM, NORTHWIND
 from tests.fakes import SERVICE_TOKEN, FakeRegistry
 
 NATS_IMAGE = os.environ.get("AGENTOS_TEST_NATS_IMAGE", "nats:2.11-alpine")
-TABLES = "agent_projections, listings, event_inbox"
+TABLES = "agent_projections, listings, listing_members, listing_comments, event_inbox"
 LICENSED = {str(NORTHWIND): "active", str(CONTOSO): "active", str(FABRIKAM): "none"}
 
 

@@ -56,7 +56,7 @@ def test_app_serves_exactly_the_contract_operations(tmp_path: Path) -> None:
         (method.upper(), path) for path, item in app.openapi()["paths"].items() for method in item
     }
     assert served == _operations(CONTRACT)
-    assert len(served) == 7
+    assert len(served) == 11
 
 
 def test_manifest_consumes_the_events_the_worker_subscribes_to() -> None:

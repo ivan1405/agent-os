@@ -1,11 +1,13 @@
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
-from typing import Any, Protocol
+from datetime import datetime
+from typing import Any, Literal, Protocol
 from uuid import UUID
 
 from agentos_messaging import EventEnvelope
 
 from agentos_marketplace.domain.model import Actor, AgentProjection, Category, Listing
+from agentos_marketplace.domain.social import Comment, Engagement
 
 
 @dataclass(frozen=True, slots=True)
@@ -40,6 +42,17 @@ class Repository(Protocol):
     async def search_listings(
         self, actor: Actor, filters: ListingFilters, after: tuple[str, UUID] | None, limit: int
     ) -> list[tuple[Listing, AgentProjection]]: ...
+    async def feed_listings(
+        self, actor: Actor, filters: ListingFilters, after: tuple[datetime, UUID] | None, limit: int
+    ) -> list[tuple[Listing, AgentProjection]]: ...
+    async def engagement(self, actor: Actor, listing_ids: list[UUID]) -> dict[UUID, Engagement]: ...
+    async def set_engagement(
+        self, actor: Actor, listing_id: UUID, kind: Literal["like", "adoption"], enabled: bool
+    ) -> None: ...
+    async def list_comments(
+        self, tenant_id: UUID, listing_id: UUID, after: tuple[datetime, UUID] | None, limit: int
+    ) -> list[Comment]: ...
+    async def insert_comment(self, tenant_id: UUID, listing_id: UUID, comment: Comment) -> None: ...
     async def get_listing(
         self, tenant_id: UUID, listing_id: UUID, *, lock: bool = False
     ) -> Listing | None: ...
