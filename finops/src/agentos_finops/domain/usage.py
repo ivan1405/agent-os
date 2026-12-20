@@ -37,6 +37,7 @@ class UsageSource(_Model):
     agent_version: Annotated[int, Field(ge=1)] | None = None
     simulated: bool = False
     imported_by: Annotated[str, Field(max_length=100)] | None = None
+    initiated_by: Annotated[str, Field(max_length=100)] | None = None
 
 
 class UsageTokens(_Model):
@@ -124,6 +125,7 @@ class UsageFact:
     provider_reported_currency: str | None
     producer_rate_version: str | None
     producer_estimated_cost: Decimal | None
+    initiated_by: str | None = None
 
     @classmethod
     def from_payload(cls, tenant_id: UUID, producer: str, payload: UsageRecordedV1) -> "UsageFact":
@@ -155,6 +157,7 @@ class UsageFact:
             provider_reported_currency=reported.currency if reported else None,
             producer_rate_version=payload.pricing.rate_version,
             producer_estimated_cost=Decimal(estimated) if estimated is not None else None,
+            initiated_by=payload.source.initiated_by,
         )
 
     def missing_billable(self) -> tuple[str, ...]:

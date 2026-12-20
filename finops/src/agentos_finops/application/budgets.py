@@ -11,7 +11,8 @@ from sqlalchemy import ColumnElement, Row, and_, func, select, true, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from agentos_finops.adapters.tables import budget_warnings, budgets, cost_lines, team_allocations
+from agentos_finops.adapters.tables import budget_warnings, budgets, cost_lines
+from agentos_finops.application.attribution import team_expression
 from agentos_finops.domain.budgets import crossed_thresholds, month_bounds, utilization_percent
 from agentos_finops.domain.pricing import MISSING_TOKENS
 
@@ -40,11 +41,7 @@ def scope_condition(tenant_id: UUID, scope: str, scope_value: str | None) -> Col
     if scope == "tenant":
         return true()
     if scope == "team":
-        return cost_lines.c.agent_id.in_(
-            select(team_allocations.c.agent_id).where(
-                team_allocations.c.tenant_id == tenant_id, team_allocations.c.team == scope_value
-            )
-        )
+        return team_expression() == scope_value
     if scope == "agent" and scope_value is not None:
         return cost_lines.c.agent_id == UUID(scope_value)
     if scope == "model":

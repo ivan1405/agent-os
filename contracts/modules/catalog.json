@@ -252,9 +252,20 @@
         },
         {
           "id": "finops.allocation.write",
-          "description": "Assign agents to teams for cost allocation.",
+          "description": "Assign agents and people to teams for cost allocation.",
           "min_role": "admin",
           "licensed": true
+        },
+        {
+          "id": "finops.people.read",
+          "description": "Read spend per person and people-to-team assignments.",
+          "min_role": "admin",
+          "licensed": true
+        },
+        {
+          "id": "finops.platform.read",
+          "description": "Read spend per tenant across the deployment.",
+          "min_role": "operator"
         },
         {
           "id": "finops.reprice.run",

@@ -1,14 +1,14 @@
 """Public FinOps API. Every route is role-gated and licensed per tenant (module.yaml actions)."""
 
 from collections.abc import Awaitable, Callable
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from agentos_auth import Principal
 from agentos_service_kit import ApiError
-from fastapi import APIRouter, Depends, Query, Request, Response
+from fastapi import APIRouter, Depends, Path, Query, Request, Response
 from pydantic import AwareDatetime
 from sqlalchemy import Row, select
 from sqlalchemy.exc import IntegrityError
@@ -25,6 +25,7 @@ from agentos_finops.api.schemas import (
     BackfillList,
     BackfillOut,
     Basis,
+    BreakdownItemOut,
     BreakdownOut,
     BudgetIn,
     BudgetList,
@@ -41,9 +42,13 @@ from agentos_finops.api.schemas import (
     Dimension,
     ErrorEnvelope,
     FreshnessOut,
+    Granularity,
     LicenseStateOut,
     LineHistoryEntry,
     LineTokens,
+    MemberTeamIn,
+    MemberTeamList,
+    MemberTeamOut,
     PriceVersionIn,
     PriceVersionList,
     PriceVersionOut,
@@ -52,13 +57,19 @@ from agentos_finops.api.schemas import (
     RepricingIn,
     RepricingList,
     RepricingOut,
+    SeriesGroupOut,
+    SeriesOut,
+    SeriesPointOut,
     SkippedDayOut,
     SourceKind,
+    SplitDimension,
     SummaryOut,
+    TenantSpendList,
     TokenTotals,
     Window,
 )
 from agentos_finops.application import allocations, backfill, budgets, costs, prices, repricing
+from agentos_finops.application.attribution import UNASSIGNED_TEAM
 from agentos_finops.domain.budgets import month_bounds, month_of
 from agentos_finops.domain.money import format_decimal, parse_amount, parse_rate
 from agentos_finops.domain.pricing import TOKEN_CATEGORIES
@@ -120,9 +131,18 @@ def resolve_window(
 
 ContainerDep = Annotated[Container, Depends(get_container)]
 CostReader = Annotated[Principal, Depends(requires("finops.cost.read"))]
+PEOPLE_ACTION = "finops.people.read"
+PERSON_ID = r"^[A-Za-z0-9_.:@-]{1,100}$"
+
+
+async def require_people(request: Request, dimensions: tuple[str | None, ...]) -> None:
+    """Per-person spend is for tenant admins only (`finops.people.read`)."""
+    if "person" in dimensions:
+        await requires(PEOPLE_ACTION)(request)
 
 
 async def cost_filters(
+    request: Request,
     principal: CostReader,
     container: ContainerDep,
     from_: Annotated[AwareDatetime | None, Query(alias="from")] = None,
@@ -134,6 +154,14 @@ async def cost_filters(
     source: SourceKind | None = None,
     basis: Basis | None = None,
     simulated: bool | None = None,
+    person: Annotated[
+        str | None,
+        Query(
+            max_length=100,
+            description="Only usage of this person (imported for them or started by them); "
+            "`unattributed` for usage with no known person. Needs finops.people.read.",
+        ),
+    ] = None,
     imported_by: Annotated[
         Literal["me"] | None,
         Query(
@@ -143,6 +171,8 @@ async def cost_filters(
     ] = None,
 ) -> costs.CostFilters:
     start, end = resolve_window(from_, until, container.clock(), container.max_window_days)
+    if person is not None:
+        await require_people(request, ("person",))
     return costs.CostFilters(
         from_at=start,
         until_at=end,
@@ -154,6 +184,7 @@ async def cost_filters(
         basis=basis,
         simulated=simulated,
         imported_by=principal.subject if imported_by == "me" else None,
+        person=person,
     )
 
 
@@ -252,21 +283,113 @@ async def get_summary(
     )
 
 
+def _item_out(group: costs.CostGroup) -> BreakdownItemOut:
+    splits = None
+    if group.splits is not None:
+        splits = [_group_out(sub) for _, sub in sorted(group.splits.items())]
+    return BreakdownItemOut(**_group_out(group).model_dump(), splits=splits)
+
+
 @router.get("/breakdown", response_model=BreakdownOut)
 async def get_breakdown(
-    principal: CostReader, filters: Filters, container: ContainerDep, dimension: Dimension
+    request: Request,
+    principal: CostReader,
+    filters: Filters,
+    container: ContainerDep,
+    dimension: Dimension,
+    split: Annotated[
+        SplitDimension | None,
+        Query(description="Second dimension: each item carries its sub-groups in `splits`."),
+    ] = None,
 ) -> BreakdownOut:
+    """Per-person groups (`dimension` or `split` = `person`) need finops.people.read."""
+    await require_people(request, (dimension, split))
+    if split is not None and split == dimension:
+        raise _invalid("split", "split must differ from dimension")
     tenant_id = tenant_of(principal)
     async with container.engine.connect() as conn:
-        groups = await costs.aggregate(conn, tenant_id, filters, dimension)
+        groups = await costs.aggregate(conn, tenant_id, filters, dimension, split)
         fresh = await costs.freshness(
             conn, tenant_id, filters.from_at, filters.until_at, container.clock()
         )
     return BreakdownOut(
         window=Window.model_validate({"from": filters.from_at, "until": filters.until_at}),
         dimension=dimension,
-        items=[_group_out(group) for group in groups],
+        split=split,
+        items=[_item_out(group) for group in groups],
         freshness=_freshness_out(fresh),
+        notice=ESTIMATE_NOTICE,
+    )
+
+
+def _series_group_out(group: costs.SeriesGroup, periods: list[date]) -> SeriesGroupOut:
+    zero = (0, Decimal(0))
+    return SeriesGroupOut(
+        key=group.key,
+        records=group.records,
+        unpriced_records=group.unpriced_records,
+        total=format_decimal(group.total),
+        points=[
+            SeriesPointOut(
+                period=period,
+                records=group.points.get(period, zero)[0],
+                amount=format_decimal(group.points.get(period, zero)[1]),
+            )
+            for period in periods
+        ],
+    )
+
+
+@router.get("/series", response_model=SeriesOut)
+async def get_series(
+    request: Request,
+    principal: CostReader,
+    filters: Filters,
+    container: ContainerDep,
+    granularity: Granularity = "day",
+    dimension: Annotated[
+        SplitDimension | None,
+        Query(description="One series per group of this dimension; omit for the total."),
+    ] = None,
+    top: Annotated[int, Query(ge=1, le=20)] = 6,
+) -> SeriesOut:
+    """Spend over time in UTC periods. Per-person series need finops.people.read."""
+    await require_people(request, (dimension,))
+    tenant_id = tenant_of(principal)
+    async with container.engine.connect() as conn:
+        result = await costs.series(conn, tenant_id, filters, granularity, dimension, top)
+        fresh = await costs.freshness(
+            conn, tenant_id, filters.from_at, filters.until_at, container.clock()
+        )
+    return SeriesOut(
+        window=Window.model_validate({"from": filters.from_at, "until": filters.until_at}),
+        granularity=granularity,
+        dimension=dimension,
+        currency=result.currency,
+        periods=result.periods,
+        series=[_series_group_out(group, result.periods) for group in result.groups],
+        other=_series_group_out(result.other, result.periods) if result.other else None,
+        other_groups=result.other_groups,
+        other_currency_records=result.other_currency_records,
+        freshness=_freshness_out(fresh),
+        notice=ESTIMATE_NOTICE,
+    )
+
+
+@router.get("/platform/tenants", response_model=TenantSpendList)
+async def list_tenant_spend(
+    principal: Annotated[Principal, Depends(requires("finops.platform.read"))],
+    container: ContainerDep,
+    from_: Annotated[AwareDatetime | None, Query(alias="from")] = None,
+    until: AwareDatetime | None = None,
+) -> TenantSpendList:
+    """Platform operators: spend per tenant (organization) across the deployment."""
+    start, end = resolve_window(from_, until, container.clock(), container.max_window_days)
+    async with container.engine.connect() as conn:
+        groups = await costs.aggregate_tenants(conn, start, end)
+    return TenantSpendList(
+        window=Window.model_validate({"from": start, "until": end}),
+        items=[_group_out(group) for group in groups],
         notice=ESTIMATE_NOTICE,
     )
 
@@ -551,8 +674,8 @@ async def list_allocations(principal: CostReader, container: ContainerDep) -> Al
 async def assign_team(
     principal: AllocationWriter, container: ContainerDep, agent_id: UUID, body: AllocationIn
 ) -> AllocationOut:
-    if body.team == costs.UNASSIGNED_TEAM:
-        raise _invalid("team", f"'{costs.UNASSIGNED_TEAM}' is reserved")
+    if body.team == UNASSIGNED_TEAM:
+        raise _invalid("team", f"'{UNASSIGNED_TEAM}' is reserved")
     async with container.engine.begin() as conn:
         row = await allocations.assign_team(
             conn, tenant_of(principal), agent_id, body.team, principal.user_id, container.clock()
@@ -568,6 +691,48 @@ async def remove_allocation(
         removed = await allocations.remove_assignment(conn, tenant_of(principal), agent_id)
     if not removed:
         raise ApiError(404, "not_found", "Allocation not found.")
+    return Response(status_code=204)
+
+
+def _member_team_out(row: Row[Any]) -> MemberTeamOut:
+    return MemberTeamOut(
+        user_id=row.user_id, team=row.team, updated_by=row.updated_by, updated_at=row.updated_at
+    )
+
+
+PeopleReader = Annotated[Principal, Depends(requires(PEOPLE_ACTION))]
+PersonId = Annotated[str, Path(pattern=PERSON_ID)]
+
+
+@router.get("/member-teams", response_model=MemberTeamList)
+async def list_member_teams(principal: PeopleReader, container: ContainerDep) -> MemberTeamList:
+    """People-to-team assignments, used for usage without an agent allocation."""
+    async with container.engine.connect() as conn:
+        rows = await allocations.list_member_teams(conn, tenant_of(principal))
+    return MemberTeamList(items=[_member_team_out(row) for row in rows])
+
+
+@router.put("/member-teams/{user_id}", response_model=MemberTeamOut)
+async def assign_member_team(
+    principal: AllocationWriter, container: ContainerDep, user_id: PersonId, body: MemberTeamIn
+) -> MemberTeamOut:
+    if body.team == UNASSIGNED_TEAM:
+        raise _invalid("team", f"'{UNASSIGNED_TEAM}' is reserved")
+    async with container.engine.begin() as conn:
+        row = await allocations.assign_member_team(
+            conn, tenant_of(principal), user_id, body.team, principal.user_id, container.clock()
+        )
+    return _member_team_out(row)
+
+
+@router.delete("/member-teams/{user_id}", status_code=204)
+async def remove_member_team(
+    principal: AllocationWriter, container: ContainerDep, user_id: PersonId
+) -> Response:
+    async with container.engine.begin() as conn:
+        removed = await allocations.remove_member_team(conn, tenant_of(principal), user_id)
+    if not removed:
+        raise ApiError(404, "not_found", "Team assignment not found.")
     return Response(status_code=204)
 
 

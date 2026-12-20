@@ -4,18 +4,17 @@ import hashlib
 import json
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
 from sqlalchemy import (
     ColumnElement,
+    Date,
     Row,
     String,
-    and_,
     cast,
-    exists,
     func,
     literal_column,
     select,
@@ -30,14 +29,20 @@ from agentos_finops.adapters.tables import (
     repricing_changes,
     repricings,
     skipped_periods,
-    team_allocations,
+)
+from agentos_finops.application.attribution import (
+    UNATTRIBUTED_PERSON,
+    person_expression,
+    team_expression,
 )
 from agentos_finops.application.ingest import USAGE_CONSUMER
 from agentos_finops.domain.pricing import MISSING_TOKENS, TOKEN_CATEGORIES
 
-DIMENSIONS = ("team", "agent", "model", "provider", "source", "session", "date")
-UNASSIGNED_TEAM = "unassigned"
+DIMENSIONS = ("team", "person", "agent", "model", "provider", "source", "session", "date")
+SPLITS = ("team", "person", "agent", "model", "provider", "source")
+GRANULARITIES = ("day", "week", "month")
 UNATTRIBUTED_AGENT = "unattributed"
+OTHER_GROUP = "other"
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,6 +57,7 @@ class CostFilters:
     basis: str | None = None
     simulated: bool | None = None
     imported_by: str | None = None
+    person: str | None = None
 
     def conditions(self, tenant_id: UUID) -> list[ColumnElement[bool]]:
         conditions: list[ColumnElement[bool]] = [
@@ -62,14 +68,11 @@ class CostFilters:
         if self.agent_id is not None:
             conditions.append(cost_lines.c.agent_id == self.agent_id)
         if self.team is not None:
-            assigned = select(team_allocations.c.agent_id).where(
-                team_allocations.c.tenant_id == tenant_id,
-                team_allocations.c.agent_id == cost_lines.c.agent_id,
-            )
-            if self.team == UNASSIGNED_TEAM:
-                conditions.append(~exists(assigned))
-            else:
-                conditions.append(exists(assigned.where(team_allocations.c.team == self.team)))
+            conditions.append(team_expression() == self.team)
+        if self.person == UNATTRIBUTED_PERSON:
+            conditions.append(person_expression().is_(None))
+        elif self.person is not None:
+            conditions.append(person_expression() == self.person)
         if self.provider is not None:
             conditions.append(cost_lines.c.provider == self.provider)
         if self.model is not None:
@@ -112,11 +115,32 @@ class CostGroup:
     missing_token_records: int = 0
     costs: dict[str, CurrencyAmounts] = field(default_factory=dict)
     tokens: dict[str, int] = field(default_factory=lambda: dict.fromkeys(TOKEN_CATEGORIES, 0))
+    splits: dict[str, "CostGroup"] | None = None
+
+    def add(self, row: Row[Any]) -> None:
+        self.records += row.records
+        for category in TOKEN_CATEGORIES:
+            self.tokens[category] += int(row._mapping[category] or 0)
+        if row.basis == "unpriced":
+            if row.missing_tokens:
+                self.missing_token_records += row.records
+            else:
+                self.missing_rate_records += row.records
+            return
+        amounts = self.costs.setdefault(row.currency, CurrencyAmounts())
+        if row.basis == "estimated":
+            self.estimated_records += row.records
+            amounts.estimated += Decimal(row.amount)
+        else:
+            self.provider_reported_records += row.records
+            amounts.provider_reported += Decimal(row.amount)
 
 
 def _key_expression(dimension: str) -> ColumnElement[Any]:
     if dimension == "team":
-        return func.coalesce(team_allocations.c.team, literal_column(f"'{UNASSIGNED_TEAM}'"))
+        return team_expression()
+    if dimension == "person":
+        return func.coalesce(person_expression(), literal_column(f"'{UNATTRIBUTED_PERSON}'"))
     if dimension == "agent":
         return func.coalesce(
             cast(cost_lines.c.agent_id, String), literal_column(f"'{UNATTRIBUTED_AGENT}'")
@@ -137,59 +161,182 @@ def _key_expression(dimension: str) -> ColumnElement[Any]:
     raise ValueError(f"unknown dimension {dimension}")
 
 
+def _missing_tokens() -> ColumnElement[Any]:
+    return func.coalesce(cost_lines.c.unpriced_reason.startswith(MISSING_TOKENS), False).label(
+        "missing_tokens"
+    )
+
+
+def _totals() -> list[ColumnElement[Any]]:
+    return [
+        cost_lines.c.currency,
+        cost_lines.c.basis,
+        func.count().label("records"),
+        func.sum(cost_lines.c.amount).label("amount"),
+        *[func.sum(cost_lines.c[category]).label(category) for category in TOKEN_CATEGORIES],
+    ]
+
+
 async def aggregate(
-    conn: AsyncConnection, tenant_id: UUID, filters: CostFilters, dimension: str | None
+    conn: AsyncConnection,
+    tenant_id: UUID,
+    filters: CostFilters,
+    dimension: str | None,
+    split: str | None = None,
 ) -> list[CostGroup]:
-    """Exact sums of stored line amounts (never re-rounded), split by currency and basis."""
+    """Exact sums of stored line amounts (never re-rounded), split by currency and basis.
+    With `split`, each group also carries its sub-groups by that second dimension."""
     key = (_key_expression(dimension) if dimension else literal_column("'total'")).label("key")
-    missing_tokens = func.coalesce(
-        cost_lines.c.unpriced_reason.startswith(MISSING_TOKENS), False
-    ).label("missing_tokens")
+    sub_key = (_key_expression(split) if split else literal_column("''")).label("sub_key")
+    missing_tokens = _missing_tokens()
     group_by: list[Any] = [cost_lines.c.currency, cost_lines.c.basis, missing_tokens]
     if dimension:
         group_by.insert(0, key)
+    if split:
+        group_by.insert(0, sub_key)
     query = (
-        select(
-            key,
-            cost_lines.c.currency,
-            cost_lines.c.basis,
-            missing_tokens,
-            func.count().label("records"),
-            func.sum(cost_lines.c.amount).label("amount"),
-            *[func.sum(cost_lines.c[category]).label(category) for category in TOKEN_CATEGORIES],
-        )
-        .select_from(
-            cost_lines.outerjoin(
-                team_allocations,
-                and_(
-                    team_allocations.c.tenant_id == cost_lines.c.tenant_id,
-                    team_allocations.c.agent_id == cost_lines.c.agent_id,
-                ),
-            )
-        )
+        select(key, sub_key, missing_tokens, *_totals())
         .where(*filters.conditions(tenant_id))
         .group_by(*group_by)
     )
     groups: dict[str, CostGroup] = {}
     for row in await conn.execute(query):
         group = groups.setdefault(row.key, CostGroup(key=row.key))
-        group.records += row.records
-        for category in TOKEN_CATEGORIES:
-            group.tokens[category] += int(row._mapping[category] or 0)
-        if row.basis == "unpriced":
-            if row.missing_tokens:
-                group.missing_token_records += row.records
-            else:
-                group.missing_rate_records += row.records
-            continue
-        amounts = group.costs.setdefault(row.currency, CurrencyAmounts())
-        if row.basis == "estimated":
-            group.estimated_records += row.records
-            amounts.estimated += Decimal(row.amount)
-        else:
-            group.provider_reported_records += row.records
-            amounts.provider_reported += Decimal(row.amount)
+        group.add(row)
+        if split:
+            if group.splits is None:
+                group.splits = {}
+            group.splits.setdefault(row.sub_key, CostGroup(key=row.sub_key)).add(row)
     return sorted(groups.values(), key=lambda group: group.key)
+
+
+async def aggregate_tenants(
+    conn: AsyncConnection, from_at: datetime, until_at: datetime
+) -> list[CostGroup]:
+    """Platform operators only: per-tenant totals; keys are tenant ids."""
+    missing_tokens = _missing_tokens()
+    key = cast(cost_lines.c.tenant_id, String).label("key")
+    query = (
+        select(key, missing_tokens, *_totals())
+        .where(cost_lines.c.occurred_at >= from_at, cost_lines.c.occurred_at < until_at)
+        .group_by(key, cost_lines.c.currency, cost_lines.c.basis, missing_tokens)
+    )
+    groups: dict[str, CostGroup] = {}
+    for row in await conn.execute(query):
+        groups.setdefault(row.key, CostGroup(key=row.key)).add(row)
+    return sorted(groups.values(), key=lambda group: group.key)
+
+
+def period_start(moment: datetime, granularity: str) -> date:
+    """UTC bucket start: the day, the ISO week's Monday or the month's first day."""
+    day = moment.astimezone(UTC).date() if moment.tzinfo else moment.date()
+    if granularity == "week":
+        return day - timedelta(days=day.weekday())
+    if granularity == "month":
+        return day.replace(day=1)
+    return day
+
+
+def periods(from_at: datetime, until_at: datetime, granularity: str) -> list[date]:
+    last = until_at - timedelta(microseconds=1)
+    current, end = period_start(from_at, granularity), period_start(last, granularity)
+    result: list[date] = []
+    while current <= end:
+        result.append(current)
+        if granularity == "month":
+            current = date(current.year + current.month // 12, current.month % 12 + 1, 1)
+        else:
+            current += timedelta(days=7 if granularity == "week" else 1)
+    return result
+
+
+@dataclass(slots=True)
+class SeriesGroup:
+    key: str
+    records: int = 0
+    unpriced_records: int = 0
+    total: Decimal = Decimal(0)
+    points: dict[date, tuple[int, Decimal]] = field(default_factory=dict)
+
+    def add(self, period: date, records: int, amount: Decimal, unpriced: bool) -> None:
+        self.records += records
+        self.unpriced_records += records if unpriced else 0
+        self.total += amount
+        seen, spent = self.points.get(period, (0, Decimal(0)))
+        self.points[period] = (seen + records, spent + amount)
+
+
+@dataclass(frozen=True, slots=True)
+class Series:
+    currency: str | None
+    periods: list[date]
+    groups: list[SeriesGroup]
+    other: SeriesGroup | None
+    other_groups: int
+    other_currency_records: int
+
+
+async def series(
+    conn: AsyncConnection,
+    tenant_id: UUID,
+    filters: CostFilters,
+    granularity: str,
+    dimension: str | None,
+    top: int,
+) -> Series:
+    """Spend per UTC period, optionally one series per group of `dimension`. Amounts are in the
+    currency with the most priced records; the top groups by that spend get their own series
+    and the rest are folded into `other`."""
+    period = cast(
+        func.date_trunc(
+            literal_column(f"'{granularity}'"),
+            func.timezone(literal_column("'UTC'"), cost_lines.c.occurred_at),
+        ),
+        Date,
+    ).label("period")
+    key = (_key_expression(dimension) if dimension else literal_column("'total'")).label("key")
+    query = (
+        select(
+            key,
+            period,
+            cost_lines.c.currency,
+            func.count().label("records"),
+            func.sum(cost_lines.c.amount).label("amount"),
+        )
+        .where(*filters.conditions(tenant_id))
+        .group_by(*([key] if dimension else []), period, cost_lines.c.currency)
+    )
+    rows = (await conn.execute(query)).all()
+    by_currency: dict[str, int] = {}
+    for row in rows:
+        if row.currency is not None:
+            by_currency[row.currency] = by_currency.get(row.currency, 0) + row.records
+    currency = min(by_currency, key=lambda code: (-by_currency[code], code), default=None)
+    groups: dict[str, SeriesGroup] = {}
+    other_currency_records = 0
+    for row in rows:
+        group = groups.setdefault(row.key, SeriesGroup(key=row.key))
+        if row.currency is not None and row.currency != currency:
+            other_currency_records += row.records
+            group.add(row.period, row.records, Decimal(0), False)
+            continue
+        amount = Decimal(row.amount) if row.amount is not None else Decimal(0)
+        group.add(row.period, row.records, amount, row.currency is None)
+    ranked = sorted(groups.values(), key=lambda group: (-group.total, -group.records, group.key))
+    other: SeriesGroup | None = None
+    for group in ranked[top:]:
+        other = other or SeriesGroup(key=OTHER_GROUP)
+        for when, (records, amount) in group.points.items():
+            other.add(when, records, amount, False)
+        other.unpriced_records += group.unpriced_records
+    return Series(
+        currency=currency,
+        periods=periods(filters.from_at, filters.until_at, granularity),
+        groups=ranked[:top],
+        other=other,
+        other_groups=max(len(ranked) - top, 0),
+        other_currency_records=other_currency_records,
+    )
 
 
 async def summarize(conn: AsyncConnection, tenant_id: UUID, filters: CostFilters) -> CostGroup:
