@@ -18,6 +18,10 @@ test.describe("theme screenshots", () => {
       await expect(page.getByRole("link", { name: "Invoice Triage" }).first()).toBeVisible();
       await expect(page.getByRole("heading", { name: "Discovered agents" })).toBeVisible();
       await expect(page.getByRole("tab", { name: "My agents" })).toBeVisible();
+      for (const name of ["Anthropic", "OpenAI", "Parser"]) {
+        const mark = page.getByRole("img", { name, exact: true }).first();
+        await expect(mark).not.toHaveJSProperty("naturalWidth", 0);
+      }
       await page.screenshot({ path: shot("registry") });
 
       await page.goto("/studio");

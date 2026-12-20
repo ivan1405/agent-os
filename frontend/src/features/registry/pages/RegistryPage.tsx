@@ -7,6 +7,7 @@ import { CostValue } from "@/components/domain/Cost";
 import { ProviderIcon } from "@/components/domain/ProviderIcon";
 import { Person } from "@/components/ui/Avatar";
 import { Button, ButtonLink } from "@/components/ui/Button";
+import { cn } from "@/components/ui/cn";
 import { FilterSelect, SearchInput } from "@/components/ui/Form";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Pagination } from "@/components/ui/Pagination";
@@ -23,7 +24,7 @@ import { useCan } from "@/lib/capabilities/CapabilitiesProvider";
 import { formatCount } from "@/lib/format";
 import { useCursor, useSearchState } from "@/lib/hooks/useSearchState";
 import { useSearchText } from "@/lib/hooks/useSearchText";
-import { providerForRegistry } from "@/lib/providers";
+import { providerForAgent } from "@/lib/providers";
 import { useTheme } from "@/styles/ThemeProvider";
 import {
   LIFECYCLE_LABEL,
@@ -270,9 +271,7 @@ function AgentTable({ agents, costs }: { agents: Agent[]; costs: Costs }) {
           <TR key={a.id}>
             <TD className="max-w-[340px]">
               <div className="flex items-center gap-1.5">
-                {a.provider ? (
-                  <ProviderIcon provider={providerForRegistry(a.provider)} className="shrink-0" />
-                ) : null}
+                <AgentProviderIcon agent={a} />
                 <Link to={`/registry/${a.id}`} className="font-semibold text-fg hover:underline">
                   {a.name}
                 </Link>
@@ -315,12 +314,7 @@ function AgentCards({ agents, costs }: { agents: Agent[]; costs: Costs }) {
           className="flex min-w-0 flex-col gap-3 rounded-lg border border-line bg-surface p-4"
         >
           <div className="flex items-start gap-2">
-            {a.provider ? (
-              <ProviderIcon
-                provider={providerForRegistry(a.provider)}
-                className="mt-0.5 shrink-0"
-              />
-            ) : null}
+            <AgentProviderIcon agent={a} className="mt-0.5" />
             <Link
               to={`/registry/${a.id}`}
               className="min-w-0 flex-1 font-semibold text-fg hover:underline"
@@ -361,4 +355,11 @@ function AgentCards({ agents, costs }: { agents: Agent[]; costs: Costs }) {
       ))}
     </ul>
   );
+}
+
+function AgentProviderIcon({ agent, className }: { agent: Agent; className?: string }) {
+  const provider = providerForAgent(agent.kind, agent.provider);
+  return provider ? (
+    <ProviderIcon provider={provider} className={cn("shrink-0", className)} />
+  ) : null;
 }

@@ -1,12 +1,14 @@
 import type { ToolKind } from "@/features/ingestion/api";
+import type { AgentKind } from "@/features/registry/api";
 
-export type ProviderKey = "anthropic" | "openai" | "microsoft" | "google" | "generic";
+export type ProviderKey = "anthropic" | "openai" | "microsoft" | "google" | "parser" | "generic";
 
 export const PROVIDER_LABEL: Record<ProviderKey, string> = {
   anthropic: "Anthropic",
   openai: "OpenAI",
   microsoft: "Microsoft",
   google: "Google",
+  parser: "Parser",
   generic: "Unknown provider",
 };
 
@@ -22,6 +24,8 @@ export function providerForTool(tool: ToolKind): ProviderKey {
 
 export function providerForSource(source: string): ProviderKey {
   switch (source) {
+    case "native":
+      return "parser";
     case "claude_code":
     case "codex":
     case "copilot":
@@ -33,6 +37,9 @@ export function providerForSource(source: string): ProviderKey {
 
 export function providerForRegistry(provider: string | null | undefined): ProviderKey {
   switch (provider?.trim().toLowerCase()) {
+    case "parser":
+    case "agent os":
+      return "parser";
     case "anthropic":
     case "claude":
     case "claude code":
@@ -53,6 +60,11 @@ export function providerForRegistry(provider: string | null | undefined): Provid
     default:
       return "generic";
   }
+}
+
+export function providerForAgent(kind: AgentKind, provider: string | null): ProviderKey | null {
+  if (kind === "native") return "parser";
+  return provider ? providerForRegistry(provider) : null;
 }
 
 export function providerForModel(model: string | null | undefined): ProviderKey {

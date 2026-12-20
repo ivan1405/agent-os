@@ -12,7 +12,9 @@ describe("Registry", () => {
     await findPage("Registry");
     const table = await screen.findByRole("region", { name: "Agents" });
     expect(within(table).getAllByRole("row").length).toBeGreaterThan(5);
-    expect(within(table).getByText("Invoice Triage")).toBeInTheDocument();
+    const invoice = within(table).getByRole("row", { name: /Invoice Triage/ });
+    expect(within(invoice).getByText("Invoice Triage")).toBeInTheDocument();
+    expect(within(invoice).getByRole("img", { name: "Parser" })).toBeInTheDocument();
   });
 
   it("shows an empty state when filters match nothing", async () => {
@@ -90,6 +92,7 @@ describe("Registry", () => {
     await findPage("Registry");
     await user.click(await screen.findByRole("link", { name: "Invoice Triage" }));
     await findPage("Invoice Triage");
+    expect(screen.getByRole("img", { name: "Parser" })).toBeInTheDocument();
     expect(await screen.findByRole("region", { name: "Evaluation runs" })).toBeInTheDocument();
   });
 

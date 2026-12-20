@@ -26,9 +26,12 @@ describe("Usage & cost", () => {
     const source = screen.getByRole("combobox", { name: /^Source/ });
     await user.selectOptions(source, "claude_code");
     expect(source).toHaveDisplayValue("Claude Code");
-    expect(source.parentElement?.querySelector('svg[viewBox="0 0 24 24"]')).toBeInTheDocument();
+    expect(source.parentElement?.querySelector("img")).toHaveAttribute(
+      "src",
+      expect.stringContaining("claude-mark"),
+    );
     const table = await screen.findByRole("region", { name: "Cost by Source" });
     const claude = await within(table).findByRole("button", { name: "Claude Code" });
-    expect(claude.querySelector("svg")).toHaveAttribute("aria-hidden", "true");
+    expect(claude.querySelector("img")).toHaveAttribute("alt", "");
   });
 });

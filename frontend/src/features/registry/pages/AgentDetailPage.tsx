@@ -68,7 +68,12 @@ function AgentDetailView({ agent }: { agent: Agent }) {
     <>
       <PageHeader
         title={agent.name}
-        meta={<AgentStatusPill lifecycle={agent.lifecycle} />}
+        meta={
+          <>
+            {agent.kind === "native" ? <ProviderIcon provider="parser" /> : null}
+            <AgentStatusPill lifecycle={agent.lifecycle} />
+          </>
+        }
         description={agent.description}
         actions={
           draft.data ? (
