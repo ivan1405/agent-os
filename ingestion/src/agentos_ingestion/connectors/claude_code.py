@@ -11,6 +11,7 @@ from typing import Any
 from agentos_ingestion.application.ports import LineContext
 from agentos_ingestion.connectors.base import JsonlConnector
 from agentos_ingestion.domain.diagnostics import QuarantineError
+from agentos_ingestion.domain.project_meta import derive_project_metadata
 from agentos_ingestion.domain.records import (
     LineResult,
     MessageRecord,
@@ -76,9 +77,10 @@ class ClaudeCodeConnector(JsonlConnector):
             name = tool_name(tool_uses[0].get("name")) if tool_uses else None
 
         project = ctx.relative.parts[0] if len(ctx.relative.parts) > 1 else None
+        meta = derive_project_metadata(cwd=obj.get("cwd"), branch=obj.get("gitBranch"))
         result = LineResult(
             records=[MessageRecord(record_key, session_id, role, occurred_at, name, model)],
-            session=SessionContext(session_id, project, occurred_at),
+            session=SessionContext(session_id, project, occurred_at, meta),
         )
         usage = message.get("usage")
         # Claude Code writes locally generated error replies with a placeholder model and zero

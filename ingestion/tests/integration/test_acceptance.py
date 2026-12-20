@@ -320,10 +320,14 @@ async def test_claude_and_codex_acceptance(
     for text_blob in (stored, logs):
         for sentinel in (*SENTINELS, str(tmp_path)):
             assert sentinel not in text_blob
-    # Claude projects come from directory names and Codex projects from cwd, so they differ.
+    # Both Claude and Codex ran in a directory named "ledger"; derived name is shown without raw path.
     labels = sorted({e["data"].get("project_label", "") for e in by_type["session.imported"]})
-    assert [label.split(" ")[0] for label in labels] == ["project", "project"]
-    assert len(labels) == 2
+    assert labels == ["ledger"]
+    # parser_state must never persist raw cwd paths under "project".
+    assert (
+        await scalar(engine, "SELECT count(*) FROM source_files WHERE parser_state ? 'project'")
+        == 0
+    )
     await engine.dispose()
 
 

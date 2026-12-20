@@ -177,6 +177,33 @@ def test_unusable_usage_is_quarantined(row: dict[str, Any], code: str) -> None:
     assert caught.value.code == code
 
 
+def test_session_start_extracts_metadata_and_checkpoint_omits_raw_cwd() -> None:
+    state: dict[str, Any] = {}
+    result = connector.normalize(
+        _row(
+            "session.start",
+            {
+                "sessionId": "cop-meta",
+                "context": {
+                    "cwd": "/Users/alice/repos/agent-os",
+                    "repository": "ivan1405/agent-os",
+                    "branch": "feat/projects",
+                },
+            },
+        ),
+        state,
+        CTX,
+    )
+    assert result.session is not None
+    assert result.session.project_meta is not None
+    assert result.session.project_meta.display_name == "agent-os"
+    assert result.session.project_meta.repository == "ivan1405/agent-os"
+    assert result.session.project_meta.branch == "feat/projects"
+    checkpoint = connector.checkpoint(state)
+    assert "project" not in checkpoint
+    assert "/Users/alice" not in repr(checkpoint)
+
+
 def test_flat_session_files_fall_back_to_the_file_name_and_unknown_rows_are_skipped() -> None:
     flat = LineContext(PurePosixPath(f"{SESSION}.jsonl"), "fil_2", "f" * 16)
     reply = connector.normalize(_row("assistant.message", {"content": "x"}, id="e1"), {}, flat)

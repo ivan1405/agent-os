@@ -362,6 +362,9 @@ paths:
         - name: mapped
           in: query
           schema: {type: boolean}
+        - name: project_key
+          in: query
+          schema: {$ref: "#/components/schemas/ProjectKey"}
         - name: imported_by
           in: query
           description: "`me`: only sessions imported from the caller's own machine folders and sources (`Session.imported_by` is the caller's user id). Still limited to the active tenant."
@@ -417,6 +420,27 @@ paths:
         "401": {$ref: "#/components/responses/Error"}
         "403": {$ref: "#/components/responses/Error"}
         "503": {$ref: "#/components/responses/Error"}
+  /api/v1/ingestion/projects/{project_key}:
+    parameters:
+      - name: project_key
+        in: path
+        required: true
+        schema: {$ref: "#/components/schemas/ProjectKey"}
+    get:
+      tags: [mappings]
+      operationId: getProject
+      summary: One project with its derived repository metadata and activity summary
+      description: Action `ingestion.sessions.read`.
+      responses:
+        "200":
+          description: Project details and aggregates.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ProjectDetail"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
   /api/v1/ingestion/tools:
     get:
       tags: [sessions]
@@ -448,9 +472,10 @@ paths:
       summary: Map a project to a registry agent and set its display alias
       description: |
         A project mapping overrides the source mapping. `agent_id: null` removes
-        the mapping; the sessions stay visible as unmapped. Usage already
-        published moves with its sessions (`usage.attributed.v1`). Action
-        `ingestion.mappings.manage`.
+        the mapping; the sessions stay visible as unmapped. Omitted fields are
+        preserved (updating `agent_id` does not clear `alias`, and updating
+        `alias` does not change `agent_id`). Usage already published moves with
+        its sessions (`usage.attributed.v1`). Action `ingestion.mappings.manage`.
       requestBody:
         required: true
         content:
@@ -458,7 +483,7 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              required: [agent_id]
+              minProperties: 1
               properties:
                 agent_id: {type: [string, "null"], format: uuid}
                 alias: {type: [string, "null"], pattern: "^[A-Za-z0-9][A-Za-z0-9 ._-]{0,59}$"}
@@ -835,14 +860,40 @@ components:
     Project:
       type: object
       additionalProperties: false
-      required: [project_key, kind, label, alias, agent_id, session_count]
+      required: [project_key, kind, label, alias, repository, remote_host, branch, agent_id, session_count]
       properties:
         project_key: {$ref: "#/components/schemas/ProjectKey"}
         kind: {$ref: "#/components/schemas/ToolKind"}
-        label: {type: string, description: Redacted default label.}
+        label: {type: string, description: "Derived display name (repository or folder basename) or redacted fallback; never a raw path."}
         alias: {type: [string, "null"]}
+        repository: {type: [string, "null"], description: "Git repository (for example owner/repo) when reported by the tool."}
+        remote_host: {type: [string, "null"], description: "Git remote host (for example github.com) when reported."}
+        branch: {type: [string, "null"], description: "Most recently observed git branch for the project."}
         agent_id: {type: [string, "null"], format: uuid}
         session_count: {type: integer, minimum: 0}
+    ProjectDetail:
+      type: object
+      additionalProperties: false
+      required: [project_key, kind, label, alias, repository, remote_host, branch, agent_id, session_count, message_count, tool_call_count, usage_record_count, tool_names, models, tokens, first_seen_at, last_seen_at, session_ids]
+      properties:
+        project_key: {$ref: "#/components/schemas/ProjectKey"}
+        kind: {$ref: "#/components/schemas/ToolKind"}
+        label: {type: string, description: "Derived display name (repository or folder basename) or redacted fallback; never a raw path."}
+        alias: {type: [string, "null"]}
+        repository: {type: [string, "null"], description: "Git repository (for example owner/repo) when reported by the tool."}
+        remote_host: {type: [string, "null"], description: "Git remote host (for example github.com) when reported."}
+        branch: {type: [string, "null"], description: "Most recently observed git branch for the project."}
+        agent_id: {type: [string, "null"], format: uuid}
+        session_count: {type: integer, minimum: 0}
+        message_count: {type: integer, minimum: 0}
+        tool_call_count: {type: integer, minimum: 0}
+        usage_record_count: {type: integer, minimum: 0}
+        tool_names: {type: array, items: {type: string}}
+        models: {type: array, items: {type: string}}
+        tokens: {$ref: "#/components/schemas/Tokens"}
+        first_seen_at: {type: [string, "null"], format: date-time}
+        last_seen_at: {type: [string, "null"], format: date-time}
+        session_ids: {type: array, items: {type: string}, description: "Tool session identifiers belonging to this project."}
     Tool:
       type: object
       additionalProperties: false

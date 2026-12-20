@@ -127,3 +127,19 @@ def test_only_jsonl_files_match() -> None:
     assert connector.matches(PurePosixPath("p/s.jsonl")) is True
     assert connector.matches(PurePosixPath("p/s.jsonl.1")) is False
     assert connector.matches(PurePosixPath("p/s.json")) is False
+
+
+def test_derives_project_name_and_branch_from_cwd_and_git_branch() -> None:
+    row = {
+        **_assistant([], None),
+        "cwd": "/Users/alice/repos/agent-os",
+        "gitBranch": "feat/projects",
+    }
+    state: dict[str, Any] = {}
+    result = connector.normalize(row, state, CTX)
+    assert result.session is not None
+    assert result.session.project_meta is not None
+    assert result.session.project_meta.display_name == "agent-os"
+    assert result.session.project_meta.branch == "feat/projects"
+    assert "/Users/alice" not in repr(result.session.project_meta)
+    assert connector.checkpoint(state) == {}

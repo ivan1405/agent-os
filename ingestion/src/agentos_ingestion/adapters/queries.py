@@ -26,7 +26,7 @@ from agentos_ingestion.adapters.tables import (
     usage_records,
 )
 from agentos_ingestion.config import MODULE_ID, RootConfig
-from agentos_ingestion.domain import identity
+from agentos_ingestion.domain import project_meta
 from agentos_ingestion.domain.diagnostics import DETAILS, ERRORS
 from agentos_ingestion.domain.tokens import CATEGORIES
 
@@ -556,9 +556,12 @@ async def _session_tokens(
 def _label(key: str | None, project: Row[Any] | None) -> str | None:
     if key is None:
         return None
-    if project is not None and project.alias:
-        return str(project.alias)
-    return identity.default_project_label(key)
+    return project_meta.effective_label(
+        key,
+        alias=project.alias if project is not None else None,
+        repository=project.repository if project is not None else None,
+        display_name=project.display_name if project is not None else None,
+    )
 
 
 async def session_views(
@@ -644,6 +647,7 @@ async def list_sessions(
     source_id: UUID | None,
     agent_id: UUID | None,
     mapped: bool | None,
+    project_key: str | None = None,
     imported_by: str | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
     s = sessions.c
@@ -651,6 +655,8 @@ async def list_sessions(
     query = select(sessions).where(s.tenant_id == tenant_id, s.revision > 0)
     if kind:
         query = query.where(s.kind == kind)
+    if project_key:
+        query = query.where(s.project_key == project_key)
     if imported_by is not None:
         query = query.where(
             exists().where(
@@ -700,10 +706,88 @@ def _project_view(row: Row[Any], count: int) -> dict[str, Any]:
     return {
         "project_key": row.project_key,
         "kind": row.kind,
-        "label": identity.default_project_label(row.project_key),
+        "label": project_meta.default_label(
+            row.project_key, repository=row.repository, display_name=row.display_name
+        ),
         "alias": row.alias,
+        "repository": row.repository,
+        "remote_host": row.remote_host,
+        "branch": row.branch,
         "agent_id": str(row.agent_id) if row.agent_id else None,
         "session_count": count,
+    }
+
+
+async def get_project(conn: AsyncConnection, tenant_id: UUID, key: str) -> dict[str, Any] | None:
+    row = (
+        await conn.execute(
+            select(projects).where(projects.c.tenant_id == tenant_id, projects.c.project_key == key)
+        )
+    ).first()
+    if row is None:
+        return None
+    s = sessions.c
+    stats = (
+        await conn.execute(
+            select(
+                func.count().label("session_count"),
+                func.coalesce(func.sum(s.message_count), 0).label("message_count"),
+                func.coalesce(func.sum(s.tool_call_count), 0).label("tool_call_count"),
+                func.coalesce(func.sum(s.usage_record_count), 0).label("usage_record_count"),
+                func.min(s.started_at).label("first_seen_at"),
+                func.max(func.coalesce(s.ended_at, s.started_at)).label("last_seen_at"),
+            ).where(s.tenant_id == tenant_id, s.project_key == key, s.revision > 0)
+        )
+    ).one()
+    model_col = func.jsonb_array_elements_text(s.models).label("model")
+    models = sorted(
+        (
+            await conn.execute(
+                select(model_col)
+                .where(s.tenant_id == tenant_id, s.project_key == key, s.revision > 0)
+                .distinct()
+            )
+        ).scalars()
+    )
+    tool_col = func.jsonb_array_elements_text(s.tool_names).label("tool")
+    tool_names = sorted(
+        (
+            await conn.execute(
+                select(tool_col)
+                .where(s.tenant_id == tenant_id, s.project_key == key, s.revision > 0)
+                .distinct()
+            )
+        ).scalars()
+    )
+    session_ids = list(
+        (
+            await conn.execute(
+                select(s.session_id)
+                .where(s.tenant_id == tenant_id, s.project_key == key, s.revision > 0)
+                .order_by(func.coalesce(s.started_at, s.created_at).desc(), s.id.desc())
+            )
+        ).scalars()
+    )
+    u = usage_records.c
+    token_row = (
+        await conn.execute(
+            select(*(func.sum(u[name]).label(name) for name in CATEGORIES)).where(
+                u.tenant_id == tenant_id, u.project_key == key
+            )
+        )
+    ).first()
+    tokens = _token_sums(token_row._mapping) if token_row is not None else dict(_NO_TOKENS)
+    return {
+        **_project_view(row, int(stats.session_count)),
+        "message_count": int(stats.message_count),
+        "tool_call_count": int(stats.tool_call_count),
+        "usage_record_count": int(stats.usage_record_count),
+        "tool_names": tool_names,
+        "models": models,
+        "tokens": tokens,
+        "first_seen_at": _iso(stats.first_seen_at),
+        "last_seen_at": _iso(stats.last_seen_at),
+        "session_ids": session_ids,
     }
 
 
@@ -812,15 +896,19 @@ async def map_project(
     tenant_id: UUID,
     key: str,
     *,
-    agent_id: UUID | None,
-    alias: str | None,
+    changes: dict[str, Any],
     updated_by: str,
 ) -> dict[str, Any] | None:
+    values: dict[str, Any] = {"updated_by": updated_by, "updated_at": func.now()}
+    if "agent_id" in changes:
+        values["agent_id"] = changes["agent_id"]
+    if "alias" in changes:
+        values["alias"] = changes["alias"]
     row = (
         await conn.execute(
             update(projects)
             .where(projects.c.tenant_id == tenant_id, projects.c.project_key == key)
-            .values(agent_id=agent_id, alias=alias, updated_by=updated_by, updated_at=func.now())
+            .values(**values)
             .returning(projects)
         )
     ).first()

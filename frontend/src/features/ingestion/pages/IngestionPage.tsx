@@ -667,7 +667,20 @@ function ProjectsPanel({ names }: { names: Names }) {
               <tbody>
                 {data.items.map((p) => (
                   <TR key={p.project_key}>
-                    <TD className="code text-xs">{p.alias ?? p.label}</TD>
+                    <TD>
+                      <Link
+                        to={`/ingestion/projects/${encodeURIComponent(p.project_key)}`}
+                        className="font-medium hover:underline"
+                      >
+                        {p.alias ?? p.label}
+                      </Link>
+                      {(p.branch || (p.alias && p.label)) && (
+                        <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-muted">
+                          {p.alias && <span className="code">{p.label}</span>}
+                          {p.branch && <span className="code">{p.branch}</span>}
+                        </div>
+                      )}
+                    </TD>
                     <TD>
                       <span className="inline-flex items-center gap-1.5">
                         <ProviderIcon provider={providerForTool(p.kind)} className="shrink-0" />

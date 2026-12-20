@@ -741,3 +741,80 @@ async def test_sessions_and_usage_name_who_they_were_imported_for(api: Api) -> N
     assert invalid.status_code == 422
     usage = (await api.client.get("/api/v1/ingestion/usage", headers=api.viewer())).json()
     assert {item["source"]["imported_by"] for item in usage["items"]} == {ADA}
+
+
+async def test_project_detail_session_filter_and_partial_mapping_preserves_alias(api: Api) -> None:
+    claude = await api.source("fixtures-claude-code", "claude_code")
+    await api.imported(claude["id"])
+    projects = (await api.client.get("/api/v1/ingestion/projects", headers=api.viewer())).json()[
+        "items"
+    ]
+    ledger = next(p for p in projects if p["label"] == "ledger")
+    key = ledger["project_key"]
+    assert ledger["branch"] == "main"
+
+    # Detail endpoint returns derived metadata, aggregates, models, tools, tokens, and session_ids.
+    detail = await api.client.get(f"/api/v1/ingestion/projects/{key}", headers=api.viewer())
+    assert detail.status_code == 200, detail.text
+    body = detail.json()
+    assert (body["label"], body["branch"], body["session_count"]) == ("ledger", "main", 1)
+    assert body["first_seen_at"] is not None
+    assert body["last_seen_at"] is not None
+    assert len(body["session_ids"]) == 1
+    assert body["tokens"]["output"] is not None
+
+    # Tenant isolation: another tenant gets 404.
+    assert (
+        await api.client.get(f"/api/v1/ingestion/projects/{key}", headers=api.other())
+    ).status_code == 404
+
+    # Sessions filter by project_key returns only sessions for this project.
+    filtered = (
+        await api.client.get(
+            "/api/v1/ingestion/sessions", params={"project_key": key}, headers=api.viewer()
+        )
+    ).json()["items"]
+    assert [s["project_key"] for s in filtered] == [key]
+
+    # Empty body is rejected.
+    assert (
+        await api.client.put(
+            f"/api/v1/ingestion/projects/{key}/mapping", json={}, headers=api.admin()
+        )
+    ).status_code == 422
+
+    # Set alias only -> agent_id remains None.
+    aliased = await api.client.put(
+        f"/api/v1/ingestion/projects/{key}/mapping",
+        json={"alias": "Ledger service"},
+        headers=api.admin(),
+    )
+    assert (aliased.status_code, aliased.json()["alias"], aliased.json()["agent_id"]) == (
+        200,
+        "Ledger service",
+        None,
+    )
+
+    # Update agent_id only -> alias MUST be preserved (not cleared!).
+    mapped = await api.client.put(
+        f"/api/v1/ingestion/projects/{key}/mapping",
+        json={"agent_id": AGENT},
+        headers=api.admin(),
+    )
+    assert (mapped.status_code, mapped.json()["agent_id"], mapped.json()["alias"]) == (
+        200,
+        AGENT,
+        "Ledger service",
+    )
+
+    # Clear alias explicitly -> agent_id MUST be preserved.
+    cleared = await api.client.put(
+        f"/api/v1/ingestion/projects/{key}/mapping",
+        json={"alias": None},
+        headers=api.admin(),
+    )
+    assert (cleared.status_code, cleared.json()["agent_id"], cleared.json()["alias"]) == (
+        200,
+        AGENT,
+        None,
+    )

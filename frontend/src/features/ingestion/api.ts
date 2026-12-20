@@ -26,6 +26,7 @@ export type Counts = S["Counts"];
 export type QuarantineEntry = S["QuarantineEntry"];
 export type IngestedSession = S["Session"];
 export type Project = S["Project"];
+export type ProjectDetail = S["ProjectDetail"];
 export type Root = S["Root"];
 export type ToolKind = S["ToolKind"];
 export type DiscoveredTool = S["Tool"];
@@ -187,13 +188,14 @@ export function useQuarantine(sourceId: string, enabled: boolean) {
 }
 
 export function useIngestedSessions(
-  filters: { kind: string; mapped: string; owner?: string },
+  filters: { kind: string; mapped: string; owner?: string; projectKey?: string },
   cursor: string | null,
 ) {
   const key = useTenantKey();
   const query = {
     kind: filters.kind || null,
     mapped: filters.mapped === "" ? null : filters.mapped === "yes",
+    project_key: filters.projectKey || null,
     imported_by: filters.owner === "mine" ? "me" : null,
     cursor,
     limit: 10,
@@ -225,15 +227,39 @@ export function useProjects(cursor: string | null) {
   });
 }
 
+export function useProject(projectKey: string) {
+  const key = useTenantKey();
+  return useQuery({
+    queryKey: key("ingestion", "project", projectKey),
+    queryFn: ({ signal }) =>
+      api<ProjectDetail>(`/api/v1/ingestion/projects/${encodeURIComponent(projectKey)}`, {
+        signal,
+      }),
+    enabled: Boolean(projectKey),
+  });
+}
+
 export function useSetProjectMapping() {
   const key = useTenantKey();
   const client = useQueryClient();
   return useMutation({
-    mutationFn: ({ projectKey, agentId }: { projectKey: string; agentId: string | null }) =>
-      api<Project>(`/api/v1/ingestion/projects/${encodeURIComponent(projectKey)}/mapping`, {
+    mutationFn: ({
+      projectKey,
+      agentId,
+      alias,
+    }: {
+      projectKey: string;
+      agentId?: string | null;
+      alias?: string | null;
+    }) => {
+      const body: Record<string, string | null> = {};
+      if (agentId !== undefined) body.agent_id = agentId;
+      if (alias !== undefined) body.alias = alias;
+      return api<Project>(`/api/v1/ingestion/projects/${encodeURIComponent(projectKey)}/mapping`, {
         method: "PUT",
-        body: { agent_id: agentId },
-      }),
+        body,
+      });
+    },
     onSuccess: () => client.invalidateQueries({ queryKey: key("ingestion") }),
   });
 }

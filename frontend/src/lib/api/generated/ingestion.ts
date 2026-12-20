@@ -110,6 +110,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/ingestion/projects/{project_key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_key: components["schemas"]["ProjectKey"];
+            };
+            cookie?: never;
+        };
+        /**
+         * One project with its derived repository metadata and activity summary
+         * @description Action `ingestion.sessions.read`.
+         */
+        get: operations["getProject"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/ingestion/projects/{project_key}/mapping": {
         parameters: {
             query?: never;
@@ -123,9 +145,10 @@ export interface paths {
         /**
          * Map a project to a registry agent and set its display alias
          * @description A project mapping overrides the source mapping. `agent_id: null` removes
-         *     the mapping; the sessions stay visible as unmapped. Usage already
-         *     published moves with its sessions (`usage.attributed.v1`). Action
-         *     `ingestion.mappings.manage`.
+         *     the mapping; the sessions stay visible as unmapped. Omitted fields are
+         *     preserved (updating `agent_id` does not clear `alias`, and updating
+         *     `alias` does not change `agent_id`). Usage already published moves with
+         *     its sessions (`usage.attributed.v1`). Action `ingestion.mappings.manage`.
          */
         put: operations["mapProject"];
         post?: never;
@@ -581,11 +604,45 @@ export interface components {
             /** Format: uuid */
             agent_id: string | null;
             alias: string | null;
+            /** @description Most recently observed git branch for the project. */
+            branch: string | null;
             kind: components["schemas"]["ToolKind"];
-            /** @description Redacted default label. */
+            /** @description Derived display name (repository or folder basename) or redacted fallback; never a raw path. */
             label: string;
             project_key: components["schemas"]["ProjectKey"];
+            /** @description Git remote host (for example github.com) when reported. */
+            remote_host: string | null;
+            /** @description Git repository (for example owner/repo) when reported by the tool. */
+            repository: string | null;
             session_count: number;
+        };
+        ProjectDetail: {
+            /** Format: uuid */
+            agent_id: string | null;
+            alias: string | null;
+            /** @description Most recently observed git branch for the project. */
+            branch: string | null;
+            /** Format: date-time */
+            first_seen_at: string | null;
+            kind: components["schemas"]["ToolKind"];
+            /** @description Derived display name (repository or folder basename) or redacted fallback; never a raw path. */
+            label: string;
+            /** Format: date-time */
+            last_seen_at: string | null;
+            message_count: number;
+            models: string[];
+            project_key: components["schemas"]["ProjectKey"];
+            /** @description Git remote host (for example github.com) when reported. */
+            remote_host: string | null;
+            /** @description Git repository (for example owner/repo) when reported by the tool. */
+            repository: string | null;
+            session_count: number;
+            /** @description Tool session identifiers belonging to this project. */
+            session_ids: string[];
+            tokens: components["schemas"]["Tokens"];
+            tool_call_count: number;
+            tool_names: string[];
+            usage_record_count: number;
         };
         /** @description Opaque, tenant-scoped project identifier (never derived reversibly from a path). */
         ProjectKey: string;
@@ -1024,6 +1081,32 @@ export interface operations {
             503: components["responses"]["Error"];
         };
     };
+    getProject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_key: components["schemas"]["ProjectKey"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Project details and aggregates. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectDetail"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
     mapProject: {
         parameters: {
             query?: never;
@@ -1037,7 +1120,7 @@ export interface operations {
             content: {
                 "application/json": {
                     /** Format: uuid */
-                    agent_id: string | null;
+                    agent_id?: string | null;
                     alias?: string | null;
                 };
             };
@@ -1095,6 +1178,7 @@ export interface operations {
                 kind?: components["schemas"]["ToolKind"];
                 limit?: components["parameters"]["Limit"];
                 mapped?: boolean;
+                project_key?: components["schemas"]["ProjectKey"];
                 source_id?: string;
             };
             header?: never;
