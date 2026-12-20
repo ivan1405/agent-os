@@ -406,6 +406,8 @@ class RegistryService:
     ) -> list[SimilarAgent[AgentView]]:
         async with self._uow() as repo:
             agent, _ = await self._authorize(repo, actor, agent_id, AccessAction.VIEW, lock=False)
+            if agent.kind is AgentKind.ASSISTANT:
+                return []
             return await self._find_visible_similar(
                 repo,
                 actor,
@@ -442,7 +444,13 @@ class RegistryService:
     async def register_agent(
         self, actor: Actor, data: dict[str, Any], key: str | None
     ) -> tuple[AgentView, bool]:
-        request_hash = _request_hash({"user": str(actor.user_id), "body": data})
+        # Preserve retries of registrations started by the earlier local-import UI.
+        hash_data = (
+            {**data, "kind": "external"}
+            if data["kind"] == "assistant" and key and key.startswith("discovered:")
+            else data
+        )
+        request_hash = _request_hash({"user": str(actor.user_id), "body": hash_data})
         scope = "agents.register"
         async with self._uow() as repo:
             replay = await self._replay(repo, actor.tenant_id, scope, key, request_hash)

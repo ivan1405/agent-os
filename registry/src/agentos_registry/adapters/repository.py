@@ -213,6 +213,8 @@ class SqlRepository(Repository):
             )
         if filters.kind:
             conditions.append(agents.c.kind == filters.kind.value)
+        else:
+            conditions.append(agents.c.kind != AgentKind.ASSISTANT.value)
         if filters.team:
             conditions.append(func.lower(agents.c.team) == filters.team.lower())
         if filters.tag:
@@ -244,6 +246,7 @@ class SqlRepository(Repository):
             agents.c.tenant_id == actor.tenant_id,
             visible_to(actor),
             agents.c.lifecycle != Lifecycle.RETIRED.value,
+            agents.c.kind != AgentKind.ASSISTANT.value,
         )
         return [_agent(row) for row in await self._conn.execute(query)]
 

@@ -305,6 +305,7 @@ export function categoryFor(team: string | null): M["Category"] {
 }
 
 export function agentSummaryOf(a: Agent): M["AgentSummary"] {
+  if (a.kind === "assistant") throw new Error("AI assistants do not have Marketplace summaries.");
   return {
     id: a.id,
     name: a.name,

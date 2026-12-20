@@ -157,6 +157,7 @@ class SqlRepository(Repository):
         name_key = func.lower(agents.c.name)
         conditions: list[ColumnElement[bool]] = [
             agents.c.tenant_id == actor.tenant_id,
+            agents.c.kind != "assistant",
             viewable_by(actor),
         ]
         if q:
@@ -216,6 +217,7 @@ class SqlRepository(Repository):
             listings.c.tenant_id == actor.tenant_id,
             listings.c.status == ListingStatus.PUBLISHED.value,
             agents.c.lifecycle.in_(sorted(LAUNCHABLE)),
+            agents.c.kind != "assistant",
             viewable_by(actor),
             _offered_version_published(),
         ]

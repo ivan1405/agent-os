@@ -109,6 +109,28 @@ async def test_team_spend_splits_by_the_people_behind_it(
 
 
 @pytest.mark.usefixtures("spend")
+async def test_assistants_keep_historical_usage_with_team_person_and_tool(
+    api: httpx.AsyncClient, headers: Callable[..., dict[str, str]]
+) -> None:
+    body = await get_json(
+        api,
+        "/breakdown",
+        headers(),
+        **DECEMBER,
+        dimension="team",
+        split="source",
+        assistants_only="true",
+    )
+    assert {
+        item["key"]: {sub["key"]: _usd(sub) for sub in item["splits"]} for item in body["items"]
+    } == {"growth": {"claude_code": "0.004"}, "unassigned": {"codex": "0.004"}}
+    person = await get_json(
+        api, "/summary", headers(), **DECEMBER, person=str(VIEWER_A), assistants_only="true"
+    )
+    assert person["totals"]["records"] == 1
+
+
+@pytest.mark.usefixtures("spend")
 async def test_weekly_series_ranks_teams_and_folds_the_rest(
     api: httpx.AsyncClient, headers: Callable[..., dict[str, str]]
 ) -> None:

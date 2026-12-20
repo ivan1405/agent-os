@@ -307,8 +307,8 @@ describe("Registry", () => {
     signInAs("ada@northwind.example");
     renderApp("/registry");
     await findPage("Registry");
-    expect(await screen.findByRole("heading", { name: "Discovered agents" })).toBeInTheDocument();
-    const table = await screen.findByRole("region", { name: "Discovered coding agents" });
+    expect(await screen.findByRole("heading", { name: "AI assistants" })).toBeInTheDocument();
+    const table = await screen.findByRole("region", { name: "Discovered coding tools" });
     const rows = within(table).getAllByRole("row").slice(1);
     expect(rows).toHaveLength(2);
     const claude = within(rows[0]!).getAllByRole("cell");
@@ -337,29 +337,28 @@ describe("Registry", () => {
     const { user } = renderApp("/registry?view=table");
     await findPage("Registry");
     await user.click(screen.getByRole("tab", { name: "Native" }));
-    expect(screen.queryByRole("heading", { name: "Discovered agents" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "AI assistants" })).not.toBeInTheDocument();
     await user.click(screen.getByRole("tab", { name: "My agents" }));
-    const discovered = await screen.findByRole("region", { name: "Discovered agents" });
+    const discovered = await screen.findByRole("region", { name: "AI assistants" });
     await user.click(within(discovered).getByRole("button", { name: "Register Claude Code" }));
     expect(await screen.findByText(/Claude Code registered with you as owner/)).toBeInTheDocument();
     await waitFor(() =>
       expect(screen.queryByRole("button", { name: "Register Claude Code" })).toBeNull(),
     );
-    const ownerAndCost = async () => {
-      const agents = screen.getByRole("region", { name: "Agents" });
-      const row = within(agents).getByRole("link", { name: "Claude Code" }).closest("tr")!;
-      const cells = within(row).getAllByRole("cell");
-      return [cells[2]!.textContent, cells.at(-1)!.textContent];
-    };
-    await waitFor(async () => {
-      const [owner, cost] = await ownerAndCost();
-      expect(owner).toContain("Ada Lovelace");
-      expect(cost).toMatch(/^\$[0-9,.]+$/);
-    });
-    const registered = within(screen.getByRole("region", { name: "Agents" })).getByRole("row", {
-      name: /Claude Code/,
-    });
-    expect(within(registered).getByRole("img", { name: "Anthropic" })).toBeInTheDocument();
+    const agents = screen.getByRole("region", { name: "Agents" });
+    expect(within(agents).queryByRole("link", { name: "Claude Code" })).not.toBeInTheDocument();
+    const registered = await screen.findByRole("list", { name: "Registered AI assistants" });
+    const link = within(registered).getByRole("link", { name: /Claude Code/ });
+    expect(within(link).getByRole("img", { name: "Anthropic" })).toBeInTheDocument();
+    await user.click(link);
+    expect(
+      await screen.findByRole("heading", { name: "Claude Code", level: 1 }),
+    ).toBeInTheDocument();
+    expect(screen.getAllByText(/Ada Lovelace/).length).toBeGreaterThan(0);
+    expect(await screen.findByText(/^\$[0-9,.]+$/)).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /publish .*marketplace/i }),
+    ).not.toBeInTheDocument();
   });
 
   it("registers a synced cloud agent and shares its published version from My agents", async () => {

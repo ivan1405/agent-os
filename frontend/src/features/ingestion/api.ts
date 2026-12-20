@@ -338,7 +338,7 @@ export function useRegisterTool() {
         method: "POST",
         headers: { "Idempotency-Key": `discovered:${tool.kind}:${unmapped[0]?.id ?? "none"}` },
         body: {
-          kind: "external",
+          kind: "assistant",
           name: label,
           description: `${label} sessions imported from this machine.`,
           provider: TOOL_PROVIDER[tool.kind],

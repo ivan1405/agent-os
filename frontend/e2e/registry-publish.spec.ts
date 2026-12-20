@@ -9,7 +9,7 @@ test("publishes an external agent without a version directly from the default Re
 }, testInfo) => {
   const screenshots =
     testInfo.project.name === "desktop" && process.env.REGISTRY_PUBLISH_SCREENSHOTS;
-  const agent = "Codex workspace assistant";
+  const agent = "External workspace support agent";
   await signIn(page, admin, "/registry/new?theme=a");
   await page.getByLabel("Name").fill(agent);
   await page.getByLabel("Description").fill("Imported coding sessions from the development team.");

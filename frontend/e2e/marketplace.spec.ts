@@ -11,6 +11,7 @@ test("shares from My agents and uses the community feed", async ({ page }, testI
   if (screenshots)
     await page.screenshot({ path: join(screenshots, "my-agents-share.png"), fullPage: true });
   await page.getByLabel("Group by:").selectOption("kind");
+  await expect(page).toHaveURL((url) => url.searchParams.get("group") === "kind");
   const partners = page.getByRole("region", { name: "Partner", exact: true });
   await page.getByRole("radio", { name: "List" }).click();
   await expect(partners.getByRole("table").filter({ has: share })).toBeVisible();

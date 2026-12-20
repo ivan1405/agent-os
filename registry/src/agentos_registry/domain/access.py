@@ -9,6 +9,7 @@ from agentos_registry.domain.model import (
     AccessAction,
     Actor,
     Agent,
+    AgentKind,
     Grant,
     GrantPermission,
     Lifecycle,
@@ -31,6 +32,7 @@ class Reason(StrEnum):
     NO_PUBLISHED_VERSION = "no_published_version"
     AGENT_NOT_LAUNCHABLE = "agent_not_launchable"
     AGENT_RETIRED = "agent_retired"
+    ASSISTANT_NOT_EXECUTABLE = "assistant_not_executable"
 
 
 @dataclass(frozen=True, slots=True)
@@ -96,6 +98,12 @@ def decide(
     if action is AccessAction.VIEW:
         visible = can_view(agent, permission, actor)
         return Decision(Reason.ALLOWED if visible else Reason.NOT_VISIBLE)
+    if agent.kind is AgentKind.ASSISTANT and action in (AccessAction.LAUNCH, AccessAction.PUBLISH):
+        return Decision(
+            Reason.ASSISTANT_NOT_EXECUTABLE
+            if can_view(agent, permission, actor)
+            else Reason.NOT_VISIBLE
+        )
     if action in (AccessAction.MANAGE, AccessAction.PUBLISH):
         reason = _manage_reason(agent, permission, actor)
         if reason is Reason.ALLOWED and action is AccessAction.PUBLISH:
@@ -128,9 +136,13 @@ def effective_access(
     """The caller's access summary for list and detail responses (launch uses latest version)."""
     view = can_view(agent, permission, actor)
     manage = _manage_reason(agent, permission, actor) is Reason.ALLOWED
+    is_agent = agent.kind is not AgentKind.ASSISTANT
     return {
         "view": view,
-        "launch": view and agent.lifecycle in LAUNCHABLE and agent.latest_version is not None,
+        "launch": is_agent
+        and view
+        and agent.lifecycle in LAUNCHABLE
+        and agent.latest_version is not None,
         "manage": manage,
-        "publish": manage and agent.lifecycle is not Lifecycle.RETIRED,
+        "publish": is_agent and manage and agent.lifecycle is not Lifecycle.RETIRED,
     }

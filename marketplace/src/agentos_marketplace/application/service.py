@@ -259,6 +259,8 @@ class MarketplaceService:
             raise DependencyUnavailable(UNAVAILABLE) from exc
         if agent is None:
             raise NotFound(AGENT_NOT_FOUND)
+        if agent.kind == "assistant":
+            raise Conflict("AI assistants cannot be listed in Marketplace.")
         if agent.lifecycle not in LAUNCHABLE:
             raise Conflict(f"A {agent.lifecycle} agent cannot be listed.")
         offered = version if version is not None else agent.latest_version

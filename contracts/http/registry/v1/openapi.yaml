@@ -37,7 +37,7 @@ paths:
       summary: List agents the caller can view.
       parameters:
         - {name: q, in: query, schema: {type: string, maxLength: 120}, description: "Case-insensitive match on name, description and capabilities."}
-        - {name: kind, in: query, schema: {$ref: "#/components/schemas/AgentKind"}}
+        - {name: kind, in: query, description: "AI assistants are returned only when kind=assistant.", schema: {$ref: "#/components/schemas/AgentKind"}}
         - {name: team, in: query, schema: {type: string, maxLength: 80}}
         - {name: tag, in: query, schema: {type: string, maxLength: 40}}
         - {name: lifecycle, in: query, schema: {$ref: "#/components/schemas/Lifecycle"}}
@@ -607,7 +607,7 @@ components:
         application/json:
           schema: {$ref: "../../common/v1/components.yaml#/components/schemas/Error"}
   schemas:
-    AgentKind: {type: string, enum: [native, external, partner]}
+    AgentKind: {type: string, enum: [native, external, partner, assistant]}
     Lifecycle:
       type: string
       enum: [draft, active, deprecated, retired]
@@ -732,7 +732,7 @@ components:
       additionalProperties: false
       required: [kind, name, description]
       properties:
-        kind: {type: string, enum: [external, partner]}
+        kind: {type: string, enum: [external, partner, assistant]}
         name: {type: string, minLength: 1, maxLength: 120}
         description: {type: string, minLength: 1, maxLength: 2000}
         owner_id: {type: string, format: uuid, description: Defaults to the caller.}
@@ -956,7 +956,7 @@ components:
         decision: {type: string, enum: [allow, deny]}
         reason:
           type: string
-          enum: [allowed, not_found, not_visible, role_insufficient, not_owner, version_not_found, version_withdrawn, no_published_version, agent_not_launchable, agent_retired]
+          enum: [allowed, not_found, not_visible, role_insufficient, not_owner, version_not_found, version_withdrawn, no_published_version, agent_not_launchable, agent_retired, assistant_not_executable]
           description: '`not_found` and `not_visible` must be shown to users as 404.'
         agent_id: {type: string, format: uuid}
         version: {type: [integer, "null"], description: Resolved version for launch checks.}

@@ -103,6 +103,7 @@ export interface UsageFilters {
   group: CostGroupBy;
   /** Only usage imported for the signed-in user (`imported_by=me`). */
   mine?: boolean;
+  assistantsOnly?: boolean;
   /** Drill-down scope: one team, then one person within it. */
   team?: string;
   person?: string;
@@ -162,6 +163,7 @@ function filterQuery(f: UsageFilters) {
     ...usageWindow(f.range),
     agent_id: f.agent || null,
     source: f.source || null,
+    assistants_only: f.assistantsOnly ? "true" : null,
     provider: f.provider || null,
     model: f.model || null,
     imported_by: f.mine ? "me" : null,

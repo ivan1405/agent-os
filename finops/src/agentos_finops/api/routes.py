@@ -152,6 +152,9 @@ async def cost_filters(
     provider: Annotated[str | None, Query(max_length=100)] = None,
     model: Annotated[str | None, Query(max_length=200)] = None,
     source: SourceKind | None = None,
+    assistants_only: Annotated[
+        bool, Query(description="Only usage from Claude Code, Codex and Copilot CLI.")
+    ] = False,
     basis: Basis | None = None,
     simulated: bool | None = None,
     person: Annotated[
@@ -181,6 +184,7 @@ async def cost_filters(
         provider=provider,
         model=model,
         source=source,
+        assistants_only=assistants_only,
         basis=basis,
         simulated=simulated,
         imported_by=principal.subject if imported_by == "me" else None,

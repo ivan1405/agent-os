@@ -29,7 +29,9 @@ export const CATEGORIES: M["Category"][] = [
 /** Listings carry the agent as it is now, not as it was when listed. */
 function current(state: ContractState, listing: Listing): Listing {
   const agent = state.agents.find((a) => a.id === listing.agent_id);
-  return agent ? { ...listing, agent: agentSummaryOf(agent) } : listing;
+  return agent && agent.kind !== "assistant"
+    ? { ...listing, agent: agentSummaryOf(agent) }
+    : listing;
 }
 
 function visible(state: ContractState, listing: Listing, userId: string) {
@@ -38,6 +40,7 @@ function visible(state: ContractState, listing: Listing, userId: string) {
     listing.status === "published" &&
     listing.available &&
     agent &&
+    agent.kind !== "assistant" &&
     (agent.visibility === "tenant" ||
       agent.owner_id === userId ||
       roleIn(userId, state.tenantId) === "admin")
@@ -184,7 +187,12 @@ export const marketplaceHandlers = [
     const url = new URL(request.url);
     const state = contractState(ctx.data);
     const items: M["ListableAgent"][] = state.agents
-      .filter((a) => a.lifecycle !== "retired" && matches(a.name, url.searchParams.get("q")))
+      .filter(
+        (a) =>
+          a.kind !== "assistant" &&
+          a.lifecycle !== "retired" &&
+          matches(a.name, url.searchParams.get("q")),
+      )
       .sort((a, b) => a.name.localeCompare(b.name))
       .map((a) => {
         const listing = state.listings.find((l) => l.agent_id === a.id);
@@ -208,6 +216,8 @@ export const marketplaceHandlers = [
     const state = contractState(ctx.data);
     const agent = state.agents.find((a) => a.id === body.agent_id);
     if (!agent) return errorResponse(404, "not_found", "Agent not found.");
+    if (agent.kind === "assistant")
+      return errorResponse(409, "conflict", "AI assistants cannot be listed in Marketplace.");
     const versions = state.versions.get(agent.id) ?? [];
     const offered = body.version
       ? versions.find((v) => v.version === body.version)
@@ -256,7 +266,7 @@ export const marketplaceHandlers = [
     const state = contractState(ctx.data);
     const listing = state.listings.find((l) => l.id === params.id);
     const agent = state.agents.find((a) => a.id === listing?.agent_id);
-    if (!listing || !agent || !visible(state, listing, ctx.userId))
+    if (!listing || !agent || agent.kind === "assistant" || !visible(state, listing, ctx.userId))
       return errorResponse(404, "not_found", "Listing not found.");
     const body = (await request.json().catch(() => ({}))) as M["LaunchRequest"];
     const wanted = body.version ?? listing.pinned_version ?? agent.latest_version;

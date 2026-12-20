@@ -31,6 +31,7 @@ export const KIND_LABEL: Record<AgentKind, string> = {
   native: "Native",
   external: "External",
   partner: "Partner",
+  assistant: "AI assistant",
 };
 
 export const PROTOCOL_LABEL: Record<AgentProtocol, string> = {

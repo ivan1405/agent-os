@@ -18,57 +18,86 @@ import {
 import { errorMessage } from "@/lib/api/errors";
 import { useCan, useModuleState } from "@/lib/capabilities/CapabilitiesProvider";
 import { formatCount, formatRelative } from "@/lib/format";
-import { providerForSource } from "@/lib/providers";
+import { providerForAgent, providerForSource } from "@/lib/providers";
+import { ALL_AGENTS, useOrgAgents } from "../api";
 
-/** Coding agents seen in imported sessions that nobody registered yet, like agentsview lists them. */
 export function DiscoveredTools() {
   const available = useModuleState("ingestion") === "available";
   const canRead = useCan("ingestion.sessions.read");
   const canRegister = useCan("registry.agents.register");
   const canMap = useCan("ingestion.mappings.manage");
   const tools = useTools(available && canRead);
+  const assistants = useOrgAgents({ ...ALL_AGENTS, kind: "assistant" });
   const discovered = (tools.data?.items ?? []).filter(isUnregistered);
   const first = discovered
     .map((t) => t.first_active_at)
     .filter((at): at is string => at !== null)
     .sort()[0];
   const costs = useCostGroups("source", sinceWindow(first));
-  if (discovered.length === 0) return null;
+  const registered = assistants.data?.items ?? [];
+  if (discovered.length === 0 && registered.length === 0) return null;
   return (
-    <Panel aria-labelledby="discovered-agents">
+    <Panel aria-labelledby="ai-assistants">
       <PanelHeader
-        id="discovered-agents"
-        title="Discovered agents"
-        subtitle="Coding agents found in imported local sessions. Register one to attribute its sessions."
+        id="ai-assistants"
+        title="AI assistants"
+        subtitle="Coding tools are tracked for usage and spend, separately from your agents."
+        actions={
+          <Link
+            className="text-sm text-accent hover:underline"
+            to="/usage?assistants=1&group=source"
+          >
+            View usage
+          </Link>
+        }
       />
-      <Table label="Discovered coding agents">
-        <thead>
-          <tr>
-            <TH>Agent</TH>
-            <TH align="right">Sessions</TH>
-            <TH className="hidden md:table-cell">Last used</TH>
-            <TH align="right" className="hidden sm:table-cell">
-              Tokens
-            </TH>
-            <TH align="right">Cost</TH>
-            {canRegister && canMap ? (
-              <TH>
-                <span className="sr-only">Action</span>
-              </TH>
-            ) : null}
-          </tr>
-        </thead>
-        <tbody>
-          {discovered.map((tool) => (
-            <DiscoveredRow
-              key={tool.sources[0]?.id ?? tool.kind}
-              tool={tool}
-              costs={costs}
-              canRegister={canRegister && canMap}
-            />
+      {registered.length ? (
+        <ul aria-label="Registered AI assistants" className="flex flex-wrap gap-2 px-4 py-3">
+          {registered.map((assistant) => (
+            <li key={assistant.id}>
+              <Link
+                className="inline-flex items-center gap-2 rounded-md border border-line px-3 py-2 text-sm hover:bg-surface-2"
+                to={`/registry/${assistant.id}`}
+              >
+                <ProviderIcon
+                  provider={providerForAgent(assistant.kind, assistant.provider) ?? "generic"}
+                />
+                {assistant.name}
+              </Link>
+            </li>
           ))}
-        </tbody>
-      </Table>
+        </ul>
+      ) : null}
+      {discovered.length ? (
+        <Table label="Discovered coding tools">
+          <thead>
+            <tr>
+              <TH>Tool</TH>
+              <TH align="right">Sessions</TH>
+              <TH className="hidden md:table-cell">Last used</TH>
+              <TH align="right" className="hidden sm:table-cell">
+                Tokens
+              </TH>
+              <TH align="right">Cost</TH>
+              {canRegister && canMap ? (
+                <TH>
+                  <span className="sr-only">Action</span>
+                </TH>
+              ) : null}
+            </tr>
+          </thead>
+          <tbody>
+            {discovered.map((tool) => (
+              <DiscoveredRow
+                key={tool.sources[0]?.id ?? tool.kind}
+                tool={tool}
+                costs={costs}
+                canRegister={canRegister && canMap}
+              />
+            ))}
+          </tbody>
+        </Table>
+      ) : null}
     </Panel>
   );
 }
@@ -128,7 +157,7 @@ function DiscoveredRow({
         <TD align="right">
           {register.data ? (
             <Link to={`/registry/${register.data.id}`} className="hover:underline">
-              Open agent
+              Open assistant
             </Link>
           ) : (
             <Button

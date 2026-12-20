@@ -80,6 +80,15 @@ paths:
             type: string
           - type: 'null'
           title: Source
+      - name: assistants_only
+        in: query
+        required: false
+        schema:
+          type: boolean
+          description: Only usage from Claude Code, Codex and Copilot CLI.
+          default: false
+          title: Assistants Only
+        description: Only usage from Claude Code, Codex and Copilot CLI.
       - name: basis
         in: query
         required: false
@@ -270,6 +279,15 @@ paths:
             type: string
           - type: 'null'
           title: Source
+      - name: assistants_only
+        in: query
+        required: false
+        schema:
+          type: boolean
+          description: Only usage from Claude Code, Codex and Copilot CLI.
+          default: false
+          title: Assistants Only
+        description: Only usage from Claude Code, Codex and Copilot CLI.
       - name: basis
         in: query
         required: false
@@ -465,6 +483,15 @@ paths:
             type: string
           - type: 'null'
           title: Source
+      - name: assistants_only
+        in: query
+        required: false
+        schema:
+          type: boolean
+          description: Only usage from Claude Code, Codex and Copilot CLI.
+          default: false
+          title: Assistants Only
+        description: Only usage from Claude Code, Codex and Copilot CLI.
       - name: basis
         in: query
         required: false
@@ -706,6 +733,15 @@ paths:
             type: string
           - type: 'null'
           title: Source
+      - name: assistants_only
+        in: query
+        required: false
+        schema:
+          type: boolean
+          description: Only usage from Claude Code, Codex and Copilot CLI.
+          default: false
+          title: Assistants Only
+        description: Only usage from Claude Code, Codex and Copilot CLI.
       - name: basis
         in: query
         required: false
