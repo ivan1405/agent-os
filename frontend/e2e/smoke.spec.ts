@@ -1,6 +1,17 @@
 import { expect, test } from "@playwright/test";
 import { openNav, signIn } from "./support";
 
+test("lands on overview and browses workspace spend and catalog", async ({ page }) => {
+  await signIn(page, "ada@northwind.example", "/");
+  await expect(page).toHaveURL(/\/overview$/);
+  await expect(page.getByRole("heading", { level: 1, name: "Overview" })).toBeVisible();
+  await expect(page.getByText("Priced spend", { exact: true }).first()).toBeVisible();
+  await expect(page.getByText("visible agents", { exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Recent marketplace shares" })).toBeVisible();
+  await page.getByLabel("Spend period").selectOption("7d");
+  await expect(page.getByRole("figure", { name: "Daily spend trend" })).toBeVisible();
+});
+
 test("signs in, browses the registry and opens an agent", async ({ page }) => {
   await signIn(page, "ada@northwind.example", "/registry?view=table");
   await expect(page.getByRole("heading", { level: 1, name: "Registry" })).toBeVisible();
@@ -46,7 +57,8 @@ test("switches tenant without showing the previous tenant's data", async ({ page
   await openNav(page);
   await page.getByRole("button", { name: /^Organization: Northwind Labs/ }).click();
   await page.getByRole("menuitem", { name: /Contoso Retail/ }).click();
-  await expect(page.getByRole("heading", { level: 1, name: "Registry" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Overview" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Spend insights unavailable" })).toBeVisible();
   await openNav(page);
   await expect(page.getByRole("button", { name: /^Organization: Contoso Retail/ })).toBeVisible();
   await expect(page.getByRole("link", { name: "Invoice Triage" })).toHaveCount(0);

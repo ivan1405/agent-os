@@ -52,7 +52,7 @@ export function AppShell({ modules }: { modules: readonly FeatureModule[] }) {
       <div
         className={cn(
           "grid min-h-dvh grid-cols-1 lg:grid-cols-[var(--sidebar-w)_minmax(0,1fr)]",
-          collapsed ? "[--sidebar-w:64px]" : "[--sidebar-w:248px]",
+          collapsed ? "[--sidebar-w:64px]" : "[--sidebar-w:228px]",
         )}
       >
         <aside
@@ -82,7 +82,7 @@ export function AppShell({ modules }: { modules: readonly FeatureModule[] }) {
         </RadixDialog.Root>
 
         <div className="flex min-w-0 flex-col">
-          <header className="sticky top-0 z-30 flex h-14 items-center gap-3 border-b border-line bg-topbar-bg px-3 sm:px-5">
+          <header className="sticky top-0 z-30 flex h-15 items-center gap-3 border-b border-line bg-topbar-bg px-3 sm:px-8">
             <IconButton
               label="Open navigation"
               className="lg:hidden"

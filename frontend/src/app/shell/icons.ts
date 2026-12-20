@@ -5,6 +5,7 @@ import {
   CirclePlay,
   FlaskConical,
   Import,
+  LayoutDashboard,
   Library,
   PencilRuler,
   RadioTower,
@@ -16,6 +17,7 @@ import {
 } from "lucide-react";
 
 export const NAV_ICONS: Record<string, LucideIcon> = {
+  overview: LayoutDashboard,
   registry: Library,
   marketplace: Store,
   studio: PencilRuler,

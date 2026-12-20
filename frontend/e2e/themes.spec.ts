@@ -35,6 +35,12 @@ test.describe("theme screenshots", () => {
       await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
       await page.waitForTimeout(500);
       await page.screenshot({ path: shot("usage") });
+
+      await page.goto("/overview");
+      await expect(page.getByRole("figure", { name: "Daily spend trend" })).toBeVisible();
+      await expect(page.getByText("visible agents", { exact: true })).toBeVisible();
+      await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+      await page.screenshot({ path: shot("overview"), fullPage: true });
     });
   }
 });

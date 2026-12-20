@@ -26,6 +26,15 @@ export function useNavModel(modules: readonly FeatureModule[]) {
   if (query.data) {
     for (const group of NAV_GROUPS) {
       const items: NavItem[] = [];
+      if (group === "Workspace" && query.data.tenant_id !== null)
+        items.push({
+          group,
+          label: "Overview",
+          icon: "overview",
+          path: "/overview",
+          moduleId: "workspace",
+          state: "available",
+        });
       for (const feature of modules) {
         const state = moduleState(query.data, feature.id);
         for (const entry of navEntries(feature)) {

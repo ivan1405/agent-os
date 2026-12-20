@@ -20,6 +20,8 @@
   --text-xl--line-height: 24px;
   --text-2xl: 22px;
   --text-2xl--line-height: 28px;
+  --text-display: clamp(1.75rem, 3vw, 2.375rem);
+  --text-display--line-height: 1.12;
 }
 
 @theme inline {
@@ -75,6 +77,7 @@
   --font-sans: var(--typeface-ui);
   --font-mono: var(--typeface-code);
   --shadow-pop: var(--shadow-pop);
+  --shadow-card: var(--shadow-card);
 }
 
 @utility num {

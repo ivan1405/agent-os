@@ -41,13 +41,13 @@ export function Sidebar({
     <div className="flex h-full min-h-0 flex-col bg-nav-bg text-nav-fg">
       <div
         className={cn(
-          "flex items-center gap-2.5 pt-4 pb-3.5",
+          "flex h-15 shrink-0 items-center gap-2.5",
           collapsed ? "justify-center px-2" : "px-4",
         )}
       >
         <img src={parserMark} alt="" className="size-[26px] shrink-0" />
         {collapsed ? null : (
-          <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
+          <span className="flex min-w-0 flex-1 items-baseline gap-1.5 whitespace-nowrap">
             <b className="text-[15px] font-semibold tracking-[-0.01em] text-nav-active-fg">
               Agent OS
             </b>
@@ -60,14 +60,14 @@ export function Sidebar({
             onClick={onToggleCollapsed}
             aria-label="Collapse sidebar"
             title="Collapse sidebar"
-            className="grid size-7 place-items-center rounded-md text-nav-muted hover:bg-nav-hover hover:text-nav-active-fg focus-visible:outline-nav-focus"
+            className="grid size-7 shrink-0 place-items-center rounded-md text-nav-muted hover:bg-nav-hover hover:text-nav-active-fg focus-visible:outline-nav-focus"
           >
             <PanelLeftClose aria-hidden="true" className="size-4" />
           </button>
         ) : null}
       </div>
 
-      <div className={cn("pb-3", collapsed ? "px-2" : "px-3")}>
+      <div className={cn("border-t border-nav-line/60 pt-3 pb-2", collapsed ? "px-2" : "px-3")}>
         <TenantSwitcher collapsed={collapsed} />
       </div>
 
@@ -94,11 +94,11 @@ export function Sidebar({
           </div>
         ) : null}
         {groups.map(({ group, items }) => (
-          <div key={group} className="pt-3">
+          <div key={group} className={group === "Workspace" ? "pt-1" : "pt-4"}>
             <h2
               className={cn(
                 "px-2.5 pb-1.5 text-2xs font-semibold tracking-[0.08em] text-nav-muted uppercase",
-                collapsed && "sr-only",
+                (collapsed || group === "Workspace") && "sr-only",
               )}
             >
               {group}
@@ -116,12 +116,10 @@ export function Sidebar({
                       className={({ isActive }) =>
                         cn(
                           "relative flex items-center gap-2.5 rounded-md text-[13.5px] focus-visible:outline-nav-focus",
-                          collapsed ? "justify-center px-0 py-2" : "px-2.5 py-[7px]",
+                          collapsed ? "justify-center px-0 py-2" : "px-2.5 py-1.5",
                           isActive
                             ? "bg-nav-active-bg font-medium text-nav-active-fg shadow-[inset_0_0_0_1px_var(--nav-active-ring)]"
                             : "text-nav-fg hover:bg-nav-hover hover:text-nav-active-fg",
-                          isActive &&
-                            "before:absolute before:top-1.5 before:bottom-1.5 before:-left-3 before:w-[3px] before:rounded-r-sm before:bg-nav-active-bar",
                           locked && "text-nav-muted",
                         )
                       }
@@ -182,10 +180,7 @@ function UserMenu({ collapsed }: { collapsed: boolean }) {
             collapsed ? "justify-center p-1" : "px-1.5 py-1.5",
           )}
         >
-          <Avatar
-            name={me.user.name}
-            className="size-7 border-nav-line bg-nav-hover text-nav-active-fg"
-          />
+          <Avatar name={me.user.name} tone="nav" />
           {collapsed ? null : (
             <span className="min-w-0 flex-1 leading-tight">
               <b className="block truncate text-[13px] font-medium text-nav-active-fg">
