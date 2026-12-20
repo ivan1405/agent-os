@@ -138,6 +138,7 @@ def build_router(ctx: RouteContext) -> APIRouter:
                     enabled=True,
                     poll_interval_seconds=None,
                     created_by=principal.subject,
+                    imported_by=principal.subject if principal.kind == "user" else None,
                 )
             except queries.ConflictError as exc:
                 raise ApiError(409, "conflict", "A source with this name exists.") from exc
