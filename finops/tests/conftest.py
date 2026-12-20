@@ -74,6 +74,7 @@ def usage_data(
     provider_reported_cost: str | None = None,
     provider_reported_currency: str = "USD",
     imported_by: UUID | None = None,
+    initiated_by: UUID | None = None,
 ) -> dict[str, Any]:
     """Synthetic usage.recorded.v1 (1.1) data; no prompts, outputs or paths. A None token count
     is a category the source did not report."""
@@ -107,6 +108,8 @@ def usage_data(
     }
     if imported_by is not None:
         data["source"]["imported_by"] = str(imported_by)
+    if initiated_by is not None:
+        data["source"]["initiated_by"] = str(initiated_by)
     if missing := [name for name in BILLABLE if tokens[name] is None]:
         data["missing_categories"] = missing
     if provider_reported_cost is not None:
@@ -290,7 +293,12 @@ def jwks(signing_key: Ed25519PrivateKey) -> dict[str, Any]:
 
 @pytest.fixture
 def mint(signing_key: Ed25519PrivateKey) -> Callable[..., str]:
-    def _mint(user: UUID = ADMIN_A, tenant: UUID | None = TENANT_A, role: str = "admin") -> str:
+    def _mint(
+        user: UUID = ADMIN_A,
+        tenant: UUID | None = TENANT_A,
+        role: str | None = "admin",
+        operator: bool = False,
+    ) -> str:
         now = int(time.time())
         claims: dict[str, Any] = {
             "iss": "agentos-identity",
@@ -299,7 +307,7 @@ def mint(signing_key: Ed25519PrivateKey) -> Callable[..., str]:
             "sub": str(user),
             "tid": str(tenant) if tenant else None,
             "role": role,
-            "op": False,
+            "op": operator,
             "sid": str(uuid.uuid4()),
             "iat": now,
             "exp": now + 900,
@@ -313,9 +321,12 @@ def mint(signing_key: Ed25519PrivateKey) -> Callable[..., str]:
 @pytest.fixture
 def headers(mint: Callable[..., str]) -> Callable[..., dict[str, str]]:
     def _headers(
-        user: UUID = ADMIN_A, tenant: UUID | None = TENANT_A, role: str = "admin"
+        user: UUID = ADMIN_A,
+        tenant: UUID | None = TENANT_A,
+        role: str | None = "admin",
+        operator: bool = False,
     ) -> dict[str, str]:
-        return {"Authorization": f"Bearer {mint(user, tenant, role)}"}
+        return {"Authorization": f"Bearer {mint(user, tenant, role, operator)}"}
 
     return _headers
 

@@ -16,8 +16,9 @@ def iso(value: datetime) -> str:
     return value.isoformat().replace("+00:00", "Z")
 
 
-def usage_data(row: Any) -> dict[str, Any]:
-    """`usage.recorded.v1` 1.1 data: unreported categories are null and listed as missing."""
+def usage_data(row: Any, initiated_by: str | None = None) -> dict[str, Any]:
+    """`usage.recorded.v1` 1.1 data: unreported categories are null and listed as missing.
+    `initiated_by` is the user id that started the run (null for service callers)."""
     tokens: dict[str, int | None] = {name: getattr(row, name) for name in CATEGORIES}
     if row.reasoning is not None:
         tokens["reasoning"] = row.reasoning
@@ -31,6 +32,7 @@ def usage_data(row: Any) -> dict[str, Any]:
             "agent_id": str(row.agent_id),
             "agent_version": row.agent_version,
             "simulated": row.simulated,
+            **({"initiated_by": initiated_by} if initiated_by else {}),
         },
         "occurred_at": iso(row.occurred_at),
         "provider": row.provider,
@@ -46,7 +48,17 @@ def usage_data(row: Any) -> dict[str, Any]:
     }
 
 
-def usage_recorded(row: Any, correlation_id: str | None) -> EventEnvelope:
+def run_initiator(created_by: str) -> str | None:
+    """The user id that created a run; service callers are not people."""
+    try:
+        return str(UUID(created_by))
+    except ValueError:
+        return None
+
+
+def usage_recorded(
+    row: Any, correlation_id: str | None, initiated_by: str | None = None
+) -> EventEnvelope:
     return EventEnvelope.new(
         "usage.recorded.v1",
         producer=PRODUCER,
@@ -54,7 +66,7 @@ def usage_recorded(row: Any, correlation_id: str | None) -> EventEnvelope:
         event_id=row.event_id,
         occurred_at=row.recorded_at,
         correlation_id=correlation_id,
-        data=usage_data(row),
+        data=usage_data(row, initiated_by),
     )
 
 

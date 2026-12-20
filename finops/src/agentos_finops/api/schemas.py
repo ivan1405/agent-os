@@ -1,6 +1,6 @@
 """HTTP request and response bodies. Money and rates are decimal strings, never floats."""
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
@@ -14,7 +14,9 @@ Label = Annotated[str, StringConstraints(min_length=1, max_length=200, strip_whi
 TeamName = Annotated[str, StringConstraints(min_length=1, max_length=80, strip_whitespace=True)]
 SourceKind = Literal["native", "claude_code", "codex", "copilot"]
 Basis = Literal["provider_reported", "estimated", "unpriced"]
-Dimension = Literal["team", "agent", "model", "provider", "source", "session", "date"]
+Dimension = Literal["team", "person", "agent", "model", "provider", "source", "session", "date"]
+SplitDimension = Literal["team", "person", "agent", "model", "provider", "source"]
+Granularity = Literal["day", "week", "month"]
 BudgetScope = Literal["tenant", "team", "agent", "model", "source"]
 Threshold = Annotated[int, Field(ge=1, le=1000)]
 
@@ -85,6 +87,12 @@ class CostGroupOut(_Out):
     tokens: TokenTotals
 
 
+class BreakdownItemOut(CostGroupOut):
+    splits: list[CostGroupOut] | None = Field(
+        default=None, description="Sub-groups by the requested `split` dimension, if any"
+    )
+
+
 class SummaryOut(_Out):
     window: Window
     totals: CostGroupOut
@@ -95,9 +103,65 @@ class SummaryOut(_Out):
 class BreakdownOut(_Out):
     window: Window
     dimension: Dimension
-    items: list[CostGroupOut]
+    split: SplitDimension | None = None
+    items: list[BreakdownItemOut]
     freshness: FreshnessOut
     notice: str
+
+
+class SeriesPointOut(_Out):
+    period: date = Field(description="UTC start of the day, ISO week (Monday) or month")
+    records: int
+    amount: AmountText = Field(description="Spend in the series currency; excludes unpriced")
+
+
+class SeriesGroupOut(_Out):
+    key: str
+    records: int
+    unmetered_records: int
+    total: AmountText
+    points: list[SeriesPointOut] = Field(description="One point per period, zero-filled")
+
+
+class SeriesOut(_Out):
+    window: Window
+    granularity: Granularity
+    dimension: SplitDimension | None
+    currency: str | None = Field(
+        description="Currency with the most priced records; null when nothing is priced"
+    )
+    periods: list[date]
+    series: list[SeriesGroupOut] = Field(description="Top groups by spend, highest first")
+    other: SeriesGroupOut | None = Field(description="Every group beyond `top`, folded")
+    other_groups: int
+    other_currency_records: int = Field(
+        description="Priced in another currency: counted in records, not in amounts"
+    )
+    freshness: FreshnessOut
+    notice: str
+
+
+class TenantSpendList(_Out):
+    window: Window
+    items: list[CostGroupOut] = Field(description="One group per tenant; key is the tenant id")
+    notice: str
+
+
+class MemberTeamIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    team: TeamName
+
+
+class MemberTeamOut(_Out):
+    user_id: str
+    team: str
+    updated_by: UUID
+    updated_at: datetime
+
+
+class MemberTeamList(_Out):
+    items: list[MemberTeamOut]
 
 
 class LineTokens(_Out):

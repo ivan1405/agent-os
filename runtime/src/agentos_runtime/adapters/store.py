@@ -444,7 +444,13 @@ class RunStore:
             )
         ).first()
         if row is not None:
-            await enqueue(conn, outbox, events.usage_recorded(row, run.correlation_id))
+            await enqueue(
+                conn,
+                outbox,
+                events.usage_recorded(
+                    row, run.correlation_id, events.run_initiator(run.created_by)
+                ),
+            )
 
     async def _finish(
         self,

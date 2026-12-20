@@ -136,3 +136,11 @@ def test_run_completed_matches_the_contract() -> None:
     assert list(validator("run.completed").iter_errors(body)) == []
     assert body["data"]["started_at"] == "2026-12-18T19:29:58Z"
     assert body["data"]["agent_version"] == 2
+
+
+def test_usage_names_the_user_who_started_the_run() -> None:
+    initiator = events.run_initiator("a1000000-0000-4000-8000-000000000001")
+    body = json.loads(events.usage_recorded(usage_row(), None, initiator).encode())
+    assert list(validator("usage.recorded").iter_errors(body)) == []
+    assert body["data"]["source"]["initiated_by"] == "a1000000-0000-4000-8000-000000000001"
+    assert events.run_initiator("distribution") is None

@@ -93,6 +93,14 @@
               ],
               "maxLength": 100,
               "description": "Imported sessions only: the user id whose machine folder or account the session was imported from. Null when unknown."
+            },
+            "initiated_by": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 100,
+              "description": "Native runs only: the user id that started the run. Absent or null for service callers."
             }
           }
         },

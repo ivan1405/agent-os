@@ -100,6 +100,19 @@ paths:
           - type: boolean
           - type: 'null'
           title: Simulated
+      - name: person
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            maxLength: 100
+          - type: 'null'
+          description: Only usage of this person (imported for them or started by
+            them); `unattributed` for usage with no known person. Needs finops.people.read.
+          title: Person
+        description: Only usage of this person (imported for them or started by them);
+          `unattributed` for usage with no known person. Needs finops.people.read.
       - name: imported_by
         in: query
         required: false
@@ -155,6 +168,7 @@ paths:
       tags:
       - finops
       summary: Get Breakdown
+      description: Per-person groups (`dimension` or `split` = `person`) need finops.people.read.
       operationId: get_breakdown
       parameters:
       - name: dimension
@@ -163,6 +177,7 @@ paths:
         schema:
           enum:
           - team
+          - person
           - agent
           - model
           - provider
@@ -171,6 +186,23 @@ paths:
           - date
           type: string
           title: Dimension
+      - name: split
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - enum:
+            - team
+            - person
+            - agent
+            - model
+            - provider
+            - source
+            type: string
+          - type: 'null'
+          description: 'Second dimension: each item carries its sub-groups in `splits`.'
+          title: Split
+        description: 'Second dimension: each item carries its sub-groups in `splits`.'
       - name: from
         in: query
         required: false
@@ -258,6 +290,19 @@ paths:
           - type: boolean
           - type: 'null'
           title: Simulated
+      - name: person
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            maxLength: 100
+          - type: 'null'
+          description: Only usage of this person (imported for them or started by
+            them); `unattributed` for usage with no known person. Needs finops.people.read.
+          title: Person
+        description: Only usage of this person (imported for them or started by them);
+          `unattributed` for usage with no known person. Needs finops.people.read.
       - name: imported_by
         in: query
         required: false
@@ -278,6 +323,265 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/BreakdownOut'
+        '401':
+          description: Not signed in or the session expired.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '403':
+          description: Forbidden (role) or module_not_licensed for this workspace.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '404':
+          description: Not found in this workspace.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '422':
+          description: Invalid request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '503':
+          description: A required dependency (for example licensing) is unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /api/v1/finops/series:
+    get:
+      tags:
+      - finops
+      summary: Get Series
+      description: Spend over time in UTC periods. Per-person series need finops.people.read.
+      operationId: get_series
+      parameters:
+      - name: granularity
+        in: query
+        required: false
+        schema:
+          enum:
+          - day
+          - week
+          - month
+          type: string
+          default: day
+          title: Granularity
+      - name: dimension
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - enum:
+            - team
+            - person
+            - agent
+            - model
+            - provider
+            - source
+            type: string
+          - type: 'null'
+          description: One series per group of this dimension; omit for the total.
+          title: Dimension
+        description: One series per group of this dimension; omit for the total.
+      - name: top
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 20
+          minimum: 1
+          default: 6
+          title: Top
+      - name: from
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: From
+      - name: until
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Until
+      - name: agent_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Agent Id
+      - name: team
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            maxLength: 80
+          - type: 'null'
+          title: Team
+      - name: provider
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            maxLength: 100
+          - type: 'null'
+          title: Provider
+      - name: model
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            maxLength: 200
+          - type: 'null'
+          title: Model
+      - name: source
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - enum:
+            - native
+            - claude_code
+            - codex
+            - copilot
+            type: string
+          - type: 'null'
+          title: Source
+      - name: basis
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - enum:
+            - provider_reported
+            - estimated
+            - unpriced
+            type: string
+          - type: 'null'
+          title: Basis
+      - name: simulated
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: boolean
+          - type: 'null'
+          title: Simulated
+      - name: person
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            maxLength: 100
+          - type: 'null'
+          description: Only usage of this person (imported for them or started by
+            them); `unattributed` for usage with no known person. Needs finops.people.read.
+          title: Person
+        description: Only usage of this person (imported for them or started by them);
+          `unattributed` for usage with no known person. Needs finops.people.read.
+      - name: imported_by
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - const: me
+            type: string
+          - type: 'null'
+          description: '`me`: only usage imported from the caller''s own machine folders
+            and sources. Native runs have no importer and are excluded.'
+          title: Imported By
+        description: '`me`: only usage imported from the caller''s own machine folders
+          and sources. Native runs have no importer and are excluded.'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SeriesOut'
+        '401':
+          description: Not signed in or the session expired.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '403':
+          description: Forbidden (role) or module_not_licensed for this workspace.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '404':
+          description: Not found in this workspace.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '422':
+          description: Invalid request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '503':
+          description: A required dependency (for example licensing) is unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /api/v1/finops/platform/tenants:
+    get:
+      tags:
+      - finops
+      summary: List Tenant Spend
+      description: 'Platform operators: spend per tenant (organization) across the
+        deployment.'
+      operationId: list_tenant_spend
+      parameters:
+      - name: from
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: From
+      - name: until
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Until
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TenantSpendList'
         '401':
           description: Not signed in or the session expired.
           content:
@@ -422,6 +726,19 @@ paths:
           - type: boolean
           - type: 'null'
           title: Simulated
+      - name: person
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            maxLength: 100
+          - type: 'null'
+          description: Only usage of this person (imported for them or started by
+            them); `unattributed` for usage with no known person. Needs finops.people.read.
+          title: Person
+        description: Only usage of this person (imported for them or started by them);
+          `unattributed` for usage with no known person. Needs finops.people.read.
       - name: imported_by
         in: query
         required: false
@@ -978,6 +1295,153 @@ paths:
           type: string
           format: uuid
           title: Agent Id
+      responses:
+        '204':
+          description: Successful Response
+        '401':
+          description: Not signed in or the session expired.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '403':
+          description: Forbidden (role) or module_not_licensed for this workspace.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '404':
+          description: Not found in this workspace.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '422':
+          description: Invalid request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '503':
+          description: A required dependency (for example licensing) is unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /api/v1/finops/member-teams:
+    get:
+      tags:
+      - finops
+      summary: List Member Teams
+      description: People-to-team assignments, used for usage without an agent allocation.
+      operationId: list_member_teams
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MemberTeamList'
+        '401':
+          description: Not signed in or the session expired.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '403':
+          description: Forbidden (role) or module_not_licensed for this workspace.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '404':
+          description: Not found in this workspace.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '422':
+          description: Invalid request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '503':
+          description: A required dependency (for example licensing) is unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /api/v1/finops/member-teams/{user_id}:
+    put:
+      tags:
+      - finops
+      summary: Assign Member Team
+      operationId: assign_member_team
+      parameters:
+      - name: user_id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[A-Za-z0-9_.:@-]{1,100}$
+          title: User Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MemberTeamIn'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MemberTeamOut'
+        '401':
+          description: Not signed in or the session expired.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '403':
+          description: Forbidden (role) or module_not_licensed for this workspace.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '404':
+          description: Not found in this workspace.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '422':
+          description: Invalid request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '503':
+          description: A required dependency (for example licensing) is unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+    delete:
+      tags:
+      - finops
+      summary: Remove Member Team
+      operationId: remove_member_team
+      parameters:
+      - name: user_id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[A-Za-z0-9_.:@-]{1,100}$
+          title: User Id
       responses:
         '204':
           description: Successful Response
@@ -1715,6 +2179,52 @@ components:
       - snapshot_at
       - error
       title: BackfillSourceOut
+    BreakdownItemOut:
+      properties:
+        key:
+          type: string
+          title: Key
+        records:
+          type: integer
+          title: Records
+        estimated_records:
+          type: integer
+          title: Estimated Records
+        provider_reported_records:
+          type: integer
+          title: Provider Reported Records
+        missing_rate_records:
+          type: integer
+          title: Missing Rate Records
+        missing_token_records:
+          type: integer
+          title: Missing Token Records
+        costs:
+          items:
+            $ref: '#/components/schemas/CurrencyCost'
+          type: array
+          title: Costs
+        tokens:
+          $ref: '#/components/schemas/TokenTotals'
+        splits:
+          anyOf:
+          - items:
+              $ref: '#/components/schemas/CostGroupOut'
+            type: array
+          - type: 'null'
+          title: Splits
+          description: Sub-groups by the requested `split` dimension, if any
+      type: object
+      required:
+      - key
+      - records
+      - estimated_records
+      - provider_reported_records
+      - missing_rate_records
+      - missing_token_records
+      - costs
+      - tokens
+      title: BreakdownItemOut
     BreakdownOut:
       properties:
         window:
@@ -1723,6 +2233,7 @@ components:
           type: string
           enum:
           - team
+          - person
           - agent
           - model
           - provider
@@ -1730,9 +2241,21 @@ components:
           - session
           - date
           title: Dimension
+        split:
+          anyOf:
+          - type: string
+            enum:
+            - team
+            - person
+            - agent
+            - model
+            - provider
+            - source
+          - type: 'null'
+          title: Split
         items:
           items:
-            $ref: '#/components/schemas/CostGroupOut'
+            $ref: '#/components/schemas/BreakdownItemOut'
           type: array
           title: Items
         freshness:
@@ -2696,6 +3219,52 @@ components:
       title: LineTokens
       description: 'Null: the source did not report the category (usage.recorded.v1
         1.1); never zero.'
+    MemberTeamIn:
+      properties:
+        team:
+          type: string
+          maxLength: 80
+          minLength: 1
+          title: Team
+      additionalProperties: false
+      type: object
+      required:
+      - team
+      title: MemberTeamIn
+    MemberTeamList:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/MemberTeamOut'
+          type: array
+          title: Items
+      type: object
+      required:
+      - items
+      title: MemberTeamList
+    MemberTeamOut:
+      properties:
+        user_id:
+          type: string
+          title: User Id
+        team:
+          type: string
+          title: Team
+        updated_by:
+          type: string
+          format: uuid
+          title: Updated By
+        updated_at:
+          type: string
+          format: date-time
+          title: Updated At
+      type: object
+      required:
+      - user_id
+      - team
+      - updated_by
+      - updated_at
+      title: MemberTeamOut
     PriceVersionIn:
       properties:
         provider:
@@ -3040,6 +3609,133 @@ components:
       - totals
       - created_at
       title: RepricingOut
+    SeriesGroupOut:
+      properties:
+        key:
+          type: string
+          title: Key
+        records:
+          type: integer
+          title: Records
+        unmetered_records:
+          type: integer
+          title: Unmetered Records
+        total:
+          type: string
+          pattern: ^-?[0-9]+(\.[0-9]+)?$
+          title: Total
+          examples:
+          - '0.004'
+        points:
+          items:
+            $ref: '#/components/schemas/SeriesPointOut'
+          type: array
+          title: Points
+          description: One point per period, zero-filled
+      type: object
+      required:
+      - key
+      - records
+      - unmetered_records
+      - total
+      - points
+      title: SeriesGroupOut
+    SeriesOut:
+      properties:
+        window:
+          $ref: '#/components/schemas/Window'
+        granularity:
+          type: string
+          enum:
+          - day
+          - week
+          - month
+          title: Granularity
+        dimension:
+          anyOf:
+          - type: string
+            enum:
+            - team
+            - person
+            - agent
+            - model
+            - provider
+            - source
+          - type: 'null'
+          title: Dimension
+        currency:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Currency
+          description: Currency with the most priced records; null when nothing is
+            priced
+        periods:
+          items:
+            type: string
+            format: date
+          type: array
+          title: Periods
+        series:
+          items:
+            $ref: '#/components/schemas/SeriesGroupOut'
+          type: array
+          title: Series
+          description: Top groups by spend, highest first
+        other:
+          anyOf:
+          - $ref: '#/components/schemas/SeriesGroupOut'
+          - type: 'null'
+          description: Every group beyond `top`, folded
+        other_groups:
+          type: integer
+          title: Other Groups
+        other_currency_records:
+          type: integer
+          title: Other Currency Records
+          description: 'Priced in another currency: counted in records, not in amounts'
+        freshness:
+          $ref: '#/components/schemas/FreshnessOut'
+        notice:
+          type: string
+          title: Notice
+      type: object
+      required:
+      - window
+      - granularity
+      - dimension
+      - currency
+      - periods
+      - series
+      - other
+      - other_groups
+      - other_currency_records
+      - freshness
+      - notice
+      title: SeriesOut
+    SeriesPointOut:
+      properties:
+        period:
+          type: string
+          format: date
+          title: Period
+          description: UTC start of the day, ISO week (Monday) or month
+        records:
+          type: integer
+          title: Records
+        amount:
+          type: string
+          pattern: ^-?[0-9]+(\.[0-9]+)?$
+          title: Amount
+          description: Spend in the series currency; excludes unpriced
+          examples:
+          - '0.004'
+      type: object
+      required:
+      - period
+      - records
+      - amount
+      title: SeriesPointOut
     SkippedDayOut:
       properties:
         day:
@@ -3104,6 +3800,25 @@ components:
       - freshness
       - notice
       title: SummaryOut
+    TenantSpendList:
+      properties:
+        window:
+          $ref: '#/components/schemas/Window'
+        items:
+          items:
+            $ref: '#/components/schemas/CostGroupOut'
+          type: array
+          title: Items
+          description: One group per tenant; key is the tenant id
+        notice:
+          type: string
+          title: Notice
+      type: object
+      required:
+      - window
+      - items
+      - notice
+      title: TenantSpendList
     TokenTotals:
       properties:
         input_uncached:

@@ -82,3 +82,14 @@ def test_cursor_is_bound_to_tenant_and_query() -> None:
     with pytest.raises(InvalidCursorError):
         codec.decode(f"{body[:-2]}xx.{signature}", TENANT_A, "cost-lines:abc")
     assert UUID(str(TENANT_A))
+
+
+def test_series_periods_start_on_utc_days_mondays_and_month_starts() -> None:
+    from datetime import UTC, date, datetime
+
+    from agentos_finops.application.costs import periods
+
+    start, end = datetime(2026, 11, 28, tzinfo=UTC), datetime(2027, 1, 2, tzinfo=UTC)
+    assert periods(start, end, "month") == [date(2026, 11, 1), date(2026, 12, 1), date(2027, 1, 1)]
+    assert periods(start, end, "week")[:2] == [date(2026, 11, 23), date(2026, 11, 30)]
+    assert len(periods(start, end, "day")) == 35

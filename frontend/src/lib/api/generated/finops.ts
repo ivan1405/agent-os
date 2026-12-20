@@ -81,7 +81,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get Breakdown */
+        /**
+         * Get Breakdown
+         * @description Per-person groups (`dimension` or `split` = `person`) need finops.people.read.
+         */
         get: operations["get_breakdown"];
         put?: never;
         post?: never;
@@ -184,6 +187,64 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/finops/member-teams": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Member Teams
+         * @description People-to-team assignments, used for usage without an agent allocation.
+         */
+        get: operations["list_member_teams"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/finops/member-teams/{user_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Assign Member Team */
+        put: operations["assign_member_team"];
+        post?: never;
+        /** Remove Member Team */
+        delete: operations["remove_member_team"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/finops/platform/tenants": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Tenant Spend
+         * @description Platform operators: spend per tenant (organization) across the deployment.
+         */
+        get: operations["list_tenant_spend"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/finops/price-versions": {
         parameters: {
             query?: never;
@@ -253,6 +314,26 @@ export interface paths {
         };
         /** List Repricing Changes */
         get: operations["list_repricing_changes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/finops/series": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Series
+         * @description Spend over time in UTC periods. Per-person series need finops.people.read.
+         */
+        get: operations["get_series"];
         put?: never;
         post?: never;
         delete?: never;
@@ -441,18 +522,43 @@ export interface components {
              */
             status: "pending" | "completed" | "incomplete" | "unavailable" | "not_licensed" | "cancelled";
         };
+        /** BreakdownItemOut */
+        BreakdownItemOut: {
+            /** Costs */
+            costs: components["schemas"]["CurrencyCost"][];
+            /** Estimated Records */
+            estimated_records: number;
+            /** Key */
+            key: string;
+            /** Missing Rate Records */
+            missing_rate_records: number;
+            /** Missing Token Records */
+            missing_token_records: number;
+            /** Provider Reported Records */
+            provider_reported_records: number;
+            /** Records */
+            records: number;
+            /**
+             * Splits
+             * @description Sub-groups by the requested `split` dimension, if any
+             */
+            splits?: components["schemas"]["CostGroupOut"][] | null;
+            tokens: components["schemas"]["TokenTotals"];
+        };
         /** BreakdownOut */
         BreakdownOut: {
             /**
              * Dimension
              * @enum {string}
              */
-            dimension: "team" | "agent" | "model" | "provider" | "source" | "session" | "date";
+            dimension: "team" | "person" | "agent" | "model" | "provider" | "source" | "session" | "date";
             freshness: components["schemas"]["FreshnessOut"];
             /** Items */
-            items: components["schemas"]["CostGroupOut"][];
+            items: components["schemas"]["BreakdownItemOut"][];
             /** Notice */
             notice: string;
+            /** Split */
+            split?: ("team" | "person" | "agent" | "model" | "provider" | "source") | null;
             window: components["schemas"]["Window"];
         };
         /** BudgetIn */
@@ -939,6 +1045,33 @@ export interface components {
             /** Reasoning */
             reasoning: number | null;
         };
+        /** MemberTeamIn */
+        MemberTeamIn: {
+            /** Team */
+            team: string;
+        };
+        /** MemberTeamList */
+        MemberTeamList: {
+            /** Items */
+            items: components["schemas"]["MemberTeamOut"][];
+        };
+        /** MemberTeamOut */
+        MemberTeamOut: {
+            /** Team */
+            team: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /**
+             * Updated By
+             * Format: uuid
+             */
+            updated_by: string;
+            /** User Id */
+            user_id: string;
+        };
         /** PriceVersionIn */
         PriceVersionIn: {
             /**
@@ -1123,6 +1256,77 @@ export interface components {
              */
             until: string;
         };
+        /** SeriesGroupOut */
+        SeriesGroupOut: {
+            /** Key */
+            key: string;
+            /**
+             * Points
+             * @description One point per period, zero-filled
+             */
+            points: components["schemas"]["SeriesPointOut"][];
+            /** Records */
+            records: number;
+            /**
+             * Total
+             * @example 0.004
+             */
+            total: string;
+            /** Unmetered Records */
+            unmetered_records: number;
+        };
+        /** SeriesOut */
+        SeriesOut: {
+            /**
+             * Currency
+             * @description Currency with the most priced records; null when nothing is priced
+             */
+            currency: string | null;
+            /** Dimension */
+            dimension: ("team" | "person" | "agent" | "model" | "provider" | "source") | null;
+            freshness: components["schemas"]["FreshnessOut"];
+            /**
+             * Granularity
+             * @enum {string}
+             */
+            granularity: "day" | "week" | "month";
+            /** Notice */
+            notice: string;
+            /** @description Every group beyond `top`, folded */
+            other: components["schemas"]["SeriesGroupOut"] | null;
+            /**
+             * Other Currency Records
+             * @description Priced in another currency: counted in records, not in amounts
+             */
+            other_currency_records: number;
+            /** Other Groups */
+            other_groups: number;
+            /** Periods */
+            periods: string[];
+            /**
+             * Series
+             * @description Top groups by spend, highest first
+             */
+            series: components["schemas"]["SeriesGroupOut"][];
+            window: components["schemas"]["Window"];
+        };
+        /** SeriesPointOut */
+        SeriesPointOut: {
+            /**
+             * Amount
+             * @description Spend in the series currency; excludes unpriced
+             * @example 0.004
+             */
+            amount: string;
+            /**
+             * Period
+             * Format: date
+             * @description UTC start of the day, ISO week (Monday) or month
+             */
+            period: string;
+            /** Records */
+            records: number;
+        };
         /** SkippedDayOut */
         SkippedDayOut: {
             /** Day */
@@ -1157,6 +1361,17 @@ export interface components {
             /** Notice */
             notice: string;
             totals: components["schemas"]["CostGroupOut"];
+            window: components["schemas"]["Window"];
+        };
+        /** TenantSpendList */
+        TenantSpendList: {
+            /**
+             * Items
+             * @description One group per tenant; key is the tenant id
+             */
+            items: components["schemas"]["CostGroupOut"][];
+            /** Notice */
+            notice: string;
             window: components["schemas"]["Window"];
         };
         /** TokenTotals */
@@ -1601,14 +1816,18 @@ export interface operations {
             query: {
                 agent_id?: string | null;
                 basis?: ("provider_reported" | "estimated" | "unpriced") | null;
-                dimension: "team" | "agent" | "model" | "provider" | "source" | "session" | "date";
+                dimension: "team" | "person" | "agent" | "model" | "provider" | "source" | "session" | "date";
                 from?: string | null;
                 /** @description `me`: only usage imported from the caller's own machine folders and sources. Native runs have no importer and are excluded. */
                 imported_by?: "me" | null;
                 model?: string | null;
+                /** @description Only usage of this person (imported for them or started by them); `unattributed` for usage with no known person. Needs finops.people.read. */
+                person?: string | null;
                 provider?: string | null;
                 simulated?: boolean | null;
                 source?: ("native" | "claude_code" | "codex" | "copilot") | null;
+                /** @description Second dimension: each item carries its sub-groups in `splits`. */
+                split?: ("team" | "person" | "agent" | "model" | "provider" | "source") | null;
                 team?: string | null;
                 until?: string | null;
             };
@@ -1964,6 +2183,8 @@ export interface operations {
                 imported_by?: "me" | null;
                 limit?: number;
                 model?: string | null;
+                /** @description Only usage of this person (imported for them or started by them); `unattributed` for usage with no known person. Needs finops.people.read. */
+                person?: string | null;
                 provider?: string | null;
                 simulated?: boolean | null;
                 source?: ("native" | "claude_code" | "codex" | "copilot") | null;
@@ -2118,6 +2339,275 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CoverageOut"];
+                };
+            };
+            /** @description Not signed in or the session expired. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden (role) or module_not_licensed for this workspace. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not found in this workspace. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Invalid request. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A required dependency (for example licensing) is unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    list_member_teams: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemberTeamList"];
+                };
+            };
+            /** @description Not signed in or the session expired. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden (role) or module_not_licensed for this workspace. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not found in this workspace. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Invalid request. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A required dependency (for example licensing) is unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    assign_member_team: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemberTeamIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemberTeamOut"];
+                };
+            };
+            /** @description Not signed in or the session expired. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden (role) or module_not_licensed for this workspace. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not found in this workspace. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Invalid request. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A required dependency (for example licensing) is unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    remove_member_team: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not signed in or the session expired. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden (role) or module_not_licensed for this workspace. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not found in this workspace. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Invalid request. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A required dependency (for example licensing) is unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    list_tenant_spend: {
+        parameters: {
+            query?: {
+                from?: string | null;
+                until?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantSpendList"];
                 };
             };
             /** @description Not signed in or the session expired. */
@@ -2577,6 +3067,89 @@ export interface operations {
             };
         };
     };
+    get_series: {
+        parameters: {
+            query?: {
+                agent_id?: string | null;
+                basis?: ("provider_reported" | "estimated" | "unpriced") | null;
+                /** @description One series per group of this dimension; omit for the total. */
+                dimension?: ("team" | "person" | "agent" | "model" | "provider" | "source") | null;
+                from?: string | null;
+                granularity?: "day" | "week" | "month";
+                /** @description `me`: only usage imported from the caller's own machine folders and sources. Native runs have no importer and are excluded. */
+                imported_by?: "me" | null;
+                model?: string | null;
+                /** @description Only usage of this person (imported for them or started by them); `unattributed` for usage with no known person. Needs finops.people.read. */
+                person?: string | null;
+                provider?: string | null;
+                simulated?: boolean | null;
+                source?: ("native" | "claude_code" | "codex" | "copilot") | null;
+                team?: string | null;
+                top?: number;
+                until?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SeriesOut"];
+                };
+            };
+            /** @description Not signed in or the session expired. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden (role) or module_not_licensed for this workspace. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not found in this workspace. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Invalid request. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A required dependency (for example licensing) is unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     get_summary: {
         parameters: {
             query?: {
@@ -2586,6 +3159,8 @@ export interface operations {
                 /** @description `me`: only usage imported from the caller's own machine folders and sources. Native runs have no importer and are excluded. */
                 imported_by?: "me" | null;
                 model?: string | null;
+                /** @description Only usage of this person (imported for them or started by them); `unattributed` for usage with no known person. Needs finops.people.read. */
+                person?: string | null;
                 provider?: string | null;
                 simulated?: boolean | null;
                 source?: ("native" | "claude_code" | "codex" | "copilot") | null;

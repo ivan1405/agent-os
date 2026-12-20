@@ -17,5 +17,5 @@ def test_every_public_route_is_versioned_and_documents_errors() -> None:
     public = {path for path in document["paths"] if not path.startswith("/health/")}
     assert all(path.startswith("/api/v1/finops/") for path in public)
     operations = [op for path in public for op in document["paths"][path].values()]
-    assert len(operations) == 21
+    assert len(operations) == 26
     assert all({"401", "403", "404", "422", "503"} <= set(op["responses"]) for op in operations)

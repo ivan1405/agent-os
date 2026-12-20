@@ -45,6 +45,7 @@ def fact_columns(fact: UsageFact) -> dict[str, Any]:
         "session_id": fact.session_id,
         "simulated": fact.simulated,
         "imported_by": fact.imported_by,
+        "initiated_by": fact.initiated_by,
         "input_uncached": fact.input_uncached,
         "cache_read": fact.cache_read,
         "cache_write": fact.cache_write,
@@ -86,6 +87,7 @@ def fact_from_row(row: Row[Any]) -> UsageFact:
         provider_reported_currency=data["provider_reported_currency"],
         producer_rate_version=data["producer_rate_version"],
         producer_estimated_cost=Decimal(estimated) if estimated is not None else None,
+        initiated_by=data["initiated_by"],
     )
 
 
@@ -139,17 +141,19 @@ async def store_usage(conn: AsyncConnection, fact: UsageFact, via: str, now: dat
         ),
     )
     stored = (await conn.execute(statement.returning(cost_lines.c.usage_id))).first() is not None
-    if not stored and fact.imported_by is not None:
-        # A redelivery (or backfill) can name who the usage was imported for after the line
-        # was first stored without it; record that without touching the priced line.
+    for column, person in (("imported_by", fact.imported_by), ("initiated_by", fact.initiated_by)):
+        if stored or person is None:
+            continue
+        # A redelivery (or backfill) can name the person behind the usage after the line was
+        # first stored without it; record that without touching the priced line.
         await conn.execute(
             update(cost_lines)
             .where(
                 cost_lines.c.tenant_id == fact.tenant_id,
                 cost_lines.c.usage_id == fact.usage_id,
-                cost_lines.c.imported_by.is_(None),
+                cost_lines.c[column].is_(None),
             )
-            .values(imported_by=fact.imported_by)
+            .values({column: person})
         )
     return stored
 

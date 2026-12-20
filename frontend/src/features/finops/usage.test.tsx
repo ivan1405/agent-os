@@ -55,4 +55,62 @@ describe("Usage & cost", () => {
     expect(await screen.findAllByText("Not shown for only my activity")).not.toHaveLength(0);
     server.events.removeAllListeners();
   });
+
+  it("drills from teams to the people in a team to what one person uses", async () => {
+    signInAs("ada@northwind.example");
+    const { router, user } = renderApp("/usage");
+    await findPage("Usage & cost");
+    const teams = await screen.findByRole("list", { name: "Teams" });
+    expect(within(teams).getAllByText(/^Top spender: /).length).toBeGreaterThan(0);
+    await user.click(within(teams).getByRole("button", { name: /^Engineering/ }));
+    expect(router.state.location.search).toContain("team=Engineering");
+    const people = await screen.findByRole("list", { name: "People in Engineering" });
+    await user.click(await within(people).findByRole("button", { name: /^Grace Hopper/ }));
+    expect(router.state.location.search).toMatch(/person=[0-9a-f-]{36}/);
+    expect(await screen.findByRole("heading", { name: "Inside Grace Hopper" })).toBeInTheDocument();
+    expect(await screen.findByRole("list", { name: "Models used by Grace Hopper" })).toBeVisible();
+    const scope = screen.getByRole("navigation", { name: "Spend scope" });
+    await user.click(within(scope).getByRole("button", { name: "Engineering" }));
+    expect(router.state.location.search).not.toContain("person=");
+    expect(await screen.findByRole("list", { name: "People in Engineering" })).toBeVisible();
+  });
+
+  it("keeps spend per person to admins", async () => {
+    const people: string[] = [];
+    server.events.on("request:start", ({ request }) => {
+      const p = new URL(request.url).searchParams;
+      if (p.get("dimension") === "person" || p.get("split") === "person" || p.get("person"))
+        people.push(request.url);
+    });
+    signInAs("grace@northwind.example");
+    renderApp("/usage?split=person&person=a1000000-0000-4000-8000-000000000001");
+    await findPage("Usage & cost");
+    expect(await screen.findByRole("list", { name: "Teams" })).toBeVisible();
+    expect(screen.getByText("Spend per person is visible to workspace admins.")).toBeVisible();
+    const split = screen.getByRole("radiogroup", { name: "Split spend by" });
+    expect(within(split).queryByRole("radio", { name: "Person" })).not.toBeInTheDocument();
+    expect(people).toEqual([]);
+    server.events.removeAllListeners();
+  });
+
+  it("charts spend per week or month from one grouped series request", async () => {
+    const series: URLSearchParams[] = [];
+    server.events.on("request:start", ({ request }) => {
+      const url = new URL(request.url);
+      if (url.pathname === "/api/v1/finops/series") series.push(url.searchParams);
+    });
+    signInAs("ada@northwind.example");
+    const { router, user } = renderApp("/usage?range=90d");
+    await findPage("Usage & cost");
+    expect(
+      await screen.findByRole("heading", { name: "Spend over time by team" }),
+    ).toBeInTheDocument();
+    await waitFor(() => expect(series.at(-1)?.get("granularity")).toBe("week"));
+    expect(series.at(-1)?.get("dimension")).toBe("team");
+    await user.click(screen.getByRole("radio", { name: "Month" }));
+    expect(router.state.location.search).toContain("every=month");
+    await waitFor(() => expect(series.at(-1)?.get("granularity")).toBe("month"));
+    expect(await screen.findByText(/UTC months/)).toBeInTheDocument();
+    server.events.removeAllListeners();
+  });
 });

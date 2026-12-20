@@ -44,6 +44,7 @@ cost_lines = Table(
     Column("session_id", String(200), nullable=True),
     Column("simulated", Boolean, nullable=False),
     Column("imported_by", String(100), nullable=True),
+    Column("initiated_by", String(100), nullable=True),
     Column("input_uncached", BigInteger, nullable=True),
     Column("cache_read", BigInteger, nullable=True),
     Column("cache_write", BigInteger, nullable=True),
@@ -111,6 +112,18 @@ team_allocations = Table(
     metadata,
     Column("tenant_id", Uuid, primary_key=True),
     Column("agent_id", Uuid, primary_key=True),
+    Column("team", String(80), nullable=False),
+    Column("updated_by", Uuid, nullable=False),
+    Column("updated_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+)
+
+# People-to-team assignments: usage without an agent allocation (most imported sessions) is
+# charged to the team of the person it was imported for or who started the run.
+member_teams = Table(
+    "member_teams",
+    metadata,
+    Column("tenant_id", Uuid, primary_key=True),
+    Column("user_id", String(100), primary_key=True),
     Column("team", String(80), nullable=False),
     Column("updated_by", Uuid, nullable=False),
     Column("updated_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
