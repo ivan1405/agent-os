@@ -327,7 +327,7 @@ def _series_group_out(group: costs.SeriesGroup, periods: list[date]) -> SeriesGr
     return SeriesGroupOut(
         key=group.key,
         records=group.records,
-        unpriced_records=group.unpriced_records,
+        unmetered_records=group.unmetered_records,
         total=format_decimal(group.total),
         points=[
             SeriesPointOut(

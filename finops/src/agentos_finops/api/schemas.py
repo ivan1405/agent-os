@@ -118,7 +118,7 @@ class SeriesPointOut(_Out):
 class SeriesGroupOut(_Out):
     key: str
     records: int
-    unpriced_records: int
+    unmetered_records: int
     total: AmountText
     points: list[SeriesPointOut] = Field(description="One point per period, zero-filled")
 

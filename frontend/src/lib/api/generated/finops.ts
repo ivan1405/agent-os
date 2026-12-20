@@ -1272,8 +1272,8 @@ export interface components {
              * @example 0.004
              */
             total: string;
-            /** Unpriced Records */
-            unpriced_records: number;
+            /** Unmetered Records */
+            unmetered_records: number;
         };
         /** SeriesOut */
         SeriesOut: {

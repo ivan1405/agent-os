@@ -254,13 +254,13 @@ def periods(from_at: datetime, until_at: datetime, granularity: str) -> list[dat
 class SeriesGroup:
     key: str
     records: int = 0
-    unpriced_records: int = 0
+    unmetered_records: int = 0
     total: Decimal = Decimal(0)
     points: dict[date, tuple[int, Decimal]] = field(default_factory=dict)
 
     def add(self, period: date, records: int, amount: Decimal, unpriced: bool) -> None:
         self.records += records
-        self.unpriced_records += records if unpriced else 0
+        self.unmetered_records += records if unpriced else 0
         self.total += amount
         seen, spent = self.points.get(period, (0, Decimal(0)))
         self.points[period] = (seen + records, spent + amount)
@@ -328,7 +328,7 @@ async def series(
         other = other or SeriesGroup(key=OTHER_GROUP)
         for when, (records, amount) in group.points.items():
             other.add(when, records, amount, False)
-        other.unpriced_records += group.unpriced_records
+        other.unmetered_records += group.unmetered_records
     return Series(
         currency=currency,
         periods=periods(filters.from_at, filters.until_at, granularity),

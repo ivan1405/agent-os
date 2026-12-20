@@ -3617,9 +3617,9 @@ components:
         records:
           type: integer
           title: Records
-        unpriced_records:
+        unmetered_records:
           type: integer
-          title: Unpriced Records
+          title: Unmetered Records
         total:
           type: string
           pattern: ^-?[0-9]+(\.[0-9]+)?$
@@ -3636,7 +3636,7 @@ components:
       required:
       - key
       - records
-      - unpriced_records
+      - unmetered_records
       - total
       - points
       title: SeriesGroupOut

@@ -382,7 +382,7 @@ export const finopsHandlers = [
       return {
         key,
         records: records.length,
-        unpriced_records: records.filter((u) => u.cost === null).length,
+        unmetered_records: records.filter((u) => u.cost === null).length,
         total: records.reduce((s, u) => s + Number(u.cost ?? 0), 0).toFixed(6),
         points: periods.map((period) => ({
           period,
