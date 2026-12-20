@@ -24,6 +24,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/ingestion/connections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List remote account connections and their latest aggregate reports
+         * @description Action `ingestion.sources.read`.
+         */
+        get: operations["listConnections"];
+        put?: never;
+        /**
+         * Connect an organization account for automatic usage collection
+         * @description Action `ingestion.sources.manage`. Provider permissions are checked during synchronization.
+         */
+        post: operations["createConnection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ingestion/connections/{connection_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove a connection and its stored credential and report
+         * @description Action `ingestion.sources.manage`. Does not revoke the provider credential or delete a registered agent.
+         */
+        delete: operations["deleteConnection"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/ingestion/imports/{import_id}": {
         parameters: {
             query?: never;
@@ -166,7 +210,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * List sources with import status
+         * List local and push-only sources with import status
          * @description Action `ingestion.sources.read`.
          */
         get: operations["listSources"];
@@ -280,10 +324,10 @@ export interface paths {
         };
         /**
          * Coding tools found in imported sessions, with their activity and agent mapping
-         * @description One item per coding tool that has a source or imported sessions in the
-         *     caller's tenant, most sessions first. Counts and token sums cover every
-         *     imported session; cost is FinOps' (`source` dimension). Action
-         *     `ingestion.sessions.read`.
+         * @description One item per local coding tool that has a source or imported sessions,
+         *     and one per remote connection in the caller's tenant. Session counts
+         *     and token sums cover imported sessions only; remote reports are not
+         *     session records. Action `ingestion.sessions.read`.
          */
         get: operations["listTools"];
         put?: never;
@@ -375,6 +419,33 @@ export interface components {
             input_uncached?: number | null;
             output?: number | null;
             reasoning?: number | null;
+        };
+        Connection: {
+            /** Format: uuid */
+            agent_id: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** @enum {string|null} */
+            failure: "invalid_credentials" | "not_licensed" | "provider_unavailable" | "invalid_report" | null;
+            /** Format: uuid */
+            id: string;
+            kind: components["schemas"]["RemoteKind"];
+            /** Format: date-time */
+            last_sync_at: string | null;
+            name: string;
+            organization: string | null;
+            report: components["schemas"]["RemoteReport"] | null;
+        };
+        ConnectionCreate: {
+            kind: components["schemas"]["RemoteKind"];
+            name: string;
+            /** @description GitHub organization slug; required only for GitHub Copilot. */
+            organization?: string | null;
+            /** Format: password */
+            token: string;
+        };
+        ConnectionPage: components["schemas"]["Page"] & {
+            items?: components["schemas"]["Connection"][];
         };
         /**
          * @description Row outcomes. `accepted`: produced at least one new normalized record.
@@ -527,6 +598,23 @@ export interface components {
         QuarantinePage: components["schemas"]["Page"] & {
             items?: components["schemas"]["QuarantineEntry"][];
         };
+        /** @enum {string} */
+        RemoteKind: "github_copilot" | "openai";
+        RemoteReport: {
+            /** @description GitHub Copilot active users on end_day only. */
+            active_users: number | null;
+            /** Format: date */
+            end_day: string;
+            /** @description OpenAI completion input tokens including cached input. */
+            input_tokens: number | null;
+            models: string[];
+            output_tokens: number | null;
+            requests: number | null;
+            /** Format: date */
+            start_day: string;
+            /** @description USD billed by OpenAI across all API products in the reporting window. */
+            usd_amount: string | null;
+        };
         Root: {
             /** @description The mount exists and is readable. */
             available: boolean;
@@ -583,7 +671,8 @@ export interface components {
         SourceCreate: {
             /** @default true */
             enabled: boolean;
-            kind: components["schemas"]["SourceKind"];
+            /** @enum {string} */
+            kind: "claude_code" | "codex" | "copilot" | "normalized_batch";
             name: string;
             /** @description Incremental polling interval; null means manual imports only. */
             poll_interval_seconds?: number | null;
@@ -591,7 +680,7 @@ export interface components {
             root?: string | null;
         };
         /** @enum {string} */
-        SourceKind: "claude_code" | "codex" | "copilot" | "normalized_batch";
+        SourceKind: "claude_code" | "codex" | "copilot" | "normalized_batch" | "github_copilot" | "openai";
         SourcePage: components["schemas"]["Page"] & {
             items?: components["schemas"]["Source"][];
         };
@@ -637,9 +726,11 @@ export interface components {
              * @description The registry agent every source of this tool maps to; null when a source is unmapped or they map to different agents.
              */
             agent_id: string | null;
+            /** @description Display name of a remote connection. */
+            connection_name?: string;
             /** Format: date-time */
             first_active_at: string | null;
-            kind: components["schemas"]["ToolKind"];
+            kind: components["schemas"]["ToolKind"] | components["schemas"]["RemoteKind"];
             /** Format: date-time */
             last_active_at: string | null;
             /** @description Sessions attributed to an agent through their project or source. */
@@ -788,6 +879,87 @@ export interface operations {
             409: components["responses"]["Error"];
             413: components["responses"]["Error"];
             422: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    listConnections: {
+        parameters: {
+            query?: {
+                /** @description Opaque cursor from `next_cursor`, signed and bound to the tenant and filters. */
+                cursor?: components["parameters"]["Cursor"];
+                limit?: components["parameters"]["Limit"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of connections without credentials. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionPage"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    createConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConnectionCreate"];
+            };
+        };
+        responses: {
+            /** @description Connection created and waiting for the first sync. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Connection"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    deleteConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                connection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Connection removed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
             503: components["responses"]["Error"];
         };
     };

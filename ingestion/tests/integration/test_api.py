@@ -4,6 +4,7 @@ import json
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Any
+from uuid import UUID
 
 import httpx
 import pytest
@@ -11,9 +12,12 @@ import yaml
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from agentos_ingestion.adapters.connection_secrets import ConnectionSecrets
 from agentos_ingestion.config import Limits, RootConfig, load_settings
+from agentos_ingestion.connectors.remote import connectors
 from agentos_ingestion.domain.cursor import CursorCodec, derive_key
 from agentos_ingestion.main import Services, create_app
+from agentos_ingestion.workers.remote import RemotePoller
 from agentos_ingestion.workers.worker import Worker
 
 from .support import (
@@ -37,6 +41,7 @@ OTHER_AGENT = "7a1b2c3d-0000-4000-8000-00000000000b"
 SESSION_1 = "5c0f6d1e-2b7a-4c1d-9e30-7a1f2b3c4d01"
 SESSION_2 = "5c0f6d1e-2b7a-4c1d-9e30-7a1f2b3c4d02"
 NO_TOKENS = dict.fromkeys(["input_uncached", "cache_read", "cache_write", "output", "reasoning"])
+CONNECTION_SECRETS = ConnectionSecrets("test-service-key")
 
 
 @dataclass
@@ -97,6 +102,7 @@ async def api(engine: AsyncEngine) -> AsyncIterator[Api]:
         auth=platform.auth(http),
         cursors=CursorCodec(derive_key("s" * 32, "ingestion-cursor-v1")),
         roots=roots,
+        credentials=CONNECTION_SECRETS,
     )
     app = create_app(settings, services)
     transport = httpx.ASGITransport(app=app)
@@ -122,6 +128,7 @@ async def test_served_schema_declares_the_same_request_bodies_as_the_contract(ap
     expected = [
         "PATCH /api/v1/ingestion/sources/{source_id}",
         "POST /api/v1/ingestion/batches",
+        "POST /api/v1/ingestion/connections",
         "POST /api/v1/ingestion/sources",
         "POST /api/v1/ingestion/sources/{source_id}/imports",
         "PUT /api/v1/ingestion/projects/{project_key}/mapping",
@@ -133,6 +140,82 @@ async def test_served_schema_declares_the_same_request_bodies_as_the_contract(ap
         "schema_version",
         "source_id",
     ]
+
+
+async def test_remote_connection_is_scoped_polled_mappable_and_removable(api: Api) -> None:
+    path = "/api/v1/ingestion/connections"
+    body = {"name": "API activity", "kind": "openai", "token": "test-admin-key"}
+    assert (await api.client.post(path, json=body, headers=api.viewer())).status_code == 403
+    response = await api.client.post(path, json=body, headers=api.admin())
+    assert response.status_code == 201, response.text
+    connection = response.json()
+    assert "test-admin-key" not in response.text
+    assert (connection["report"], connection["last_sync_at"], connection["failure"]) == (
+        None,
+        None,
+        None,
+    )
+    url = f"{path}/{connection['id']}"
+    assert (await api.client.delete(url, headers=api.other())).status_code == 404
+    assert (await api.client.get(path, headers=api.other())).json() == {
+        "items": [],
+        "next_cursor": None,
+    }
+    assert (await api.client.get("/api/v1/ingestion/sources", headers=api.viewer())).json()[
+        "items"
+    ] == []
+
+    async with api.engine.connect() as conn:
+        ciphertext = await conn.scalar(text("SELECT credential FROM remote_connections"))
+    assert isinstance(ciphertext, bytes) and b"test-admin-key" not in ciphertext
+
+    requests: list[str] = []
+
+    def provider(request: httpx.Request) -> httpx.Response:
+        assert request.headers["Authorization"] == "Bearer test-admin-key"
+        requests.append(request.url.path)
+        result = (
+            {"input_tokens": 30, "output_tokens": 10, "num_model_requests": 2, "model": "gpt-5"}
+            if request.url.path.endswith("/completions")
+            else {"amount": {"value": 0.11, "currency": "usd"}}
+        )
+        return httpx.Response(200, json={"data": [{"results": [result]}], "has_more": False})
+
+    async with (
+        api.platform.http() as auth_http,
+        httpx.AsyncClient(transport=httpx.MockTransport(provider)) as provider_http,
+    ):
+        entitlements = api.platform.auth(auth_http).entitlements
+        assert entitlements is not None
+        poller = RemotePoller(
+            api.engine, CONNECTION_SECRETS, connectors(provider_http), entitlements
+        )
+        assert await poller.run_once() == UUID(connection["id"])
+        assert await poller.run_once() is None
+    assert requests == ["/v1/organization/usage/completions", "/v1/organization/costs"]
+    page = (await api.client.get(path, headers=api.viewer())).json()
+    synced = page["items"][0]
+    assert synced["last_sync_at"] and synced["report"]["usd_amount"] == "0.11"
+    assert synced["report"]["input_tokens"] == 30
+    tools_path = "/api/v1/ingestion/tools"
+    tool = (await api.client.get(tools_path, headers=api.viewer())).json()["items"][0]
+    assert (tool["kind"], tool["connection_name"], tool["models"]) == (
+        "openai",
+        "API activity",
+        ["gpt-5"],
+    )
+    assert tool["session_count"] == 0
+    source = f"/api/v1/ingestion/sources/{connection['id']}"
+    assert (
+        await api.client.patch(source, json={"agent_id": AGENT}, headers=api.admin())
+    ).status_code == 200
+    assert (await api.client.get(path, headers=api.viewer())).json()["items"][0][
+        "agent_id"
+    ] == AGENT
+    assert (await api.client.delete(url, headers=api.admin())).status_code == 204
+    assert (await api.client.get(tools_path, headers=api.viewer())).json() == {"items": []}
+    async with api.engine.connect() as conn:
+        assert await conn.scalar(text("SELECT count(*) FROM remote_connections")) == 0
 
 
 async def test_fixture_import_reports_status_quarantine_and_sessions(api: Api) -> None:

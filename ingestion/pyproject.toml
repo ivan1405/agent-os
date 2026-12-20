@@ -8,6 +8,7 @@ dependencies = [
     "agentos-messaging[sqlalchemy]",
     "agentos-service-kit",
     "alembic>=1.14,<2",
+    "cryptography>=44",
     "fastapi>=0.115,<1",
     "httpx>=0.28,<1",
     "psycopg[binary]>=3.2,<4",

@@ -23,6 +23,7 @@ from fastapi import FastAPI
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
+from agentos_ingestion.adapters.connection_secrets import ConnectionSecrets
 from agentos_ingestion.api.routes import RouteContext, build_router
 from agentos_ingestion.config import MODULE_ID, RootConfig, Settings, load_settings
 from agentos_ingestion.domain.cursor import CursorCodec, derive_key
@@ -35,6 +36,7 @@ class Services:
     cursors: CursorCodec
     roots: Mapping[str, RootConfig]
     owned: list[httpx.AsyncClient] = field(default_factory=list)
+    credentials: ConnectionSecrets | None = None
 
 
 def build_auth(settings: Settings, service_secret: str, http: httpx.AsyncClient) -> Auth:
@@ -51,7 +53,9 @@ def build_services(settings: Settings) -> Services:
     secrets = settings.secrets_dir
     service_secret = read_secret(secrets / "service_secret")
     engine = create_async_engine(
-        settings.database_url(read_secret(secrets / "db_password")), pool_pre_ping=True
+        settings.database_url(read_secret(secrets / "db_password")),
+        pool_pre_ping=True,
+        hide_parameters=True,
     )
     http = httpx.AsyncClient()
     return Services(
@@ -60,6 +64,7 @@ def build_services(settings: Settings) -> Services:
         cursors=CursorCodec(derive_key(service_secret, "ingestion-cursor-v1")),
         roots={root.name: root for root in settings.roots},
         owned=[http],
+        credentials=ConnectionSecrets(service_secret),
     )
 
 
@@ -85,6 +90,10 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
     install_error_handlers(app)
     app.include_router(health_router({"database": database}))
     app.include_router(
-        build_router(RouteContext(engine, services.auth, services.cursors, services.roots))
+        build_router(
+            RouteContext(
+                engine, services.auth, services.cursors, services.roots, services.credentials
+            )
+        )
     )
     return app

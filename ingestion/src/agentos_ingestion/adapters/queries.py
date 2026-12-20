@@ -12,6 +12,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection
 
+from agentos_ingestion.adapters.remote_connections import REMOTE_KINDS
 from agentos_ingestion.adapters.store import iso
 from agentos_ingestion.adapters.tables import (
     event_outbox,
@@ -19,6 +20,7 @@ from agentos_ingestion.adapters.tables import (
     import_runs,
     projects,
     quarantine,
+    remote_connections,
     sessions,
     source_files,
     sources,
@@ -244,7 +246,9 @@ async def update_source(
 async def list_sources(
     conn: AsyncConnection, tenant_id: UUID, after: dict[str, Any] | None, limit: int
 ) -> tuple[list[Row[Any]], dict[str, Any] | None]:
-    query = select(sources).where(sources.c.tenant_id == tenant_id)
+    query = select(sources).where(
+        sources.c.tenant_id == tenant_id, sources.c.kind.not_in(REMOTE_KINDS)
+    )
     if after:
         created, last_id = _parse(after["c"]), UUID(after["i"])
         query = query.where(
@@ -437,7 +441,7 @@ async def queue_due_polls(conn: AsyncConnection) -> int:
             SELECT gen_random_uuid(), s.tenant_id, s.id, 'poll', 'queued'
             FROM sources s
             WHERE s.enabled AND s.poll_interval_seconds IS NOT NULL
-              AND s.kind <> 'normalized_batch'
+              AND s.root IS NOT NULL
               AND NOT EXISTS (
                 SELECT 1 FROM import_runs r WHERE r.tenant_id = s.tenant_id
                   AND r.source_id = s.id
@@ -775,6 +779,40 @@ async def list_tools(conn: AsyncConnection, tenant_id: UUID) -> list[dict[str, A
                 "tokens": _token_sums(sums._mapping) if sums else _NO_TOKENS,
             }
         )
+    for connection in await conn.execute(
+        select(
+            sources.c.kind,
+            sources.c.id,
+            sources.c.name,
+            sources.c.agent_id,
+            remote_connections.c.report,
+        )
+        .select_from(sources.join(remote_connections))
+        .where(sources.c.tenant_id == tenant_id)
+        .order_by(sources.c.kind, sources.c.id)
+    ):
+        remote = connection.report or {}
+        items.append(
+            {
+                "kind": connection.kind,
+                "connection_name": connection.name,
+                "agent_id": str(connection.agent_id) if connection.agent_id else None,
+                "sources": [
+                    {
+                        "id": str(connection.id),
+                        "agent_id": str(connection.agent_id) if connection.agent_id else None,
+                        "simulated": False,
+                    }
+                ],
+                "session_count": 0,
+                "mapped_session_count": 0,
+                "project_count": 0,
+                "first_active_at": None,
+                "last_active_at": None,
+                "models": remote.get("models", []),
+                "tokens": _NO_TOKENS,
+            }
+        )
     return sorted(items, key=lambda item: (-int(item["session_count"]), str(item["kind"])))
 
 
@@ -941,7 +979,13 @@ async def usage_page(
 
 
 async def coverage(conn: AsyncConnection, tenant_id: UUID) -> dict[str, Any]:
-    rows = (await conn.execute(select(sources).where(sources.c.tenant_id == tenant_id))).all()
+    rows = (
+        await conn.execute(
+            select(sources).where(
+                sources.c.tenant_id == tenant_id, sources.c.kind.not_in(REMOTE_KINDS)
+            )
+        )
+    ).all()
     gaps = []
     for row in rows:
         status = await _status(conn, tenant_id, row)

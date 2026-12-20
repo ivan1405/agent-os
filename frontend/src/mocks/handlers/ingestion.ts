@@ -124,6 +124,11 @@ function findSource(data: TenantData, id: unknown): Source | undefined {
 }
 
 export const ingestionHandlers = [
+  http.get(`${API}/ingestion/connections`, async () => {
+    const ctx = await guard("ingestion.sources.read");
+    if (ctx instanceof Response) return ctx;
+    return HttpResponse.json({ items: [], next_cursor: null });
+  }),
   http.get(`${API}/ingestion/roots`, async () => {
     const ctx = await guard("ingestion.sources.read");
     if (ctx instanceof Response) return ctx;

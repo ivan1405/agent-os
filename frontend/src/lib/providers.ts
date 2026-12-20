@@ -30,6 +30,10 @@ export function providerForSource(source: string): ProviderKey {
     case "codex":
     case "copilot":
       return providerForTool(source);
+    case "github_copilot":
+      return "microsoft";
+    case "openai":
+      return "openai";
     default:
       return "generic";
   }

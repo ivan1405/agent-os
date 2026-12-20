@@ -66,6 +66,63 @@ tags:
   - name: usage
   - name: internal
 paths:
+  /api/v1/ingestion/connections:
+    get:
+      tags: [sources]
+      operationId: listConnections
+      summary: List remote account connections and their latest aggregate reports
+      description: Action `ingestion.sources.read`.
+      parameters:
+        - {$ref: "#/components/parameters/Cursor"}
+        - {$ref: "#/components/parameters/Limit"}
+      responses:
+        "200":
+          description: One page of connections without credentials.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ConnectionPage"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+    post:
+      tags: [sources]
+      operationId: createConnection
+      summary: Connect an organization account for automatic usage collection
+      description: Action `ingestion.sources.manage`. Provider permissions are checked during synchronization.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ConnectionCreate"}
+      responses:
+        "201":
+          description: Connection created and waiting for the first sync.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Connection"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+        "422": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+  /api/v1/ingestion/connections/{connection_id}:
+    delete:
+      tags: [sources]
+      operationId: deleteConnection
+      summary: Remove a connection and its stored credential and report
+      description: Action `ingestion.sources.manage`. Does not revoke the provider credential or delete a registered agent.
+      parameters:
+        - name: connection_id
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      responses:
+        "204": {description: Connection removed.}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
   /api/v1/ingestion/roots:
     get:
       tags: [sources]
@@ -93,7 +150,7 @@ paths:
     get:
       tags: [sources]
       operationId: listSources
-      summary: List sources with import status
+      summary: List local and push-only sources with import status
       description: Action `ingestion.sources.read`.
       parameters:
         - {$ref: "#/components/parameters/Cursor"}
@@ -362,10 +419,10 @@ paths:
       operationId: listTools
       summary: Coding tools found in imported sessions, with their activity and agent mapping
       description: |
-        One item per coding tool that has a source or imported sessions in the
-        caller's tenant, most sessions first. Counts and token sums cover every
-        imported session; cost is FinOps' (`source` dimension). Action
-        `ingestion.sessions.read`.
+        One item per local coding tool that has a source or imported sessions,
+        and one per remote connection in the caller's tenant. Session counts
+        and token sums cover imported sessions only; remote reports are not
+        session records. Action `ingestion.sessions.read`.
       responses:
         "200":
           description: The tenant's coding tools.
@@ -545,7 +602,51 @@ components:
       enum: [claude_code, codex, copilot]
     SourceKind:
       type: string
-      enum: [claude_code, codex, copilot, normalized_batch]
+      enum: [claude_code, codex, copilot, normalized_batch, github_copilot, openai]
+    RemoteKind:
+      type: string
+      enum: [github_copilot, openai]
+    ConnectionCreate:
+      type: object
+      additionalProperties: false
+      required: [kind, name, token]
+      properties:
+        kind: {$ref: "#/components/schemas/RemoteKind"}
+        name: {type: string, minLength: 1, maxLength: 80, pattern: '\S'}
+        organization: {type: [string, "null"], pattern: "^[a-zA-Z0-9][a-zA-Z0-9-]{0,38}$", description: GitHub organization slug; required only for GitHub Copilot.}
+        token: {type: string, format: password, writeOnly: true, minLength: 1, maxLength: 4096}
+    Connection:
+      type: object
+      additionalProperties: false
+      required: [id, kind, name, organization, agent_id, created_at, last_sync_at, failure, report]
+      properties:
+        id: {type: string, format: uuid}
+        kind: {$ref: "#/components/schemas/RemoteKind"}
+        name: {type: string}
+        organization: {type: [string, "null"]}
+        agent_id: {type: [string, "null"], format: uuid}
+        created_at: {type: string, format: date-time}
+        last_sync_at: {type: [string, "null"], format: date-time}
+        failure: {type: [string, "null"], enum: [invalid_credentials, not_licensed, provider_unavailable, invalid_report, null]}
+        report: {anyOf: [{$ref: "#/components/schemas/RemoteReport"}, {type: "null"}]}
+    ConnectionPage:
+      allOf:
+        - {$ref: "../../common/v1/components.yaml#/components/schemas/Page"}
+        - properties:
+            items: {type: array, items: {$ref: "#/components/schemas/Connection"}}
+    RemoteReport:
+      type: object
+      additionalProperties: false
+      required: [start_day, end_day, models, input_tokens, output_tokens, requests, active_users, usd_amount]
+      properties:
+        start_day: {type: string, format: date}
+        end_day: {type: string, format: date}
+        models: {type: array, items: {type: string}}
+        input_tokens: {type: [integer, "null"], minimum: 0, description: OpenAI completion input tokens including cached input.}
+        output_tokens: {type: [integer, "null"], minimum: 0}
+        requests: {type: [integer, "null"], minimum: 0}
+        active_users: {type: [integer, "null"], minimum: 0, description: GitHub Copilot active users on end_day only.}
+        usd_amount: {type: [string, "null"], pattern: "^-?[0-9]+(\\.[0-9]+)?$", description: USD billed by OpenAI across all API products in the reporting window.}
     ProjectKey:
       type: string
       description: Opaque, tenant-scoped project identifier (never derived reversibly from a path).
@@ -595,7 +696,7 @@ components:
       required: [name, kind]
       properties:
         name: {type: string, minLength: 1, maxLength: 80}
-        kind: {$ref: "#/components/schemas/SourceKind"}
+        kind: {type: string, enum: [claude_code, codex, copilot, normalized_batch]}
         root: {type: [string, "null"], description: Approved root name; required unless kind is normalized_batch.}
         poll_interval_seconds:
           type: [integer, "null"]
@@ -742,7 +843,11 @@ components:
       additionalProperties: false
       required: [kind, agent_id, sources, session_count, mapped_session_count, project_count, first_active_at, last_active_at, models, tokens]
       properties:
-        kind: {$ref: "#/components/schemas/ToolKind"}
+        kind:
+          anyOf:
+            - {$ref: "#/components/schemas/ToolKind"}
+            - {$ref: "#/components/schemas/RemoteKind"}
+        connection_name: {type: string, description: Display name of a remote connection.}
         agent_id:
           type: [string, "null"]
           format: uuid
