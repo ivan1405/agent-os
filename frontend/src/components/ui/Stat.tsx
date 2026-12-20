@@ -51,13 +51,15 @@ export function Stat({
         {label}
         {info}
       </div>
-      <div className="mt-2 flex items-center justify-between gap-2">
-        <div className="min-w-0 text-2xl font-semibold tracking-[-0.035em] [overflow-wrap:anywhere]">
-          <span className="tabular-nums">{value}</span>
-          {unit ? <small className="ml-1 text-sm font-medium text-muted">{unit}</small> : null}
+      <div className="mt-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+        <div className="flex max-w-full flex-wrap items-baseline gap-x-1 text-2xl font-semibold tracking-[-0.035em]">
+          <span className="whitespace-nowrap tabular-nums">{value}</span>
+          {unit ? (
+            <small className="text-xs font-medium whitespace-nowrap text-muted">{unit}</small>
+          ) : null}
         </div>
         {sparkline && sparkline.length > 1 ? (
-          <Sparkline values={sparkline} className="hidden h-7 w-16 shrink-0 text-accent sm:block" />
+          <Sparkline values={sparkline} className="hidden h-7 w-12 shrink-0 text-accent sm:block" />
         ) : null}
       </div>
       {delta ? (
