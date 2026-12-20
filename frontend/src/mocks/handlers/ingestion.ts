@@ -3,7 +3,9 @@ import { http, HttpResponse } from "msw";
 import type {
   DiscoveredTool,
   ImportRun,
+  IngestedSession,
   Root,
+  SessionProject,
   SessionTokens,
   Source,
   SourceCreate,
@@ -277,10 +279,74 @@ export const ingestionHandlers = [
       (s) =>
         (!kind || s.kind === kind) &&
         (!mine || s.imported_by === ctx.userId) &&
-        (!project || s.project_key === project) &&
+        (!project || s.project_key === (project === "none" ? null : project)) &&
         (mapped === null || (s.mapping !== "unmapped") === (mapped === "true")),
     );
     return HttpResponse.json(paginate(items, url, 10));
+  }),
+  http.get(`${API}/ingestion/sessions/by-project`, async ({ request }) => {
+    const ctx = await guard("ingestion.sessions.read");
+    if (ctx instanceof Response) return ctx;
+    const url = new URL(request.url);
+    const kind = url.searchParams.get("kind");
+    const mapped = url.searchParams.get("mapped");
+    const mine = url.searchParams.get("imported_by") === "me";
+    const byProject = new Map<string | null, IngestedSession[]>();
+    for (const session of ctx.data.sessions) {
+      if (kind && session.kind !== kind) continue;
+      if (mine && session.imported_by !== ctx.userId) continue;
+      if (mapped !== null && (session.mapping !== "unmapped") !== (mapped === "true")) continue;
+      const items = byProject.get(session.project_key) ?? [];
+      items.push(session);
+      byProject.set(session.project_key, items);
+    }
+    const groups: SessionProject[] = [...byProject].map(([key, items]) => {
+      const project = ctx.data.projects.find((p) => p.project_key === key);
+      const tokens: SessionTokens = {
+        input_uncached: null,
+        cache_read: null,
+        cache_write: null,
+        output: null,
+        reasoning: null,
+      };
+      for (const session of items) {
+        for (const category of CATEGORIES) {
+          const count = session.tokens[category];
+          if (count !== null) tokens[category] = (tokens[category] ?? 0) + count;
+        }
+      }
+      const activity = items
+        .map((s) => s.ended_at ?? s.started_at ?? "1970-01-01T00:00:00Z")
+        .sort();
+      const usage = items
+        .filter((s) => s.usage_record_count > 0)
+        .map((s) => s.started_at ?? activity[0]!)
+        .sort();
+      return {
+        project_key: key,
+        label: project?.alias ?? project?.label ?? items[0]!.project_label,
+        repository: project?.repository ?? null,
+        branch: project?.branch ?? null,
+        session_count: items.length,
+        last_activity_at: activity.at(-1)!,
+        first_usage_at: usage[0] ?? null,
+        last_usage_at: usage.at(-1) ?? null,
+        tokens,
+        members: TOOL_KINDS.flatMap((kind) => {
+          const ids = items
+            .filter((s) => s.kind === kind)
+            .map((s) => s.session_id)
+            .sort();
+          return ids.length ? [{ kind, session_ids: ids }] : [];
+        }),
+      };
+    });
+    groups.sort(
+      (a, b) =>
+        b.last_activity_at.localeCompare(a.last_activity_at) ||
+        (b.project_key ?? "").localeCompare(a.project_key ?? ""),
+    );
+    return HttpResponse.json(paginate(groups, url, 10));
   }),
   http.get(`${API}/ingestion/sessions/:id`, async ({ params }) => {
     const ctx = await guard("ingestion.sessions.read");

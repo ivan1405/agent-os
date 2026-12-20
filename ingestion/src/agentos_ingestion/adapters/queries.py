@@ -637,6 +637,24 @@ def _session_mapping_filter(tenant_id: UUID, mapped: bool | None, agent_id: UUID
     return and_(*conditions) if conditions else None
 
 
+def _session_scope(
+    tenant_id: UUID, kind: str | None, imported_by: str | None
+) -> list[ColumnElement[bool]]:
+    s = sessions.c
+    conditions = [s.tenant_id == tenant_id, s.revision > 0]
+    if kind:
+        conditions.append(s.kind == kind)
+    if imported_by is not None:
+        conditions.append(
+            exists().where(
+                sources.c.tenant_id == tenant_id,
+                sources.c.id == s.first_source_id,
+                sources.c.imported_by == imported_by,
+            )
+        )
+    return conditions
+
+
 async def list_sessions(
     conn: AsyncConnection,
     tenant_id: UUID,
@@ -652,19 +670,11 @@ async def list_sessions(
 ) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
     s = sessions.c
     order_key = func.coalesce(s.started_at, s.created_at)
-    query = select(sessions).where(s.tenant_id == tenant_id, s.revision > 0)
-    if kind:
-        query = query.where(s.kind == kind)
-    if project_key:
+    query = select(sessions).where(*_session_scope(tenant_id, kind, imported_by))
+    if project_key == "none":
+        query = query.where(s.project_key.is_(None))
+    elif project_key:
         query = query.where(s.project_key == project_key)
-    if imported_by is not None:
-        query = query.where(
-            exists().where(
-                sources.c.tenant_id == tenant_id,
-                sources.c.id == s.first_source_id,
-                sources.c.imported_by == imported_by,
-            )
-        )
     if source_id:
         query = query.where(s.source_ids.contains([str(source_id)]))
     mapping = _session_mapping_filter(tenant_id, mapped, agent_id)
@@ -716,6 +726,107 @@ def _project_view(row: Row[Any], count: int) -> dict[str, Any]:
         "agent_id": str(row.agent_id) if row.agent_id else None,
         "session_count": count,
     }
+
+
+async def list_session_projects(
+    conn: AsyncConnection,
+    tenant_id: UUID,
+    after: dict[str, Any] | None,
+    limit: int,
+    *,
+    kind: str | None,
+    imported_by: str | None,
+    mapped: bool | None,
+) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
+    s, p, u = sessions.c, projects.c, usage_records.c
+    scope = _session_scope(tenant_id, kind, imported_by)
+    mapping = _session_mapping_filter(tenant_id, mapped, None)
+    if mapping is not None:
+        scope.append(mapping)
+    filtered = (
+        select(s.id, s.project_key, s.kind, s.session_id, s.started_at, s.ended_at, s.created_at)
+        .where(*scope)
+        .cte()
+    )
+    f = filtered.c
+    last_activity = func.max(func.coalesce(f.ended_at, f.started_at, f.created_at))
+    sort_key = func.coalesce(f.project_key, "")
+    stats = select(
+        f.project_key, last_activity.label("last_activity_at"), func.count().label("session_count")
+    ).group_by(f.project_key)
+    if after:
+        at, key = _parse(after["s"]), after["k"]
+        stats = stats.having(or_(last_activity < at, and_(last_activity == at, sort_key < key)))
+    page = stats.order_by(last_activity.desc(), sort_key.desc()).limit(limit + 1).cte()
+    g = page.c
+    page_sessions = filtered.join(page, f.project_key.is_not_distinct_from(g.project_key))
+    members = (
+        select(
+            f.project_key, func.jsonb_agg(func.jsonb_build_array(f.kind, f.session_id)).label("ids")
+        )
+        .select_from(page_sessions)
+        .group_by(f.project_key)
+        .cte()
+    )
+    usage = (
+        select(
+            f.project_key,
+            func.min(u.occurred_at).label("first_usage_at"),
+            func.max(u.occurred_at).label("last_usage_at"),
+            *(func.sum(u[name]).label(name) for name in CATEGORIES),
+        )
+        .select_from(page_sessions.join(usage_records, u.session_pk == f.id))
+        .where(u.tenant_id == tenant_id)
+        .group_by(f.project_key)
+        .cte()
+    )
+    rows = (
+        await conn.execute(
+            select(
+                page,
+                p.alias,
+                p.repository,
+                p.display_name,
+                p.branch,
+                members.c.ids,
+                usage.c.first_usage_at,
+                usage.c.last_usage_at,
+                *(usage.c[name] for name in CATEGORIES),
+            )
+            .select_from(page)
+            .join(members, members.c.project_key.is_not_distinct_from(g.project_key))
+            .outerjoin(usage, usage.c.project_key.is_not_distinct_from(g.project_key))
+            .outerjoin(projects, and_(p.tenant_id == tenant_id, p.project_key == g.project_key))
+            .order_by(g.last_activity_at.desc(), func.coalesce(g.project_key, "").desc())
+        )
+    ).all()
+    items = []
+    for row in rows[:limit]:
+        by_tool: dict[str, list[str]] = {}
+        for tool, session_id in row.ids:
+            by_tool.setdefault(tool, []).append(session_id)
+        items.append(
+            {
+                "project_key": row.project_key,
+                "label": _label(row.project_key, row),
+                "repository": row.repository,
+                "branch": row.branch,
+                "session_count": row.session_count,
+                "last_activity_at": iso(row.last_activity_at),
+                "first_usage_at": _iso(row.first_usage_at),
+                "last_usage_at": _iso(row.last_usage_at),
+                "tokens": _token_sums(row._mapping),
+                "members": [
+                    {"kind": tool, "session_ids": sorted(ids)}
+                    for tool, ids in sorted(by_tool.items())
+                ],
+            }
+        )
+    last = rows[limit - 1] if len(rows) > limit else None
+    position = (
+        {"s": last.last_activity_at.isoformat(), "k": last.project_key or ""} if last else None
+    )
+    return items, position
 
 
 async def get_project(conn: AsyncConnection, tenant_id: UUID, key: str) -> dict[str, Any] | None:

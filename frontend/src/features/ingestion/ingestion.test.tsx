@@ -214,6 +214,145 @@ describe("Ingestion", () => {
     await waitFor(() => expect(owners).toEqual(["me", null]));
   });
 
+  it("groups and paginates by project, keeps the filters, and remembers the view", async () => {
+    const groups: Array<[string | null, string | null, string | null]> = [];
+    const members: Array<[string | null, string | null, string | null, string | null]> = [];
+    const costSources: Array<string | null> = [];
+    const ledger = {
+      project_key: SESSION.project_key,
+      label: "Ledger bot",
+      repository: "example/ledger",
+      branch: "main",
+      session_count: 12,
+      last_activity_at: "2026-12-18T09:30:00Z",
+      first_usage_at: "2026-12-17T09:00:00Z",
+      last_usage_at: "2026-12-18T09:00:00Z",
+      tokens: { ...NO_TOKENS, input_uncached: 1200, output: 50 },
+      members: [{ kind: "claude_code", session_ids: ["a", "b"] }],
+    };
+    server.use(
+      http.get(`${API}/ingestion/sessions/by-project`, ({ request }) => {
+        const q = new URL(request.url).searchParams;
+        const [owner, kind, cursor] = [q.get("imported_by"), q.get("kind"), q.get("cursor")];
+        groups.push([owner, kind, cursor]);
+        const unassigned = {
+          ...ledger,
+          project_key: null,
+          label: null,
+          repository: null,
+          branch: null,
+          session_count: 1,
+          tokens: NO_TOKENS,
+          first_usage_at: null,
+          last_usage_at: null,
+          members: [{ kind: "codex", session_ids: ["c"] }],
+        };
+        return HttpResponse.json(
+          kind === "codex" || cursor
+            ? { items: [unassigned], next_cursor: null }
+            : { items: [ledger], next_cursor: "projects-next" },
+        );
+      }),
+      http.get(`${API}/ingestion/sessions`, ({ request }) => {
+        const q = new URL(request.url).searchParams;
+        const [project, cursor] = [q.get("project_key"), q.get("cursor")];
+        members.push([project, q.get("imported_by"), q.get("kind"), cursor]);
+        return HttpResponse.json({
+          items: project
+            ? [
+                {
+                  ...SESSION,
+                  id: cursor
+                    ? "5c000000-0000-4000-8000-000000000002"
+                    : "5c000000-0000-4000-8000-000000000001",
+                  session_id: cursor ? "b" : "a",
+                  started_at: cursor ? "2026-12-17T09:00:00Z" : "2026-12-18T09:00:00Z",
+                  usage_record_count: 1,
+                  tokens: NO_TOKENS,
+                },
+              ]
+            : [],
+          next_cursor: project && !cursor ? "members-next" : null,
+        });
+      }),
+      http.get(`${API}/finops/breakdown`, ({ request }) => {
+        const q = new URL(request.url).searchParams;
+        costSources.push(q.get("source"));
+        return HttpResponse.json({
+          items: [
+            ["a", "0.42"],
+            ["b", "0.18"],
+            ["unrelated", "100.00"],
+          ].map(([key, total]) => ({
+            key,
+            records: 1,
+            estimated_records: 1,
+            provider_reported_records: 0,
+            missing_rate_records: 0,
+            costs: [{ currency: "USD", total }],
+          })),
+        });
+      }),
+    );
+    signInAs("ada@northwind.example");
+    const { user, unmount } = renderApp("/ingestion");
+    const panel = within(await screen.findByRole("region", { name: "Imported sessions" }));
+    await user.click(panel.getByRole("radio", { name: "By project" }));
+    const group = await panel.findByRole("button", { name: "Ledger bot" });
+    expect(group).toHaveAttribute("aria-expanded", "false");
+    expect(panel.getByText("example/ledger · main")).toBeInTheDocument();
+    expect(panel.getByRole("img", { name: "Anthropic" })).toBeInTheDocument();
+    expect(panel.getByRole("link", { name: "Open project Ledger bot" })).toHaveAttribute(
+      "href",
+      `/ingestion/projects/${SESSION.project_key}`,
+    );
+    expect(panel.getByText("12")).toBeInTheDocument();
+    expect(panel.getByText("1,250")).toBeInTheDocument();
+    expect(panel.getByText(/Dec 18, 2026/)).toHaveAttribute("datetime", ledger.last_activity_at);
+    expect(await panel.findByText("$0.60")).toBeInTheDocument();
+    expect(costSources).toEqual(["claude_code"]);
+    expect(groups).toEqual([["me", null, null]]);
+    expect(members.every(([project]) => project === null)).toBe(true);
+
+    await user.click(group);
+    const table = within(await panel.findByRole("region", { name: "Sessions for Ledger bot" }));
+    expect(table.getByRole("columnheader", { name: "Platform" })).toBeInTheDocument();
+    expect(table.getByRole("link", { name: /Dec 18, 2026/ })).toHaveAttribute(
+      "href",
+      "/ingestion/sessions/5c000000-0000-4000-8000-000000000001",
+    );
+    expect(members).toContainEqual([SESSION.project_key, "me", null, null]);
+    const memberNav = panel.getAllByRole("navigation", { name: "Pagination" })[0]!;
+    await user.click(within(memberNav).getByRole("button", { name: "Next" }));
+    expect(await table.findByRole("link", { name: /Dec 17, 2026/ })).toBeInTheDocument();
+    expect(members).toContainEqual([SESSION.project_key, "me", null, "members-next"]);
+    await user.click(group);
+    expect(panel.queryByRole("table")).not.toBeInTheDocument();
+    await user.click(panel.getByRole("button", { name: "Next" }));
+    expect(await panel.findByRole("button", { name: "No project" })).toBeInTheDocument();
+    expect(groups).toContainEqual(["me", null, "projects-next"]);
+
+    await user.click(panel.getByRole("radio", { name: "All" }));
+    await panel.findByRole("button", { name: "Ledger bot" });
+    expect(groups).toContainEqual([null, null, null]);
+    await user.click(panel.getByRole("tab", { name: "Codex" }));
+    await user.click(await panel.findByRole("button", { name: "No project" }));
+    await waitFor(() => expect(members).toContainEqual(["none", null, "codex", null]));
+    expect(groups).toContainEqual([null, "codex", null]);
+
+    unmount();
+    renderApp("/ingestion");
+    const reopened = within(await screen.findByRole("region", { name: "Imported sessions" }));
+    expect(reopened.getByRole("radio", { name: "By project" })).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+    expect(await reopened.findByRole("button", { name: "Ledger bot" })).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
+  });
+
   it("shows one session's platform, project, models, tools, tokens and cost", async () => {
     server.use(
       http.get(`${API}/ingestion/sessions/:id`, ({ params }) =>

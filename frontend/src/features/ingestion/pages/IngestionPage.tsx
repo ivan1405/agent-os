@@ -2,7 +2,6 @@ import { ChevronDown, Plus, Power, RefreshCw, RotateCcw } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { Link } from "react-router";
 import { PageFrame } from "@/app/shell/PageFrame";
-import { CostValue } from "@/components/domain/Cost";
 import { ProviderIcon } from "@/components/domain/ProviderIcon";
 import { StatusPill } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -15,15 +14,11 @@ import { ProgressBar } from "@/components/ui/Progress";
 import { QueryView } from "@/components/ui/QueryView";
 import { EmptyState, InlineNotice, LoadingState } from "@/components/ui/States";
 import { Table, TD, TH, TR } from "@/components/ui/Table";
-import { Segmented } from "@/components/ui/Segmented";
-import { Tabs } from "@/components/ui/Tabs";
 import { useToast } from "@/components/ui/Toast";
 import { errorMessage, fieldErrors } from "@/lib/api/errors";
 import { useCan } from "@/lib/capabilities/CapabilitiesProvider";
-import { formatCount, formatDateTime, formatRelative } from "@/lib/format";
-import { useCursor, useSearchState } from "@/lib/hooks/useSearchState";
+import { formatCount, formatRelative } from "@/lib/format";
 import { providerForSource, providerForTool } from "@/lib/providers";
-import { groupPricing, primaryCost, sinceWindow, useCostGroups } from "@/features/finops/api";
 import { useAgentNames } from "@/features/registry/api";
 import {
   ERROR_ACTION,
@@ -31,9 +26,7 @@ import {
   SOURCE_KIND_LABEL,
   SOURCE_STATE,
   isBusy,
-  tokenTotal,
   useCreateSource,
-  useIngestedSessions,
   useProjects,
   useQuarantine,
   useRoots,
@@ -42,16 +35,11 @@ import {
   useStartImport,
   useUpdateSource,
   type ImportMode,
-  type IngestedSession,
   type Source,
 } from "../api";
 import { AccountConnections } from "../components/AccountConnections";
+import { SessionsPanel } from "../components/SessionsPanel";
 
-const DEFAULTS: Record<"kind" | "mapped" | "owner", string> = {
-  kind: "",
-  mapped: "",
-  owner: "mine",
-};
 type Names = Map<string, string> | undefined;
 
 export function IngestionPage() {
@@ -465,168 +453,6 @@ function QuarantineList({ source }: { source: Source }) {
         </ul>
       )}
     </QueryView>
-  );
-}
-
-function SessionsPanel({ names }: { names: Names }) {
-  const [s, set] = useSearchState(DEFAULTS);
-  const { cursor, hasPrevious, next, previous } = useCursor();
-  const sessions = useIngestedSessions(s, cursor);
-  const oldest = (sessions.data?.items ?? [])
-    .map((x) => x.started_at)
-    .filter((at): at is string => at !== null)
-    .sort()[0];
-  const costs = useCostGroups("session", sinceWindow(oldest), s.kind);
-  return (
-    <Panel aria-labelledby="imported-sessions">
-      <PanelHeader
-        id="imported-sessions"
-        title="Imported sessions"
-        subtitle="Metadata, token usage and estimated cost only"
-      />
-      <div className="flex flex-wrap items-end justify-between gap-2 px-4 pt-1">
-        <Tabs
-          label="Session source"
-          value={s.kind || "all"}
-          onValueChange={(v) => set({ kind: v === "all" ? "" : v })}
-          items={[
-            { value: "all", label: "All" },
-            { value: "claude_code", label: "Claude Code" },
-            { value: "codex", label: "Codex" },
-            { value: "copilot", label: "Copilot CLI" },
-          ]}
-        />
-        <div className="pb-2">
-          <Segmented
-            label="Whose sessions"
-            value={s.owner === "all" ? "all" : "mine"}
-            onChange={(owner) => set({ owner })}
-            items={[
-              { value: "mine", label: "Mine" },
-              { value: "all", label: "All" },
-            ]}
-          />
-        </div>
-      </div>
-      <QueryView
-        query={sessions}
-        moduleName="Ingestion"
-        compact
-        loading={<LoadingState rows={5} />}
-        isEmpty={(d) => d.items.length === 0}
-        empty={
-          s.owner === "all" ? (
-            <EmptyState title="No sessions imported yet" compact />
-          ) : (
-            <EmptyState title="No sessions imported for you yet" compact>
-              Sessions from your machine folders and the sources you add appear here. Choose All to
-              see everyone&apos;s.
-            </EmptyState>
-          )
-        }
-      >
-        {(data) => (
-          <>
-            <Table label="Imported sessions">
-              <thead>
-                <tr>
-                  <TH>Started (UTC)</TH>
-                  <TH>Platform</TH>
-                  <TH>Project</TH>
-                  <TH className="hidden md:table-cell">Agent</TH>
-                  <TH className="hidden lg:table-cell">Models</TH>
-                  <TH align="right" className="hidden md:table-cell">
-                    Messages
-                  </TH>
-                  <TH align="right" className="hidden lg:table-cell">
-                    Tool calls
-                  </TH>
-                  <TH align="right" className="hidden sm:table-cell">
-                    Tokens
-                  </TH>
-                  <TH align="right">Cost</TH>
-                </tr>
-              </thead>
-              <tbody>
-                {data.items.map((x) => (
-                  <TR key={x.id}>
-                    <TD className="whitespace-nowrap">
-                      <Link to={`/ingestion/sessions/${x.id}`} className="hover:underline">
-                        {x.started_at ? formatDateTime(x.started_at) : "Not started"}
-                      </Link>
-                    </TD>
-                    <TD>
-                      <span className="inline-flex items-center gap-1.5">
-                        <ProviderIcon provider={providerForTool(x.kind)} className="shrink-0" />
-                        {SOURCE_KIND_LABEL[x.kind]}
-                      </span>
-                    </TD>
-                    <TD className="code text-xs">{x.project_label ?? "—"}</TD>
-                    <TD className="hidden md:table-cell">
-                      {x.agent_id ? (
-                        <Link to={`/registry/${x.agent_id}`} className="hover:underline">
-                          {names?.get(x.agent_id) ?? "Agent"}
-                        </Link>
-                      ) : (
-                        <span className="text-muted">Unmapped</span>
-                      )}
-                    </TD>
-                    <TD className="code hidden text-xs lg:table-cell">{x.models.join(", ")}</TD>
-                    <TD align="right" className="num hidden md:table-cell">
-                      {formatCount(x.message_count)}
-                    </TD>
-                    <TD align="right" className="num hidden lg:table-cell">
-                      {formatCount(x.tool_call_count)}
-                    </TD>
-                    <TD align="right" className="num hidden sm:table-cell">
-                      <SessionTokens session={x} />
-                    </TD>
-                    <TD align="right">
-                      <SessionCost session={x} costs={costs} />
-                    </TD>
-                  </TR>
-                ))}
-              </tbody>
-            </Table>
-            <Pagination
-              summary="Sessions, newest first"
-              hasPrevious={hasPrevious}
-              nextCursor={data.next_cursor}
-              onPrevious={previous}
-              onNext={next}
-            />
-          </>
-        )}
-      </QueryView>
-    </Panel>
-  );
-}
-
-function SessionTokens({ session }: { session: IngestedSession }) {
-  if (session.usage_record_count === 0) return <span className="text-muted">—</span>;
-  const total = tokenTotal(session.tokens);
-  return total === null ? <span className="text-muted">Not reported</span> : formatCount(total);
-}
-
-function SessionCost({
-  session,
-  costs,
-}: {
-  session: IngestedSession;
-  costs: ReturnType<typeof useCostGroups>;
-}) {
-  if (session.usage_record_count === 0) return <span className="text-muted">—</span>;
-  if (!costs.enabled) return <span className="text-muted">Unavailable</span>;
-  const group = costs.groups.get(session.session_id);
-  if (!group) return <span className="text-muted">—</span>;
-  const cost = primaryCost(group.costs);
-  return (
-    <CostValue
-      cost={cost.amount}
-      currency={cost.currency}
-      status={groupPricing(group)}
-      unmeteredLabel="Unpriced"
-    />
   );
 }
 
