@@ -31,7 +31,6 @@ import {
   useRuns,
 } from "@/features/runtime/api";
 import { useDraftForAgent } from "@/features/studio/api";
-import { useSession } from "@/lib/auth/session";
 import { useCan, useModuleState } from "@/lib/capabilities/CapabilitiesProvider";
 import { formatCount, formatDate, formatDuration, formatRelative } from "@/lib/format";
 import { providerForRegistry } from "@/lib/providers";
@@ -62,7 +61,6 @@ export function AgentDetailPage() {
 }
 
 function AgentDetailView({ agent }: { agent: Agent }) {
-  const { me } = useSession();
   const canReadMarketplace = useCan("marketplace.listings.read");
   const people = usePeopleDirectory();
   const studioModule = useModuleState("studio") === "available";
@@ -207,9 +205,7 @@ function AgentDetailView({ agent }: { agent: Agent }) {
               </p>
             ) : null}
           </Panel>
-          {me?.user.id === agent.owner_id && canReadMarketplace ? (
-            <AgentMarketplacePanel key={agent.id} agent={agent} />
-          ) : null}
+          {canReadMarketplace ? <AgentMarketplacePanel key={agent.id} agent={agent} /> : null}
           <CapabilityBoundary moduleId="finops" hideWhenMissing>
             <AgentCost agent={agent} />
           </CapabilityBoundary>

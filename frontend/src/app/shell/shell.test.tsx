@@ -59,7 +59,7 @@ describe("capability gating", () => {
     signInAs("alan@northwind.example");
     renderApp("/registry");
     await findPage("Registry");
-    await screen.findByRole("region", { name: "Agents" });
+    await screen.findByRole("list", { name: "Agents" });
     expect(screen.queryByRole("link", { name: /register agent/i })).not.toBeInTheDocument();
   });
 });
@@ -69,7 +69,7 @@ describe("tenant switching", () => {
     signInAs("linus@both.example", "northwind");
     const { user, client } = renderApp("/registry");
     await findPage("Registry");
-    await screen.findByRole("region", { name: "Agents" });
+    await screen.findByRole("list", { name: "Agents" });
     const tenantOf = () =>
       client
         .getQueryCache()

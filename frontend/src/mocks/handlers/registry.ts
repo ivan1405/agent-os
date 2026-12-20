@@ -87,6 +87,7 @@ export function publishVersion(
   };
   state.versions.set(agent.id, [created, ...list]);
   agent.latest_version = version;
+  if (agent.lifecycle === "draft") agent.lifecycle = "active";
   agent.updated_at = at;
   agent.revision += 1;
   return created;
@@ -329,7 +330,10 @@ export const registryHandlers = [
     if (ctx instanceof Response) return ctx;
     const state = contractState(ctx.data);
     const agent = state.agents.find((a) => a.id === params.id);
-    if (!agent) return errorResponse(404, "not_found", "Agent not found.");
+    if (!agent || !visibleTo(agent, ctx))
+      return errorResponse(404, "not_found", "Agent not found.");
+    if (!withAccess(agent, ctx).access?.publish)
+      return errorResponse(403, "forbidden", "You cannot publish versions for this agent.");
     if (agent.kind === "native")
       return errorResponse(409, "conflict", "Native agents are published from Studio.");
     const body = (await request.json().catch(() => ({}))) as R["ExternalVersionRequest"];
@@ -338,10 +342,6 @@ export const registryHandlers = [
       (agent.endpoint_url && agent.protocol
         ? { url: agent.endpoint_url, protocol: agent.protocol }
         : null);
-    if (!endpoint)
-      return invalid([
-        { field: "endpoint", issue: "Add the agent's endpoint URL and protocol first." },
-      ]);
     const version = publishVersion(state, agent, {
       source: agent.provenance.source === "a2a_card" ? "a2a_card" : "manual",
       published_by: ctx.userId,
