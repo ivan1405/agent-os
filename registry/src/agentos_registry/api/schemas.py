@@ -251,6 +251,37 @@ class AgentPage(BaseModel):
     next_cursor: str | None
 
 
+class SimilarAgentsQuery(Strict):
+    name: Annotated[str, StringConstraints(max_length=120)] = ""
+    description: Annotated[str, StringConstraints(max_length=2000)] = ""
+    capabilities: Capabilities = Field(default_factory=list)
+    tags: Tags = Field(default_factory=list)
+    exclude_agent_id: UUID | None = None
+    limit: Annotated[int, Field(ge=1, le=100)] = 5
+
+
+class SimilarAgentOut(BaseModel):
+    agent: AgentOut
+    score: Annotated[float, Field(ge=0, le=1)]
+    reasons: list[str]
+
+
+class SimilarAgentList(BaseModel):
+    items: list[SimilarAgentOut]
+
+
+class DuplicateClusterOut(BaseModel):
+    id: UUID
+    score: Annotated[float, Field(ge=0, le=1)]
+    reasons: list[str]
+    agents: list[AgentOut]
+
+
+class DuplicateClusterList(BaseModel):
+    items: list[DuplicateClusterOut]
+    total_agents_in_clusters: Annotated[int, Field(ge=0)]
+
+
 class GrantOut(BaseModel):
     agent_id: UUID
     user_id: UUID

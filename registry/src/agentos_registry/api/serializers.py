@@ -6,6 +6,7 @@ from agentos_registry.application.ports import AgentBundle
 from agentos_registry.application.service import AgentView
 from agentos_registry.domain.access import Decision, effective_access
 from agentos_registry.domain.model import Actor, Agent, AgentKind, CardImport, Grant, Version
+from agentos_registry.domain.similarity import DuplicateCluster, SimilarAgent
 from agentos_registry.domain.snapshot import public_view
 
 
@@ -45,6 +46,23 @@ def agent_out(view: AgentView, actor: Actor) -> dict[str, Any]:
     body = _agent_base(view.agent)
     body["access"] = effective_access(view.agent, view.permission, actor)
     return body
+
+
+def similar_agent_out(match: SimilarAgent[AgentView], actor: Actor) -> dict[str, Any]:
+    return {
+        "agent": agent_out(match.agent, actor),
+        "score": match.score,
+        "reasons": match.reasons,
+    }
+
+
+def duplicate_cluster_out(cluster: DuplicateCluster[AgentView], actor: Actor) -> dict[str, Any]:
+    return {
+        "id": cluster.id,
+        "score": cluster.score,
+        "reasons": cluster.reasons,
+        "agents": [agent_out(view, actor) for view in cluster.agents],
+    }
 
 
 def grant_out(grant: Grant) -> dict[str, Any]:

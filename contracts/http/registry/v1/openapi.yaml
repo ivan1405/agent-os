@@ -109,6 +109,24 @@ paths:
         "404": {$ref: "#/components/responses/Error"}
         "409": {$ref: "#/components/responses/Error"}
         "422": {$ref: "#/components/responses/Error"}
+  /api/v1/registry/agents/similar:
+    post:
+      operationId: findSimilarAgents
+      summary: Find visible, non-retired agents similar to the supplied metadata.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/SimilarAgentsQuery"}
+      responses:
+        "200":
+          description: Matches ranked by similarity, highest first.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/SimilarAgentList"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "422": {$ref: "#/components/responses/Error"}
   /api/v1/registry/agents/{agent_id}:
     parameters:
       - $ref: "#/components/parameters/AgentId"
@@ -145,6 +163,39 @@ paths:
         "404": {$ref: "#/components/responses/Error"}
         "409": {$ref: "#/components/responses/Error"}
         "412": {$ref: "#/components/responses/Error"}
+        "422": {$ref: "#/components/responses/Error"}
+  /api/v1/registry/agents/{agent_id}/similar:
+    parameters:
+      - $ref: "#/components/parameters/AgentId"
+    get:
+      operationId: listSimilarAgents
+      summary: Find visible, non-retired agents similar to this agent, excluding itself.
+      parameters:
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 100, default: 5}}
+      responses:
+        "200":
+          description: Matches ranked by similarity, highest first.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/SimilarAgentList"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "422": {$ref: "#/components/responses/Error"}
+  /api/v1/registry/duplicates:
+    get:
+      operationId: listDuplicateClusters
+      summary: List possible duplicate clusters of agents visible to the caller.
+      parameters:
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 100, default: 20}}
+      responses:
+        "200":
+          description: Non-retired agents grouped by similarity, strongest clusters first.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/DuplicateClusterList"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
         "422": {$ref: "#/components/responses/Error"}
   /api/v1/registry/agents/{agent_id}/versions:
     parameters:
@@ -640,6 +691,42 @@ components:
       properties:
         items: {type: array, items: {$ref: "#/components/schemas/Agent"}}
         next_cursor: {type: [string, "null"]}
+    SimilarAgentsQuery:
+      type: object
+      additionalProperties: false
+      properties:
+        name: {type: string, maxLength: 120, default: ""}
+        description: {type: string, maxLength: 2000, default: ""}
+        capabilities: {$ref: "#/components/schemas/Capabilities"}
+        tags: {$ref: "#/components/schemas/Tags"}
+        exclude_agent_id: {type: [string, "null"], format: uuid}
+        limit: {type: integer, minimum: 1, maximum: 100, default: 5}
+    SimilarAgentOut:
+      type: object
+      required: [agent, score, reasons]
+      properties:
+        agent: {$ref: "#/components/schemas/Agent"}
+        score: {type: number, minimum: 0, maximum: 1}
+        reasons: {type: array, items: {type: string}}
+    SimilarAgentList:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: "#/components/schemas/SimilarAgentOut"}}
+    DuplicateClusterOut:
+      type: object
+      required: [id, score, reasons, agents]
+      properties:
+        id: {type: string, format: uuid}
+        score: {type: number, minimum: 0, maximum: 1, description: Strongest qualifying pair within the cluster.}
+        reasons: {type: array, items: {type: string}}
+        agents: {type: array, items: {$ref: "#/components/schemas/Agent"}}
+    DuplicateClusterList:
+      type: object
+      required: [items, total_agents_in_clusters]
+      properties:
+        items: {type: array, items: {$ref: "#/components/schemas/DuplicateClusterOut"}}
+        total_agents_in_clusters: {type: integer, minimum: 0, description: Number of agents in the returned clusters.}
     AgentRegistration:
       type: object
       additionalProperties: false
