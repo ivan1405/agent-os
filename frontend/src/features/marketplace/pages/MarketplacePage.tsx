@@ -1,9 +1,8 @@
-import { Play, Plus, Rocket } from "lucide-react";
+import { Play, Plus, UsersRound } from "lucide-react";
 import { useCallback, useState, type FormEvent } from "react";
 import { Link } from "react-router";
 import { PageFrame } from "@/app/shell/PageFrame";
-import { SourceLabel } from "@/components/domain/Agent";
-import { Chip, SimulatedTag, StatusPill } from "@/components/ui/Badge";
+import { SimulatedTag, StatusPill } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { CodeBlock } from "@/components/ui/CodeBlock";
 import { ConfirmDialog, Dialog } from "@/components/ui/Dialog";
@@ -14,7 +13,7 @@ import { KeyValues, Panel } from "@/components/ui/Panel";
 import { QueryView } from "@/components/ui/QueryView";
 import { EmptyState, InlineNotice, LoadingState } from "@/components/ui/States";
 import { useToast } from "@/components/ui/Toast";
-import type { AgentProtocol } from "@/features/registry/api";
+import { useAgentTeams } from "@/features/registry/api";
 import {
   RUN_STATUS_LABEL,
   RUN_STATUS_TONE,
@@ -24,32 +23,36 @@ import {
 } from "@/features/runtime/api";
 import { errorMessage, fieldErrors } from "@/lib/api/errors";
 import { useCan } from "@/lib/capabilities/CapabilitiesProvider";
-import { formatRelative } from "@/lib/format";
 import { useCursor, useSearchState } from "@/lib/hooks/useSearchState";
 import { useSearchText } from "@/lib/hooks/useSearchText";
 import {
   CATEGORY_LABEL,
+  useCommunityFeed,
   useLaunchListing,
   useListableAgents,
-  useListings,
   usePublishListing,
   useWithdrawListing,
   type Category,
+  type FeedItem,
   type LaunchHandoff,
   type Listing,
 } from "../api";
+import { CommunityPost, CommentThread } from "./CommunityPost";
 
-const DEFAULTS: Record<"q" | "category" | "kind", string> = { q: "", category: "", kind: "" };
-
-const protocolOf = (p: string | null) =>
-  p === "a2a" || p === "mcp" || p === "rest" ? (p as AgentProtocol) : null;
+const DEFAULTS: Record<"q" | "team" | "category" | "kind", string> = {
+  q: "",
+  team: "",
+  category: "",
+  kind: "",
+};
 
 export function MarketplacePage() {
   const [s, set] = useSearchState(DEFAULTS);
   const { cursor, hasPrevious, next, previous } = useCursor();
   const commit = useCallback((q: string) => set({ q }), [set]);
   const [text, setText] = useSearchText(s.q, commit);
-  const listings = useListings({ ...s, cursor });
+  const listings = useCommunityFeed({ ...s, cursor });
+  const teams = useAgentTeams();
   const canLaunch = useCan("marketplace.listings.launch");
   const canManage = useCan("marketplace.listings.manage");
   const withdraw = useWithdrawListing();
@@ -57,14 +60,15 @@ export function MarketplacePage() {
   const [listing, setListing] = useState(false);
   const [launching, setLaunching] = useState<Listing | null>(null);
   const [withdrawing, setWithdrawing] = useState<Listing | null>(null);
-  const filtered = Boolean(s.q || s.category || s.kind);
+  const [discussing, setDiscussing] = useState<FeedItem | null>(null);
+  const filtered = Boolean(s.q || s.team || s.category || s.kind);
 
   return (
     <PageFrame title="Marketplace">
       <PageHeader
-        eyebrow="Agent discovery"
+        eyebrow="Your organization · Community"
         title="Marketplace"
-        description="Approved agents your organization offers for reuse, native and from partners."
+        description="Discover agents your colleagues share, see what teams are adopting, and reuse what already works."
         actions={
           canManage ? (
             <Button
@@ -77,6 +81,21 @@ export function MarketplacePage() {
           ) : null
         }
       />
+      <section
+        aria-label="About the community"
+        className="flex items-center gap-4 rounded-xl border border-line bg-linear-to-br from-accent-soft to-surface p-4 sm:p-5"
+      >
+        <span className="grid size-10 shrink-0 place-items-center rounded-lg border border-line bg-surface text-accent-text">
+          <UsersRound size={20} aria-hidden="true" />
+        </span>
+        <div>
+          <p className="font-semibold">Built by your teams. Shared for everyone.</p>
+          <p className="text-sm text-fg-2">
+            Find an existing agent before building from scratch, and share what you learn in the
+            discussion.
+          </p>
+        </div>
+      </section>
       <div role="search" aria-label="Filter listings" className="flex flex-wrap items-center gap-2">
         <SearchInput
           label="Search the marketplace"
@@ -84,6 +103,12 @@ export function MarketplacePage() {
           value={text}
           onChange={(e) => setText(e.target.value)}
           className="w-full sm:w-80"
+        />
+        <FilterSelect
+          label="Team"
+          value={s.team}
+          onChange={(team) => set({ team })}
+          options={teams.map((team) => ({ value: team, label: team }))}
         />
         <FilterSelect
           label="Category"
@@ -119,11 +144,7 @@ export function MarketplacePage() {
             {filtered ? (
               <EmptyState
                 title="Nothing matches"
-                action={
-                  <Button onClick={() => set({ q: "", category: "", kind: "" })}>
-                    Clear filters
-                  </Button>
-                }
+                action={<Button onClick={() => set(DEFAULTS)}>Clear filters</Button>}
               >
                 Try another search or category.
               </EmptyState>
@@ -146,55 +167,20 @@ export function MarketplacePage() {
       >
         {(data) => (
           <>
-            <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3" aria-label="Listings">
-              {data.items.map((l) => {
-                const version = l.offered_version?.version ?? l.version;
-                return (
-                  <li
-                    key={l.id}
-                    className="flex min-w-0 flex-col gap-3 rounded-lg border border-line bg-surface p-4"
-                  >
-                    <div className="flex items-start gap-2">
-                      <div className="min-w-0 flex-1">
-                        <h2 className="font-semibold">
-                          <Link to={`/registry/${l.agent_id}`} className="hover:underline">
-                            {l.agent.name}
-                          </Link>
-                        </h2>
-                        <p className="text-xs text-fg-2">
-                          {l.agent.provider ?? l.agent.team ?? "Your organization"}
-                        </p>
-                      </div>
-                      <Chip>{CATEGORY_LABEL[l.category]}</Chip>
-                    </div>
-                    <p className="line-clamp-3 text-[13px] text-fg-2">{l.agent.description}</p>
-                    <SourceLabel kind={l.agent.kind} protocol={protocolOf(l.agent.protocol)} />
-                    <div className="mt-auto flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-line-soft pt-3 text-xs text-muted">
-                      <span className="code">{version ? `v${version}` : "No version"}</span>
-                      {l.pinned_version ? <span>pinned</span> : <span>follows latest</span>}
-                      <span>listed {formatRelative(l.published_at)}</span>
-                      <span className="ml-auto inline-flex items-center gap-1">
-                        {!l.available ? (
-                          <StatusPill tone="warn">Unavailable</StatusPill>
-                        ) : canLaunch ? (
-                          <Button
-                            size="sm"
-                            icon={<Rocket aria-hidden="true" />}
-                            onClick={() => setLaunching(l)}
-                          >
-                            Launch<span className="sr-only"> {l.agent.name}</span>
-                          </Button>
-                        ) : null}
-                        {canManage ? (
-                          <Button size="sm" variant="ghost" onClick={() => setWithdrawing(l)}>
-                            Withdraw<span className="sr-only"> {l.agent.name}</span>
-                          </Button>
-                        ) : null}
-                      </span>
-                    </div>
-                  </li>
-                );
-              })}
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="font-semibold">Community feed</h2>
+              <span className="text-xs text-muted">Newest first</span>
+            </div>
+            <ul className="grid gap-4 lg:grid-cols-2" aria-label="Listings">
+              {data.items.map((post) => (
+                <CommunityPost
+                  key={post.id}
+                  post={post}
+                  onDiscuss={() => setDiscussing(post)}
+                  onLaunch={canLaunch ? () => setLaunching(post) : undefined}
+                  onWithdraw={canManage ? () => setWithdrawing(post) : undefined}
+                />
+              ))}
             </ul>
             <Panel>
               <Pagination
@@ -210,6 +196,7 @@ export function MarketplacePage() {
       </QueryView>
       {listing ? <ListAgentDialog onClose={() => setListing(false)} /> : null}
       {launching ? <LaunchDialog listing={launching} onClose={() => setLaunching(null)} /> : null}
+      {discussing ? <CommentThread post={discussing} onClose={() => setDiscussing(null)} /> : null}
       <ConfirmDialog
         open={withdrawing !== null}
         onOpenChange={(open) => !open && setWithdrawing(null)}

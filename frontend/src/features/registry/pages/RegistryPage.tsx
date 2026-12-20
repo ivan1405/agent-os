@@ -52,6 +52,7 @@ import {
 import { PossibleDuplicates } from "../components/AgentOverlapPanels";
 import { DiscoveredTools } from "./DiscoveredTools";
 import { CloudAgents } from "./CloudAgents";
+import { AgentShareAction } from "./AgentMarketplacePanel";
 
 const DEFAULTS = {
   q: "",
@@ -101,6 +102,8 @@ export function RegistryPage() {
   const view = (s.view || theme.discoveryView) === "cards" ? "cards" : "table";
   const canWrite = useCan("registry.agents.register");
   const canImport = useCan("registry.imports.manage");
+  const canReadMarketplace = useCan("marketplace.listings.read");
+  const showShare = s.tab === "mine" && canReadMarketplace;
   const commitQuery = useCallback((q: string) => set({ q }), [set]);
   const [text, setText] = useSearchText(s.q, commitQuery);
   const organization = useOrgAgents(ALL_AGENTS);
@@ -321,10 +324,10 @@ export function RegistryPage() {
                       <Panel key={key} aria-labelledby={heading}>
                         <PanelHeader id={heading} title={label} actions={<Chip>{count}</Chip>} />
                         {view === "table" ? (
-                          <AgentTable agents={items} costs={costs} />
+                          <AgentTable agents={items} costs={costs} showShare={showShare} />
                         ) : (
                           <div className="p-3">
-                            <AgentCards agents={items} costs={costs} />
+                            <AgentCards agents={items} costs={costs} showShare={showShare} />
                           </div>
                         )}
                       </Panel>
@@ -350,12 +353,12 @@ export function RegistryPage() {
           );
           return view === "table" ? (
             <Panel aria-busy={agents.isFetching || undefined}>
-              <AgentTable agents={data.items} costs={costs} />
+              <AgentTable agents={data.items} costs={costs} showShare={showShare} />
               {footer}
             </Panel>
           ) : (
             <div className="flex flex-col gap-3" aria-busy={agents.isFetching || undefined}>
-              <AgentCards agents={data.items} costs={costs} />
+              <AgentCards agents={data.items} costs={costs} showShare={showShare} />
               <Panel>{footer}</Panel>
             </div>
           );
@@ -388,7 +391,15 @@ function Cost({ costs, id }: { costs: Costs; id: string }) {
   );
 }
 
-function AgentTable({ agents, costs }: { agents: Agent[]; costs: Costs }) {
+function AgentTable({
+  agents,
+  costs,
+  showShare,
+}: {
+  agents: Agent[];
+  costs: Costs;
+  showShare: boolean;
+}) {
   const people = usePeopleDirectory();
   return (
     <Table label="Agents">
@@ -400,6 +411,7 @@ function AgentTable({ agents, costs }: { agents: Agent[]; costs: Costs }) {
           <TH>Lifecycle</TH>
           <TH className="hidden xl:table-cell">Version</TH>
           <TH className="hidden xl:table-cell">Visibility</TH>
+          {showShare ? <TH>Marketplace</TH> : null}
           <TH align="right" className="hidden sm:table-cell">
             Tokens 30d
           </TH>
@@ -431,6 +443,11 @@ function AgentTable({ agents, costs }: { agents: Agent[]; costs: Costs }) {
               <VersionText version={a.latest_version} />
             </TD>
             <TD className="hidden xl:table-cell text-fg-2">{VISIBILITY_LABEL[a.visibility]}</TD>
+            {showShare ? (
+              <TD>
+                <AgentShareAction agent={a} />
+              </TD>
+            ) : null}
             <TD align="right" className="hidden sm:table-cell">
               <Tokens costs={costs} id={a.id} />
             </TD>
@@ -444,7 +461,15 @@ function AgentTable({ agents, costs }: { agents: Agent[]; costs: Costs }) {
   );
 }
 
-function AgentCards({ agents, costs }: { agents: Agent[]; costs: Costs }) {
+function AgentCards({
+  agents,
+  costs,
+  showShare,
+}: {
+  agents: Agent[];
+  costs: Costs;
+  showShare: boolean;
+}) {
   const people = usePeopleDirectory();
   return (
     <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3" aria-label="Agents">
@@ -491,6 +516,7 @@ function AgentCards({ agents, costs }: { agents: Agent[]; costs: Costs }) {
               </dd>
             </div>
           </dl>
+          {showShare ? <AgentShareAction agent={a} /> : null}
         </li>
       ))}
     </ul>

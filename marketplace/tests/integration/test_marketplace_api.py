@@ -100,6 +100,97 @@ async def test_marketplace_started_after_registry_shows_existing_agents(
     }
 
 
+async def test_community_feed_engagement_and_visibility(
+    marketplace: httpx.AsyncClient,
+    fake_registry: FakeRegistry,
+    start_worker: Start,
+    as_user: UserHeaders,
+) -> None:
+    agent = fake_registry.register(NORTHWIND, GRACE, "Community Helper", team="Finance")
+    fake_registry.publish(agent["id"])
+    private = fake_registry.register(NORTHWIND, GRACE, "Private Helper", visibility="private")
+    fake_registry.publish(private["id"])
+    grace = as_user(GRACE, NORTHWIND, "builder")
+    alan = as_user(ALAN, NORTHWIND, "viewer")
+    maya = as_user(MAYA, CONTOSO, "admin")
+    unlicensed = as_user(PAT, FABRIKAM, "admin")
+    await start_worker()
+    await eventually(lambda: listable(marketplace, grace), lambda b: len(b["items"]) == 2)
+    listing = await list_agent(marketplace, grace, agent["id"])
+    hidden = await list_agent(marketplace, grace, private["id"])
+    path = f"{API}/listings/{listing['id']}"
+
+    feed = await marketplace.get(f"{API}/feed", headers=grace, params={"limit": 1})
+    assert feed.status_code == 200
+    assert names(feed.json()) == ["Private Helper"]
+    cursor = feed.json()["next_cursor"]
+    assert cursor
+    page = await marketplace.get(f"{API}/feed", headers=grace, params={"cursor": cursor})
+    assert names(page.json()) == ["Community Helper"]
+    assert (
+        await marketplace.get(f"{API}/feed", headers=alan, params={"cursor": cursor})
+    ).status_code == 400
+    assert (await marketplace.get(f"{API}/feed", headers=unlicensed)).status_code == 403
+    assert (await marketplace.get(f"{API}/feed", headers=maya)).json()["items"] == []
+    assert (
+        await marketplace.get(f"{API}/listings/{hidden['id']}/comments", headers=alan)
+    ).status_code == 404
+    assert (await marketplace.get(f"{path}/comments", headers=maya)).status_code == 404
+    assert (
+        await marketplace.put(f"{path}/like", headers=maya, json={"liked": True})
+    ).status_code == 404
+
+    liked = {"like_count": 1, "comment_count": 0, "adopter_count": 0, "liked": True}
+    for _ in range(2):
+        response = await marketplace.put(f"{path}/like", headers=alan, json={"liked": True})
+        assert response.status_code == 200, response.text
+        assert response.json() == liked
+    for invalid in ("  ", "text\x00"):
+        assert (
+            await marketplace.post(f"{path}/comments", headers=alan, json={"body": invalid})
+        ).status_code == 422
+    for comment in ("Works for reconciliation.", "I shared it with the team."):
+        response = await marketplace.post(
+            f"{path}/comments", headers=alan, json={"body": f" {comment} "}
+        )
+        assert response.status_code == 201, response.text
+        assert (response.json()["author_id"], response.json()["body"]) == (str(ALAN), comment)
+    thread = await marketplace.get(f"{path}/comments", headers=grace, params={"limit": 1})
+    assert [c["body"] for c in thread.json()["items"]] == ["I shared it with the team."]
+    older = await marketplace.get(
+        f"{path}/comments", headers=grace, params={"cursor": thread.json()["next_cursor"]}
+    )
+    assert [c["body"] for c in older.json()["items"]] == ["Works for reconciliation."]
+
+    for _ in range(2):
+        assert (await marketplace.post(f"{path}/launch", headers=alan)).status_code == 200
+    viewer_feed = await marketplace.get(f"{API}/feed", headers=alan, params={"team": "finance"})
+    post = viewer_feed.json()["items"][0]
+    assert post["published_by"] == str(GRACE)
+    assert post["agent"]["team"] == "Finance"
+    assert post["engagement"] == {
+        "like_count": 1,
+        "comment_count": 2,
+        "adopter_count": 1,
+        "liked": True,
+    }
+    publisher_feed = await marketplace.get(f"{API}/feed", headers=grace, params={"q": "Community"})
+    assert publisher_feed.json()["items"][0]["engagement"]["liked"] is False
+    unliked = await marketplace.put(f"{path}/like", headers=alan, json={"liked": False})
+    assert unliked.json() == {
+        "like_count": 0,
+        "comment_count": 2,
+        "adopter_count": 1,
+        "liked": False,
+    }
+
+    assert (await marketplace.post(f"{path}/withdraw", headers=grace)).status_code == 200
+    assert (await marketplace.get(f"{path}/comments", headers=alan)).status_code == 404
+    assert (
+        await marketplace.post(f"{path}/comments", headers=alan, json={"body": "Hi"})
+    ).status_code == 404
+
+
 async def test_registry_events_update_the_projection_idempotently(
     marketplace: httpx.AsyncClient,
     fake_registry: FakeRegistry,

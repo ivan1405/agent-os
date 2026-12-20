@@ -30,6 +30,85 @@ servers:
 security:
   - accessToken: []
 paths:
+  /api/v1/marketplace/feed:
+    get:
+      operationId: getCommunityFeed
+      summary: Browse visible marketplace posts, newest first, with community engagement.
+      parameters:
+        - {name: q, in: query, schema: {type: string, maxLength: 120}}
+        - {name: team, in: query, schema: {type: string, maxLength: 80}}
+        - {name: category, in: query, schema: {$ref: "#/components/schemas/Category"}}
+        - {name: kind, in: query, schema: {type: string, enum: [native, external, partner]}}
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: Community feed page.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/FeedPage"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "422": {$ref: "#/components/responses/Error"}
+  /api/v1/marketplace/listings/{listing_id}/like:
+    put:
+      operationId: setListingLike
+      summary: Idempotently set or remove the signed-in member's like.
+      parameters: [{$ref: "#/components/parameters/ListingId"}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/SetLikeRequest"}
+      responses:
+        "200":
+          description: Updated engagement, scoped to the signed-in member.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Engagement"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "422": {$ref: "#/components/responses/Error"}
+  /api/v1/marketplace/listings/{listing_id}/comments:
+    get:
+      operationId: listListingComments
+      summary: Read comments on a visible listing, newest first.
+      parameters:
+        - $ref: "#/components/parameters/ListingId"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: Comment page.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/CommentPage"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "422": {$ref: "#/components/responses/Error"}
+    post:
+      operationId: createListingComment
+      summary: Post a plain-text comment on a visible listing.
+      parameters: [{$ref: "#/components/parameters/ListingId"}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/CreateCommentRequest"}
+      responses:
+        "201":
+          description: Comment created.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Comment"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "422": {$ref: "#/components/responses/Error"}
   /api/v1/marketplace/listings:
     get:
       operationId: searchListings
@@ -204,6 +283,53 @@ components:
         application/json:
           schema: {$ref: "../../common/v1/components.yaml#/components/schemas/Error"}
   schemas:
+    Engagement:
+      type: object
+      required: [like_count, comment_count, adopter_count, liked]
+      properties:
+        like_count: {type: integer, minimum: 0}
+        comment_count: {type: integer, minimum: 0}
+        adopter_count: {type: integer, minimum: 0, description: Distinct members issued an authorized launch hand-off since tracking began. Not a count of completed runs.}
+        liked: {type: boolean}
+    FeedItem:
+      allOf:
+        - $ref: "#/components/schemas/Listing"
+        - type: object
+          required: [engagement]
+          properties:
+            engagement: {$ref: "#/components/schemas/Engagement"}
+    FeedPage:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items: {type: array, items: {$ref: "#/components/schemas/FeedItem"}}
+        next_cursor: {type: [string, "null"]}
+    SetLikeRequest:
+      type: object
+      additionalProperties: false
+      required: [liked]
+      properties:
+        liked: {type: boolean}
+    CreateCommentRequest:
+      type: object
+      additionalProperties: false
+      required: [body]
+      properties:
+        body: {type: string, minLength: 1, maxLength: 2000, pattern: '^[^\x00]+$', description: Plain text; leading and trailing whitespace is trimmed.}
+    Comment:
+      type: object
+      required: [id, author_id, body, created_at]
+      properties:
+        id: {type: string, format: uuid}
+        author_id: {type: string, format: uuid}
+        body: {type: string}
+        created_at: {type: string, format: date-time}
+    CommentPage:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items: {type: array, items: {$ref: "#/components/schemas/Comment"}}
+        next_cursor: {type: [string, "null"]}
     Category: {type: string, enum: [productivity, finance, engineering, sales, support, legal, operations, data, other]}
     ListingStatus: {type: string, enum: [published, withdrawn]}
     PublishListingRequest:

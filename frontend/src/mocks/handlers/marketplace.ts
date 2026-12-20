@@ -32,7 +32,117 @@ function current(state: ContractState, listing: Listing): Listing {
   return agent ? { ...listing, agent: agentSummaryOf(agent) } : listing;
 }
 
+function visible(state: ContractState, listing: Listing, userId: string) {
+  const agent = state.agents.find((a) => a.id === listing.agent_id);
+  return (
+    listing.status === "published" &&
+    listing.available &&
+    agent &&
+    (agent.visibility === "tenant" ||
+      agent.owner_id === userId ||
+      roleIn(userId, state.tenantId) === "admin")
+  );
+}
+
+function communityOf(state: ContractState, listingId: string) {
+  const existing = state.community.get(listingId);
+  if (existing) return existing;
+  const fresh = {
+    likes: new Set<string>(),
+    adopters: new Set<string>(),
+    comments: [] as M["Comment"][],
+  };
+  state.community.set(listingId, fresh);
+  return fresh;
+}
+
+function engagement(state: ContractState, listingId: string, userId: string): M["Engagement"] {
+  const { likes, adopters, comments } = communityOf(state, listingId);
+  return {
+    like_count: likes.size,
+    comment_count: comments.length,
+    adopter_count: adopters.size,
+    liked: likes.has(userId),
+  };
+}
+
 export const marketplaceHandlers = [
+  http.get(`${API}/marketplace/feed`, async ({ request }) => {
+    const ctx = await guard("marketplace.listings.read");
+    if (ctx instanceof Response) return ctx;
+    const state = contractState(ctx.data);
+    const url = new URL(request.url);
+    const q = (key: string) => url.searchParams.get(key);
+    const items: M["FeedItem"][] = state.listings
+      .filter((listing) => visible(state, listing, ctx.userId))
+      .map((listing) => ({
+        ...current(state, listing),
+        engagement: engagement(state, listing.id, ctx.userId),
+      }))
+      .filter(
+        (l) =>
+          matches(
+            `${l.agent.name} ${l.agent.description} ${l.agent.capabilities.join(" ")}`,
+            q("q"),
+          ) &&
+          (!q("team") || l.agent.team?.toLowerCase() === q("team")?.toLowerCase()) &&
+          (!q("category") || l.category === q("category")) &&
+          (!q("kind") || l.agent.kind === q("kind")),
+      )
+      .sort((a, b) => b.published_at.localeCompare(a.published_at) || b.id.localeCompare(a.id));
+    return HttpResponse.json(paginate(items, url, 12));
+  }),
+
+  http.put(`${API}/marketplace/listings/:id/like`, async ({ params, request }) => {
+    const ctx = await guard("marketplace.community.participate");
+    if (ctx instanceof Response) return ctx;
+    const state = contractState(ctx.data);
+    const listing = state.listings.find((l) => l.id === params.id && visible(state, l, ctx.userId));
+    if (!listing) return errorResponse(404, "not_found", "Listing not found.");
+    const { liked } = (await request.json()) as Partial<M["SetLikeRequest"]>;
+    if (typeof liked !== "boolean")
+      return invalid([{ field: "liked", issue: "Choose whether to like this listing." }]);
+    const { likes } = communityOf(state, listing.id);
+    if (liked) likes.add(ctx.userId);
+    else likes.delete(ctx.userId);
+    return HttpResponse.json(engagement(state, listing.id, ctx.userId));
+  }),
+
+  http.get(`${API}/marketplace/listings/:id/comments`, async ({ params, request }) => {
+    const ctx = await guard("marketplace.listings.read");
+    if (ctx instanceof Response) return ctx;
+    const state = contractState(ctx.data);
+    const listing = state.listings.find((l) => l.id === params.id && visible(state, l, ctx.userId));
+    if (!listing) return errorResponse(404, "not_found", "Listing not found.");
+    return HttpResponse.json(
+      paginate(communityOf(state, listing.id).comments, new URL(request.url), 10),
+    );
+  }),
+
+  http.post(`${API}/marketplace/listings/:id/comments`, async ({ params, request }) => {
+    const ctx = await guard("marketplace.community.participate");
+    if (ctx instanceof Response) return ctx;
+    const state = contractState(ctx.data);
+    const listing = state.listings.find((l) => l.id === params.id && visible(state, l, ctx.userId));
+    if (!listing) return errorResponse(404, "not_found", "Listing not found.");
+    const { body } = (await request.json()) as Partial<M["CreateCommentRequest"]>;
+    if (
+      typeof body !== "string" ||
+      !body.trim() ||
+      body.trim().length > 2000 ||
+      body.includes("\u0000")
+    )
+      return invalid([{ field: "body", issue: "Write a comment between 1 and 2,000 characters." }]);
+    const comment: M["Comment"] = {
+      id: crypto.randomUUID(),
+      author_id: ctx.userId,
+      body: body.trim(),
+      created_at: new Date().toISOString(),
+    };
+    communityOf(state, listing.id).comments.unshift(comment);
+    return HttpResponse.json(comment, { status: 201 });
+  }),
+
   http.get(`${API}/marketplace/listings`, async ({ request }) => {
     const ctx = await guard("marketplace.listings.read");
     if (ctx instanceof Response) return ctx;
@@ -69,7 +179,7 @@ export const marketplaceHandlers = [
   }),
 
   http.get(`${API}/marketplace/agents`, async ({ request }) => {
-    const ctx = await guard("marketplace.listings.manage");
+    const ctx = await guard("marketplace.listings.read");
     if (ctx instanceof Response) return ctx;
     const url = new URL(request.url);
     const state = contractState(ctx.data);
@@ -102,7 +212,11 @@ export const marketplaceHandlers = [
     const offered = body.version
       ? versions.find((v) => v.version === body.version)
       : versions.find((v) => v.status === "published");
-    if (agent.lifecycle !== "active" || !offered || offered.status !== "published")
+    if (
+      !["active", "deprecated"].includes(agent.lifecycle) ||
+      !offered ||
+      offered.status !== "published"
+    )
       return errorResponse(409, "conflict", "Publish an active version before listing this agent.");
     const existing = state.listings.find((l) => l.agent_id === agent.id);
     const fresh = listingOf(
@@ -142,7 +256,7 @@ export const marketplaceHandlers = [
     const state = contractState(ctx.data);
     const listing = state.listings.find((l) => l.id === params.id);
     const agent = state.agents.find((a) => a.id === listing?.agent_id);
-    if (!listing || !agent || listing.status !== "published")
+    if (!listing || !agent || !visible(state, listing, ctx.userId))
       return errorResponse(404, "not_found", "Listing not found.");
     const body = (await request.json().catch(() => ({}))) as M["LaunchRequest"];
     const wanted = body.version ?? listing.pinned_version ?? agent.latest_version;
@@ -167,6 +281,7 @@ export const marketplaceHandlers = [
               protocol: agent.protocol,
             },
     };
+    communityOf(state, listing.id).adopters.add(ctx.userId);
     return HttpResponse.json(handoff);
   }),
 ];

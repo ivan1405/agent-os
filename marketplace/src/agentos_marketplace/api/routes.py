@@ -18,6 +18,7 @@ from agentos_marketplace.api.serializers import (
 from agentos_marketplace.application.ports import ListingFilters
 from agentos_marketplace.application.service import MarketplaceService
 from agentos_marketplace.domain.model import Actor, Category
+from agentos_marketplace.domain.social import Comment, Engagement
 
 REPLAY = "Idempotent replay: the resource the original request created."
 
@@ -50,6 +51,61 @@ def marketplace_router(auth: Auth) -> APIRouter:
     Reader = Annotated[Actor, Depends(actor_for(auth, "marketplace.listings.read"))]
     Manager = Annotated[Actor, Depends(actor_for(auth, "marketplace.listings.manage"))]
     Launcher = Annotated[Actor, Depends(actor_for(auth, "marketplace.listings.launch"))]
+    Participant = Annotated[Actor, Depends(actor_for(auth, "marketplace.community.participate"))]
+
+    @router.get("/feed", response_model=schemas.FeedPage, operation_id="getCommunityFeed")
+    async def community_feed(
+        service: Service,
+        actor: Reader,
+        q: Annotated[str | None, Query(max_length=120)] = None,
+        team: Annotated[str | None, Query(max_length=80)] = None,
+        category: Category | None = None,
+        kind: Annotated[str | None, Query(pattern="^(native|external|partner)$")] = None,
+        limit: Limit = 25,
+        cursor: Cursor = None,
+    ) -> dict[str, Any]:
+        page = await service.feed(
+            actor, ListingFilters(q=q, team=team, category=category, kind=kind), cursor, limit
+        )
+        return {
+            "items": [
+                {**listing_out(listing, agent, actor), "engagement": engagement}
+                for listing, agent, engagement in page.items
+            ],
+            "next_cursor": page.next_cursor,
+        }
+
+    @router.put(
+        "/listings/{listing_id}/like",
+        response_model=schemas.EngagementOut,
+        operation_id="setListingLike",
+    )
+    async def set_listing_like(
+        listing_id: UUID, body: schemas.SetLikeRequest, service: Service, actor: Participant
+    ) -> Engagement:
+        return await service.like(actor, listing_id, body.liked)
+
+    @router.get(
+        "/listings/{listing_id}/comments",
+        response_model=schemas.CommentPage,
+        operation_id="listListingComments",
+    )
+    async def list_comments(
+        listing_id: UUID, service: Service, actor: Reader, limit: Limit = 25, cursor: Cursor = None
+    ) -> dict[str, Any]:
+        page = await service.comments(actor, listing_id, cursor, limit)
+        return {"items": page.items, "next_cursor": page.next_cursor}
+
+    @router.post(
+        "/listings/{listing_id}/comments",
+        response_model=schemas.CommentOut,
+        status_code=201,
+        operation_id="createListingComment",
+    )
+    async def create_comment(
+        listing_id: UUID, body: schemas.CreateCommentRequest, service: Service, actor: Participant
+    ) -> Comment:
+        return await service.add_comment(actor, listing_id, body.body)
 
     @router.get("/listings", response_model=schemas.ListingPage)
     async def search_listings(

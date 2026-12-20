@@ -37,6 +37,7 @@ from agentos_marketplace.domain.model import (
     WithdrawalReason,
 )
 from agentos_marketplace.domain.projection import from_registry
+from agentos_marketplace.domain.social import Comment, Engagement
 from agentos_marketplace.domain.visibility import can_inspect, can_view, discoverable
 
 _log = logging.getLogger("agentos.marketplace")
@@ -108,9 +109,9 @@ class MarketplaceService:
             return await repo.get_projection(tenant_id, agent_id)
 
     async def _visible_listing(
-        self, repo: Repository, actor: Actor, listing_id: UUID
+        self, repo: Repository, actor: Actor, listing_id: UUID, *, lock: bool = False
     ) -> tuple[Listing, AgentProjection]:
-        listing = await repo.get_listing(actor.tenant_id, listing_id)
+        listing = await repo.get_listing(actor.tenant_id, listing_id, lock=lock)
         agent = await repo.get_projection(actor.tenant_id, listing.agent_id) if listing else None
         if listing is None or agent is None or not discoverable(listing, agent, actor):
             raise NotFound(LISTING_NOT_FOUND)
@@ -150,6 +151,66 @@ class MarketplaceService:
             listing, agent = page[-1]
             next_cursor = self._cursors.encode(scope, [agent.name.lower(), str(listing.id)])
         return Page(page, next_cursor)
+
+    def _dated_after(self, scope: str, cursor: str | None) -> tuple[datetime, UUID] | None:
+        position = self._after(scope, cursor)
+        if position is None:
+            return None
+        try:
+            date = datetime.fromisoformat(position[0])
+            if date.tzinfo is not None:
+                return date, position[1]
+        except ValueError:
+            pass
+        raise BadRequest("The cursor is invalid.") from None
+
+    async def feed(
+        self, actor: Actor, filters: ListingFilters, cursor: str | None, limit: int
+    ) -> Page[tuple[Listing, AgentProjection, Engagement]]:
+        scope = f"feed:{actor.tenant_id}:{actor.user_id}"
+        after = self._dated_after(scope, cursor)
+        async with self._uow() as repo:
+            rows = await repo.feed_listings(actor, filters, after, limit + 1)
+            page = rows[:limit]
+            engagement = await repo.engagement(actor, [listing.id for listing, _ in page])
+        next_cursor = None
+        if len(rows) > limit:
+            listing, _ = page[-1]
+            next_cursor = self._cursors.encode(
+                scope, [listing.published_at.isoformat(), str(listing.id)]
+            )
+        return Page(
+            [(listing, agent, engagement[listing.id]) for listing, agent in page], next_cursor
+        )
+
+    async def like(self, actor: Actor, listing_id: UUID, liked: bool) -> Engagement:
+        async with self._uow() as repo:
+            await self._visible_listing(repo, actor, listing_id, lock=True)
+            await repo.set_engagement(actor, listing_id, "like", liked)
+            return (await repo.engagement(actor, [listing_id]))[listing_id]
+
+    async def comments(
+        self, actor: Actor, listing_id: UUID, cursor: str | None, limit: int
+    ) -> Page[Comment]:
+        scope = f"comments:{actor.tenant_id}:{actor.user_id}:{listing_id}"
+        async with self._uow() as repo:
+            await self._visible_listing(repo, actor, listing_id)
+            rows = await repo.list_comments(
+                actor.tenant_id, listing_id, self._dated_after(scope, cursor), limit + 1
+            )
+        page = rows[:limit]
+        next_cursor = None
+        if len(rows) > limit:
+            last = page[-1]
+            next_cursor = self._cursors.encode(scope, [last.created_at.isoformat(), str(last.id)])
+        return Page(page, next_cursor)
+
+    async def add_comment(self, actor: Actor, listing_id: UUID, body: str) -> Comment:
+        comment = Comment(uuid4(), actor.user_id, body, self._clock())
+        async with self._uow() as repo:
+            await self._visible_listing(repo, actor, listing_id, lock=True)
+            await repo.insert_comment(actor.tenant_id, listing_id, comment)
+        return comment
 
     async def list_agents(
         self, actor: Actor, q: str | None, cursor: str | None, limit: int
@@ -311,6 +372,9 @@ class MarketplaceService:
                 extra={"fields": {"listing_id": str(listing.id), "reason": gate.reason}},
             )
         self._require_approval(gate, "launch")
+        async with self._uow() as repo:
+            await self._visible_listing(repo, actor, listing_id, lock=True)
+            await repo.set_engagement(actor, listing_id, "adoption", True)
         return LaunchHandoff(
             listing=listing,
             agent=agent,
