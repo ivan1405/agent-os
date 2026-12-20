@@ -85,6 +85,14 @@
             "simulated": {
               "type": "boolean",
               "default": false
+            },
+            "imported_by": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 100,
+              "description": "Imported sessions only: the user id whose machine folder or account the session was imported from. Null when unknown."
             }
           }
         },

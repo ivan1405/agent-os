@@ -127,3 +127,20 @@ def test_tool_folders_become_roots_for_the_source_tenants() -> None:
 def test_invalid_tool_folders_are_refused(extra: dict[str, str]) -> None:
     with pytest.raises(ConfigError):
         load_settings({"AGENTOS_INGESTION_CODEX_ROOT": "/sources/codex", **extra})
+
+
+def test_tool_folders_are_owned_by_the_configured_user() -> None:
+    env = {
+        "AGENTOS_INGESTION_FIXTURES": "off",
+        "AGENTOS_INGESTION_CODEX_ROOT": "/sources/codex",
+        "AGENTOS_INGESTION_SOURCE_TENANTS": TENANT,
+    }
+    assert [r.owner for r in load_settings(env).roots] == [None]
+    by_id = {**env, "AGENTOS_INGESTION_SOURCE_OWNER": "A1000000-0000-4000-8000-000000000001"}
+    assert [r.owner for r in load_settings(by_id).roots] == ["a1000000-0000-4000-8000-000000000001"]
+    by_email = {**env, "AGENTOS_INGESTION_SOURCE_OWNER": "Dev@AgentOS.local"}
+    assert [r.owner for r in load_settings(by_email).roots] == [
+        "e81f6b65-e727-5b6a-942f-2e40c635870b"
+    ]
+    with pytest.raises(ConfigError):
+        load_settings({**env, "AGENTOS_INGESTION_SOURCE_OWNER": "not an owner"})

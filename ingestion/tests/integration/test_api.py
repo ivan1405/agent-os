@@ -701,3 +701,30 @@ async def test_mapping_changes_move_published_usage_to_the_sessions_agent(api: A
         (SESSION_1, ""),
         (SESSION_2, OTHER_AGENT),
     ]
+
+
+async def test_sessions_and_usage_name_who_they_were_imported_for(api: Api) -> None:
+    source = await api.source("fixtures-claude-code", "claude_code")
+    assert source["imported_by"] == ADA
+    await api.imported(source["id"])
+    everyone = (await api.client.get("/api/v1/ingestion/sessions", headers=api.viewer())).json()
+    assert [item["imported_by"] for item in everyone["items"]] == [ADA, ADA]
+
+    def mine(headers: dict[str, str]) -> Any:
+        return api.client.get(
+            "/api/v1/ingestion/sessions", params={"imported_by": "me"}, headers=headers
+        )
+
+    assert len((await mine(api.admin())).json()["items"]) == 2
+    assert (await mine(api.viewer())).json()["items"] == []
+    assert (await mine(api.other())).json()["items"] == []
+    detail = await api.client.get(
+        f"/api/v1/ingestion/sessions/{everyone['items'][0]['id']}", headers=api.viewer()
+    )
+    assert detail.json()["imported_by"] == ADA
+    invalid = await api.client.get(
+        "/api/v1/ingestion/sessions", params={"imported_by": GRACE}, headers=api.admin()
+    )
+    assert invalid.status_code == 422
+    usage = (await api.client.get("/api/v1/ingestion/usage", headers=api.viewer())).json()
+    assert {item["source"]["imported_by"] for item in usage["items"]} == {ADA}

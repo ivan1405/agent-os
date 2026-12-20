@@ -100,6 +100,19 @@ paths:
           - type: boolean
           - type: 'null'
           title: Simulated
+      - name: imported_by
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - const: me
+            type: string
+          - type: 'null'
+          description: '`me`: only usage imported from the caller''s own machine folders
+            and sources. Native runs have no importer and are excluded.'
+          title: Imported By
+        description: '`me`: only usage imported from the caller''s own machine folders
+          and sources. Native runs have no importer and are excluded.'
       responses:
         '200':
           description: Successful Response
@@ -245,6 +258,19 @@ paths:
           - type: boolean
           - type: 'null'
           title: Simulated
+      - name: imported_by
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - const: me
+            type: string
+          - type: 'null'
+          description: '`me`: only usage imported from the caller''s own machine folders
+            and sources. Native runs have no importer and are excluded.'
+          title: Imported By
+        description: '`me`: only usage imported from the caller''s own machine folders
+          and sources. Native runs have no importer and are excluded.'
       responses:
         '200':
           description: Successful Response
@@ -396,6 +422,19 @@ paths:
           - type: boolean
           - type: 'null'
           title: Simulated
+      - name: imported_by
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - const: me
+            type: string
+          - type: 'null'
+          description: '`me`: only usage imported from the caller''s own machine folders
+            and sources. Native runs have no importer and are excluded.'
+          title: Imported By
+        description: '`me`: only usage imported from the caller''s own machine folders
+          and sources. Native runs have no importer and are excluded.'
       responses:
         '200':
           description: Successful Response

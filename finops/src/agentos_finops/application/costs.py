@@ -51,6 +51,7 @@ class CostFilters:
     source: str | None = None
     basis: str | None = None
     simulated: bool | None = None
+    imported_by: str | None = None
 
     def conditions(self, tenant_id: UUID) -> list[ColumnElement[bool]]:
         conditions: list[ColumnElement[bool]] = [
@@ -79,6 +80,8 @@ class CostFilters:
             conditions.append(cost_lines.c.basis == self.basis)
         if self.simulated is not None:
             conditions.append(cost_lines.c.simulated == self.simulated)
+        if self.imported_by is not None:
+            conditions.append(cost_lines.c.imported_by == self.imported_by)
         return conditions
 
     def fingerprint(self) -> str:

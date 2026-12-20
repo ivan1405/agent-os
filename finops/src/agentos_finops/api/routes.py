@@ -3,7 +3,7 @@
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta
 from decimal import Decimal
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from agentos_auth import Principal
@@ -123,6 +123,7 @@ CostReader = Annotated[Principal, Depends(requires("finops.cost.read"))]
 
 
 async def cost_filters(
+    principal: CostReader,
     container: ContainerDep,
     from_: Annotated[AwareDatetime | None, Query(alias="from")] = None,
     until: AwareDatetime | None = None,
@@ -133,6 +134,13 @@ async def cost_filters(
     source: SourceKind | None = None,
     basis: Basis | None = None,
     simulated: bool | None = None,
+    imported_by: Annotated[
+        Literal["me"] | None,
+        Query(
+            description="`me`: only usage imported from the caller's own machine folders and "
+            "sources. Native runs have no importer and are excluded."
+        ),
+    ] = None,
 ) -> costs.CostFilters:
     start, end = resolve_window(from_, until, container.clock(), container.max_window_days)
     return costs.CostFilters(
@@ -145,6 +153,7 @@ async def cost_filters(
         source=source,
         basis=basis,
         simulated=simulated,
+        imported_by=principal.subject if imported_by == "me" else None,
     )
 
 

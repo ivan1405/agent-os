@@ -5,7 +5,7 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal, cast
-from uuid import UUID
+from uuid import UUID, uuid5
 
 from agentos_ingestion.domain.records import ToolKind
 
@@ -20,13 +20,16 @@ class ConfigError(ValueError):
 
 @dataclass(frozen=True, slots=True)
 class RootConfig:
-    """An approved, read-only source root. `tenants` None means every tenant may bind it."""
+    """An approved, read-only source root. `tenants` None means every tenant may bind it.
+    `owner` is the user id of the person whose machine the folder belongs to; sources bound to
+    the root are imported on their behalf (`imported_by`)."""
 
     name: str
     kind: ToolKind
     path: Path
     tenants: frozenset[UUID] | None = None
     fixtures: bool = False
+    owner: str | None = None
 
     def authorizes(self, tenant_id: UUID) -> bool:
         return self.tenants is None or tenant_id in self.tenants
@@ -83,8 +86,30 @@ def fixture_roots(fixtures_path: Path) -> tuple[RootConfig, ...]:
     )
 
 
+# Identity derives a new development account's id from its e-mail with this namespace
+# (identity/adapters/seed.py), so the e-mail names the same user id across resets. An account
+# that already existed under another id needs its user id configured instead.
+DEVELOPER_IDS = UUID("5d1e7c42-8b0a-4f6e-9c3d-2a7b4e6f8a10")
+
+
+def parse_owner(raw: str | None) -> str | None:
+    """A root owner: a user id, or the e-mail of the development account identity seeds."""
+    value = (raw or "").strip()
+    if not value:
+        return None
+    try:
+        return str(UUID(value))
+    except ValueError:
+        pass
+    email = value.lower()
+    local, at, domain = email.partition("@")
+    if not (local and at and domain) or any(c.isspace() for c in email):
+        raise ConfigError("a root owner must be a user id or an e-mail address")
+    return str(uuid5(DEVELOPER_IDS, email))
+
+
 def parse_roots(raw: str) -> tuple[RootConfig, ...]:
-    """Parse AGENTOS_INGESTION_ROOTS: a JSON list of {name, kind, path, tenants?}."""
+    """Parse AGENTOS_INGESTION_ROOTS: a JSON list of {name, kind, path, tenants?, owner?}."""
     if not raw.strip():
         return ()
     try:
@@ -113,7 +138,12 @@ def parse_roots(raw: str) -> tuple[RootConfig, ...]:
                 tenants = frozenset(UUID(str(value)) for value in tenants_raw)
             except ValueError as exc:
                 raise ConfigError(f"root {name}: tenants must be UUIDs") from exc
-        roots.append(RootConfig(name, cast(ToolKind, kind), Path(path), tenants, False))
+        owner = item.get("owner")
+        if owner is not None and not isinstance(owner, str):
+            raise ConfigError(f"root {name}: owner must be a string")
+        roots.append(
+            RootConfig(name, cast(ToolKind, kind), Path(path), tenants, False, parse_owner(owner))
+        )
     names = [root.name for root in roots]
     if len(set(names)) != len(names):
         raise ConfigError("root names must be unique")
@@ -129,7 +159,8 @@ TOOL_ROOTS: tuple[tuple[str, ToolKind, str], ...] = (
 
 
 def tool_roots(env: dict[str, str]) -> tuple[RootConfig, ...]:
-    """Roots from the per-tool variables, approved for AGENTOS_INGESTION_SOURCE_TENANTS."""
+    """Roots from the per-tool variables, approved for AGENTOS_INGESTION_SOURCE_TENANTS and
+    owned by AGENTOS_INGESTION_SOURCE_OWNER (the person running the stack)."""
     configured = [(kind, name, env[key]) for key, kind, name in TOOL_ROOTS if env.get(key)]
     if not configured:
         return ()
@@ -142,11 +173,12 @@ def tool_roots(env: dict[str, str]) -> tuple[RootConfig, ...]:
         tenants = frozenset(UUID(value) for value in raw_tenants if value)
     except ValueError as exc:
         raise ConfigError("AGENTOS_INGESTION_SOURCE_TENANTS must be UUIDs") from exc
+    owner = parse_owner(env.get("AGENTOS_INGESTION_SOURCE_OWNER"))
     roots: list[RootConfig] = []
     for kind, name, path in configured:
         if not path.startswith("/"):
             raise ConfigError(f"root {name}: path must be absolute")
-        roots.append(RootConfig(name, kind, Path(path), tenants, False))
+        roots.append(RootConfig(name, kind, Path(path), tenants, False, owner))
     return tuple(roots)
 
 

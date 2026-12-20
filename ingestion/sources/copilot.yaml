@@ -7,6 +7,7 @@ x-source: &source
   environment:
     AGENTOS_INGESTION_COPILOT_ROOT: /sources/copilot
     AGENTOS_INGESTION_SOURCE_TENANTS: ${AGENTOS_SOURCE_TENANT:-9e4c2a1f-7b3d-4f8e-a6c5-3d2b1e0f4a77}
+    AGENTOS_INGESTION_SOURCE_OWNER: ${AGENTOS_DEV_USER_EMAIL:-}
   volumes:
     - type: bind
       source: ${AGENTOS_COPILOT_SESSIONS:?set AGENTOS_COPILOT_SESSIONS to the absolute path of ~/.copilot/session-state}
