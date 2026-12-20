@@ -16,6 +16,11 @@ export const ingestionFeature: FeatureModule = {
           lazy: lazyPage(() => import("./pages/SessionDetailPage"), "SessionDetailPage"),
         },
         {
+          path: "connections/callback",
+          handle: { crumb: "Connect account" },
+          lazy: lazyPage(() => import("./pages/ConnectionCallbackPage"), "ConnectionCallbackPage"),
+        },
+        {
           path: "projects/:projectKey",
           handle: { crumb: "Project" },
           lazy: lazyPage(() => import("./pages/ProjectDetailPage"), "ProjectDetailPage"),

@@ -25,6 +25,68 @@ are not stored. Register creates a private, metadata-only external agent and ver
 that can be shared through the usual Marketplace listing approval flow. It does not
 copy agent execution or credentials.
 
+### Connecting an account
+
+| Provider | How users connect | Why |
+| --- | --- | --- |
+| Microsoft Copilot Studio | **Sign in with Microsoft**, then choose an environment | Entra [authorization code + PKCE](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-auth-code-flow) with delegated Dataverse access; environments come from the [Global Discovery Service](https://learn.microsoft.com/en-us/power-apps/developer/data-platform/discovery-service) |
+| GitHub Copilot | **Sign in with GitHub**, then choose your account or an organization and optionally one repository | GitHub [OAuth app web flow with PKCE](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps) |
+| OpenAI | One API key field with a link to [API keys](https://platform.openai.com/api-keys) | OpenAI documents no third-party OAuth for the Agents API |
+| Claude | One API key field with a link to [API keys](https://platform.claude.com/keys/api-keys) | [Sign in with Claude](https://platform.claude.com/docs/en/manage-claude/authentication) grants identity scopes; Managed Agents require an API key |
+
+When the administrator has not configured a provider's sign-in, its button is
+disabled and explains that a one-time setup is needed. **Advanced** keeps the
+technical form (service principal, GitHub token, connection name) for every
+provider, and existing manual connections keep working unchanged.
+
+Sign-in uses a server-generated `state` that is encrypted, expires after ten minutes
+and is bound to the tenant and user, plus a PKCE `S256` verifier kept inside that state.
+The redirect URI is derived from `AGENTOS_PUBLIC_URL` and must match the one
+registered with the provider exactly. The frontend callback page posts the code to
+the API and removes it from the address bar. Tokens are exchanged, refreshed and
+stored (AES-GCM, bound to tenant and connection) only by the server, never returned
+to the browser or logged. A signed-in connection does not sync until its
+environment or organization is chosen; the name is filled from the account and then
+the chosen scope. When the provider revokes the grant, the connection shows
+"sign-in expired" and the user signs in again.
+
+### Administrator setup for provider sign-in
+
+Set the public origin users open in their browser and register one app per provider
+with redirect URI `<AGENTOS_PUBLIC_URL>/ingestion/connections/callback`, for example
+`https://agentos.example.com/ingestion/connections/callback` (local:
+`http://localhost:8080/ingestion/connections/callback`). Put the values in `.env`
+(see `.env.example`) or point the `*_FILE` variables at secret files, then restart
+the ingestion services. Never commit them.
+
+| Variable | Value |
+| --- | --- |
+| `AGENTOS_PUBLIC_URL` | `https://` origin without a path (`http://` only for localhost) |
+| `AGENTOS_INGESTION_MICROSOFT_CLIENT_ID` / `_CLIENT_SECRET` (or `_CLIENT_SECRET_FILE`) | Entra application (client) ID and client secret |
+| `AGENTOS_INGESTION_GITHUB_CLIENT_ID` / `_CLIENT_SECRET` (or `_CLIENT_SECRET_FILE`) | GitHub OAuth app client ID and client secret |
+
+**Microsoft (Copilot Studio)**
+
+1. Microsoft Entra admin center → App registrations → New registration. Supported
+   account types: *Accounts in any organizational directory (multitenant)*.
+2. Add a **Web** platform redirect URI (above).
+3. API permissions → Add → *Dynamics CRM* → Delegated → `user_impersonation`.
+   `openid`, `profile` and `offline_access` are requested at sign-in.
+4. Certificates & secrets → New client secret; copy the value into the secret setting.
+5. If a customer tenant blocks user consent, its administrator grants consent once.
+   Each user needs a Dataverse security role that can read Agent and Agent
+   Component records in the environment they pick.
+
+**GitHub**
+
+1. GitHub → Settings → Developer settings → OAuth Apps → New OAuth App (under the
+   organization that should own it).
+2. Authorization callback URL: the redirect URI above. Device flow is not needed.
+3. Generate a client secret and copy the client ID and secret into the settings.
+4. Sign-in requests `read:org` and `repo` (GitHub's only scope that reads private
+   repository contents). Organizations that restrict third-party OAuth apps must
+   approve the app before their organization appears.
+
 Provider APIs checked in December 2026:
 
 - **OpenAI API**: use a project API key for [List agents](https://developers.openai.com/api/reference/resources/beta/subresources/agents/methods/list),
@@ -266,6 +328,11 @@ locally, then `make up PROFILES=ingestion`.
 - `usage.recorded.v1` is published only for usage with all four categories; partial usage
   is exported but not evented.
 - Imported usage is not priced here.
+- GitHub sign-in uses an OAuth app, whose `repo` scope also grants write access;
+  ingestion only reads. A GitHub App would allow read-only repository permissions.
+- Repository selection after GitHub sign-in is a typed name, not a list.
+- Enterprise custom agents (`enterprise:<slug>`) still need the Advanced form.
+- Microsoft sign-in uses the commercial cloud endpoints only (no GCC/sovereign clouds).
 
 ## Contract requests (lead-owned paths)
 

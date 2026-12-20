@@ -207,3 +207,16 @@ async def test_github_reads_custom_agent_frontmatter_only(scope: str) -> None:
                 "updated_at": "2026-12-10T12:00:00+00:00",
             }
         ]
+
+
+async def test_signed_in_dataverse_uses_the_delegated_token_without_client_credentials() -> None:
+    settings = {"auth": "oauth", "environment_url": "https://example.crm.dynamics.com"}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.method == "GET"
+        assert request.headers["authorization"] == "Bearer delegated-token"
+        return httpx.Response(200, json={"value": [{"botid": "bot-1", "name": "Support"}]})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        agents = await connectors(client)["copilot_studio"]("delegated-token", None, settings)
+    assert [agent["external_id"] for agent in agents] == ["bot-1"]

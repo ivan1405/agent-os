@@ -35,6 +35,9 @@ export type RemoteKind = S["RemoteKind"];
 export type CloudAgent = S["CloudAgent"];
 export type Connection = S["Connection"];
 export type ConnectionCreate = S["ConnectionCreate"];
+export type ConnectionProvider = S["ConnectionProvider"];
+export type ConnectionScope = S["ConnectionScope"];
+export type SignInKind = S["SignInStart"]["kind"];
 export const CONNECTIONS_PATH = "/api/v1/ingestion/connections";
 export type SessionTokens = S["Tokens"];
 
@@ -100,6 +103,31 @@ export function useCloudConnections(enabled = true) {
     getNextPageParam: (page) => page.next_cursor,
     refetchInterval: 15000,
     enabled,
+  });
+}
+
+export function useConnectionProviders(enabled = true) {
+  const key = useTenantKey();
+  return useQuery({
+    queryKey: key("ingestion", "connection-providers"),
+    queryFn: ({ signal }) =>
+      api<{ items: ConnectionProvider[] }>("/api/v1/ingestion/connection-providers", { signal }),
+    staleTime: 60_000,
+    enabled,
+  });
+}
+
+export function useConnectionScopes(connectionId: string) {
+  const key = useTenantKey();
+  return useQuery({
+    queryKey: key("ingestion", "connection-scopes", connectionId),
+    queryFn: ({ signal }) =>
+      api<{ items: ConnectionScope[] }>(
+        `${CONNECTIONS_PATH}/${encodeURIComponent(connectionId)}/scopes`,
+        { signal },
+      ),
+    gcTime: 0,
+    retry: false,
   });
 }
 

@@ -1,5 +1,6 @@
 """Public `/api/v1/ingestion` routes and the internal usage export for FinOps and Observability."""
 
+import json
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -7,11 +8,13 @@ from datetime import datetime
 from typing import Annotated, Any
 from uuid import UUID
 
+import httpx
 from agentos_auth import Auth, Principal
 from agentos_service_kit import ApiError, current_correlation_id
 from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import ValidationError
-from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy import func
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from agentos_ingestion.adapters import queries, remote_connections, store
 from agentos_ingestion.adapters.connection_secrets import ConnectionSecrets
@@ -19,13 +22,22 @@ from agentos_ingestion.api.schemas import (
     ConnectionCreate,
     ImportRequest,
     ProjectMapping,
+    ScopeSelect,
+    SignInComplete,
+    SignInStart,
     SourceCreate,
     SourceUpdate,
 )
 from agentos_ingestion.application.batches import MAX_BATCH_BYTES, NormalizedBatch, batch_items
 from agentos_ingestion.application.exports import export_usage
 from agentos_ingestion.config import RootConfig
-from agentos_ingestion.connectors.remote import DATAVERSE, GITHUB_SCOPE
+from agentos_ingestion.connectors.oauth import (
+    SIGN_IN_KINDS,
+    OAuthProviders,
+    ReauthorizationRequired,
+    SignInRejected,
+)
+from agentos_ingestion.connectors.remote import DATAVERSE, GITHUB_REPO, GITHUB_SCOPE
 from agentos_ingestion.domain.cursor import CursorCodec, InvalidCursorError
 
 SERVICE_CALLERS = frozenset({"finops", "observability"})
@@ -49,6 +61,15 @@ class RouteContext:
     cursors: CursorCodec
     roots: Mapping[str, RootConfig]
     credentials: ConnectionSecrets | None = None
+    providers: OAuthProviders | None = None
+
+
+PROVIDER_LABELS = {
+    "copilot_studio": "Copilot Studio",
+    "github_copilot": "GitHub",
+    "openai": "OpenAI",
+    "anthropic": "Claude",
+}
 
 
 def _not_found(what: str) -> ApiError:
@@ -190,6 +211,212 @@ def build_router(ctx: RouteContext) -> APIRouter:
             if not await remote_connections.remove(conn, tenant, principal.subject, connection_id):
                 raise _not_found("connection")
         return Response(status_code=204)
+
+    @router.get("/api/v1/ingestion/connection-providers", operation_id="listConnectionProviders")
+    async def list_connection_providers(
+        principal: Principal = manage_connections,
+    ) -> dict[str, Any]:
+        _tenant(principal)
+        providers = ctx.providers
+        return {
+            "items": [
+                {
+                    "kind": kind,
+                    "sign_in": (
+                        "unsupported"
+                        if kind not in SIGN_IN_KINDS
+                        else "available"
+                        if providers is not None and providers.configured(kind)
+                        else "needs_setup"
+                    ),
+                }
+                for kind in remote_connections.REMOTE_KINDS
+            ]
+        }
+
+    def sign_in_services(kind: str) -> tuple[OAuthProviders, ConnectionSecrets]:
+        if ctx.credentials is None:
+            raise ApiError(503, "dependency_unavailable", "Credential storage is not configured.")
+        if ctx.providers is None or not ctx.providers.configured(kind):
+            raise ApiError(
+                409,
+                "conflict",
+                f"Sign-in with {PROVIDER_LABELS[kind]} needs administrator setup.",
+            )
+        return ctx.providers, ctx.credentials
+
+    @router.post("/api/v1/ingestion/connections/sign-in", operation_id="startConnectionSignIn")
+    async def start_connection_sign_in(
+        body: SignInStart, principal: Principal = manage_connections
+    ) -> dict[str, str]:
+        tenant = _tenant(principal)
+        providers, credentials = sign_in_services(body.kind)
+        state, verifier = credentials.issue_state(tenant, principal.subject, body.kind)
+        return {"authorization_url": providers.authorization_url(body.kind, state, verifier)}
+
+    async def unique_name(conn: AsyncConnection, tenant: UUID, base: str) -> str:
+        base = base[:72].strip()
+        taken = await remote_connections.taken_names(conn, tenant, base)
+        if base not in taken:
+            return base
+        return next(
+            f"{base} ({n})" for n in range(2, len(taken) + 3) if f"{base} ({n})" not in taken
+        )
+
+    @router.post(
+        "/api/v1/ingestion/connections/sign-in/complete",
+        status_code=201,
+        operation_id="completeConnectionSignIn",
+    )
+    async def complete_connection_sign_in(
+        body: SignInComplete, principal: Principal = manage_connections
+    ) -> dict[str, Any]:
+        tenant = _tenant(principal)
+        if ctx.credentials is None:
+            raise ApiError(503, "dependency_unavailable", "Credential storage is not configured.")
+        try:
+            kind, verifier = ctx.credentials.open_state(tenant, principal.subject, body.state)
+        except ValueError as exc:
+            raise ApiError(
+                400, "bad_request", "The sign-in link expired or was not started here."
+            ) from exc
+        providers, credentials = sign_in_services(kind)
+        try:
+            grant = await providers.exchange(kind, body.code.get_secret_value(), verifier)
+        except (SignInRejected, ReauthorizationRequired) as exc:
+            raise ApiError(
+                400, "bad_request", "The provider did not accept the sign-in. Try again."
+            ) from exc
+        except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
+            raise ApiError(
+                503, "dependency_unavailable", "The provider sign-in is unavailable."
+            ) from exc
+        label = PROVIDER_LABELS[kind]
+        settings = {"auth": "oauth", remote_connections.PENDING: "1"}
+        if grant.account:
+            settings["account"] = grant.account
+        async with engine.begin() as conn:
+            name = await unique_name(
+                conn, tenant, f"{label} ({grant.account})" if grant.account else label
+            )
+            try:
+                source = await queries.create_source(
+                    conn,
+                    tenant,
+                    name=name,
+                    kind=kind,
+                    root=None,
+                    simulated=False,
+                    enabled=True,
+                    poll_interval_seconds=None,
+                    created_by=principal.subject,
+                    imported_by=principal.subject if principal.kind == "user" else None,
+                )
+            except queries.ConflictError as exc:
+                raise ApiError(409, "conflict", "A source with this name exists.") from exc
+            source_id: UUID = source.id
+            sealed = credentials.seal(tenant, source_id, json.dumps(grant.credential))
+            return await remote_connections.add(conn, tenant, source_id, None, sealed, settings)
+
+    async def pending_connection(
+        tenant: UUID, principal: Principal, connection_id: UUID
+    ) -> tuple[Any, OAuthProviders, ConnectionSecrets]:
+        async with engine.connect() as conn:
+            row = await remote_connections.get(conn, tenant, principal.subject, connection_id)
+        if row is None:
+            raise _not_found("connection")
+        settings = row.settings or {}
+        if not remote_connections.signed_in(settings) or remote_connections.PENDING not in settings:
+            raise ApiError(409, "conflict", "This connection is already set up.")
+        providers, credentials = sign_in_services(row.kind)
+        return row, providers, credentials
+
+    async def discovered(
+        tenant: UUID, row: Any, providers: OAuthProviders, credentials: ConnectionSecrets
+    ) -> list[Any]:
+        credential = json.loads(credentials.open(tenant, row.id, row.credential))
+        try:
+            found, rotated = await providers.scopes(row.kind, credential)
+        except ReauthorizationRequired as exc:
+            raise ApiError(
+                409, "conflict", "The provider sign-in expired. Remove it and sign in again."
+            ) from exc
+        except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
+            raise ApiError(
+                503, "dependency_unavailable", "The provider could not list what to sync."
+            ) from exc
+        if rotated is not None:
+            async with engine.begin() as conn:
+                await remote_connections.update_connection(
+                    conn,
+                    tenant,
+                    row.id,
+                    credential=credentials.seal(tenant, row.id, json.dumps(rotated)),
+                )
+        return found
+
+    @router.get(
+        "/api/v1/ingestion/connections/{connection_id}/scopes",
+        operation_id="listConnectionScopes",
+    )
+    async def list_connection_scopes(
+        connection_id: UUID, principal: Principal = manage_connections
+    ) -> dict[str, Any]:
+        tenant = _tenant(principal)
+        row, providers, credentials = await pending_connection(tenant, principal, connection_id)
+        found = await discovered(tenant, row, providers, credentials)
+        return {
+            "items": [
+                {"value": s.value, "label": s.label, "description": s.description} for s in found
+            ]
+        }
+
+    @router.put(
+        "/api/v1/ingestion/connections/{connection_id}/scope",
+        operation_id="selectConnectionScope",
+    )
+    async def select_connection_scope(
+        connection_id: UUID, body: ScopeSelect, principal: Principal = manage_connections
+    ) -> dict[str, Any]:
+        tenant = _tenant(principal)
+        row, providers, credentials = await pending_connection(tenant, principal, connection_id)
+        if body.repository is not None and (
+            row.kind != "github_copilot" or not re.fullmatch(GITHUB_REPO, body.repository)
+        ):
+            raise ApiError(422, "validation_failed", "Enter a repository name such as agents.")
+        found = await discovered(tenant, row, providers, credentials)
+        choice = next((s for s in found if s.value == body.value.lower().rstrip("/")), None)
+        if choice is None and row.kind == "github_copilot":
+            choice = next((s for s in found if s.value.lower() == body.value.lower()), None)
+        if choice is None:
+            raise ApiError(422, "validation_failed", "Choose one of the listed options.")
+        settings = dict(row.settings or {})
+        settings.pop(remote_connections.PENDING, None)
+        organization = None
+        if row.kind == "copilot_studio":
+            settings["environment_url"] = choice.value
+        else:
+            organization = f"{choice.value}/{body.repository}" if body.repository else choice.value
+        label = PROVIDER_LABELS[row.kind]
+        async with engine.begin() as conn:
+            current = await remote_connections.get(conn, tenant, principal.subject, connection_id)
+            if current is None or remote_connections.PENDING not in (current.settings or {}):
+                raise ApiError(409, "conflict", "This connection is already set up.")
+            await remote_connections.rename(
+                conn,
+                tenant,
+                connection_id,
+                await unique_name(conn, tenant, f"{label} ({organization or choice.label})"),
+            )
+            await remote_connections.update_connection(
+                conn,
+                tenant,
+                connection_id,
+                organization=organization,
+                settings=settings,
+                next_sync_at=func.now(),
+            )
+            return await remote_connections.view_one(conn, tenant, connection_id)
 
     @router.get("/api/v1/ingestion/roots")
     async def list_roots(principal: Principal = read_sources) -> dict[str, Any]:

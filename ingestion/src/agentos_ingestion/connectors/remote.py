@@ -102,20 +102,12 @@ class Inventory:
         environment = settings["environment_url"]
         if not DATAVERSE.fullmatch(environment):
             raise ValueError("Invalid Dataverse environment")
-        response = await self.http.post(
-            f"https://login.microsoftonline.com/{settings['tenant_id']}/oauth2/v2.0/token",
-            data={
-                "client_id": settings["client_id"],
-                "client_secret": secret,
-                "grant_type": "client_credentials",
-                "scope": f"{environment}/.default",
-            },
-        )
-        response.raise_for_status()
-        headers = {
-            "Authorization": f"Bearer {response.json()['access_token']}",
-            "Prefer": "odata.maxpagesize=100",
-        }
+        if settings.get("auth") == "oauth":
+            # Signed-in connections pass a delegated Dataverse access token resolved by the worker.
+            access_token = secret
+        else:
+            access_token = await self._client_credentials(secret, environment, settings)
+        headers = {"Authorization": f"Bearer {access_token}", "Prefer": "odata.maxpagesize=100"}
         endpoint = f"{environment}/api/data/v9.2/bots"
         url = str(
             httpx.URL(
@@ -152,6 +144,21 @@ class Inventory:
             if not url:
                 return agents
         raise ValueError("Agent page limit exceeded")
+
+    async def _client_credentials(
+        self, secret: str, environment: str, settings: dict[str, str]
+    ) -> str:
+        response = await self.http.post(
+            f"https://login.microsoftonline.com/{settings['tenant_id']}/oauth2/v2.0/token",
+            data={
+                "client_id": settings["client_id"],
+                "client_secret": secret,
+                "grant_type": "client_credentials",
+                "scope": f"{environment}/.default",
+            },
+        )
+        response.raise_for_status()
+        return str(response.json()["access_token"])
 
     async def github(
         self, token: str, organization: str | None, _settings: dict[str, str]

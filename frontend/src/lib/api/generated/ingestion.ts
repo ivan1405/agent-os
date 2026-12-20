@@ -24,6 +24,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/ingestion/connection-providers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * How each cloud provider can be connected on this platform
+         * @description `available` means the administrator registered a provider OAuth app and
+         *     users can sign in; `needs_setup` means sign-in is supported but not yet
+         *     configured; `unsupported` means the provider only accepts an API key.
+         *     Action `ingestion.connections.manage`.
+         */
+        get: operations["listConnectionProviders"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/ingestion/connections": {
         parameters: {
             query?: never;
@@ -63,6 +86,98 @@ export interface paths {
          * @description Action `ingestion.connections.manage`. Does not revoke the provider credential or delete a registered agent.
          */
         delete: operations["deleteConnection"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ingestion/connections/{connection_id}/scope": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Choose the environment or organization to sync
+         * @description `value` must be one of the listed scopes. GitHub accepts an optional
+         *     `repository` to sync a single repository of that owner. Renames the
+         *     connection after the scope and schedules the first sync. Action
+         *     `ingestion.connections.manage`.
+         */
+        put: operations["selectConnectionScope"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ingestion/connections/{connection_id}/scopes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What a signed-in account can sync
+         * @description Copilot Studio: Dataverse environments from the Global Discovery
+         *     Service. GitHub: the personal account and organizations. Only for
+         *     signed-in connections waiting for a scope. Action `ingestion.connections.manage`.
+         */
+        get: operations["listConnectionScopes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ingestion/connections/sign-in": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start a provider sign-in (OAuth 2.0 authorization code with PKCE)
+         * @description Returns the provider authorization URL to open in the browser. The
+         *     `state` parameter is encrypted, expires after ten minutes and is bound
+         *     to the caller's tenant and user; it carries the PKCE verifier. The
+         *     provider redirects to `<AGENTOS_PUBLIC_URL>/ingestion/connections/callback`.
+         *     Action `ingestion.connections.manage`.
+         */
+        post: operations["startConnectionSignIn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ingestion/connections/sign-in/complete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Finish a provider sign-in and store the encrypted grant
+         * @description Exchanges the authorization code with the PKCE verifier and creates a
+         *     connection named after the signed-in account. The connection needs a
+         *     scope (environment or organization) before it syncs. Tokens are never
+         *     returned. Action `ingestion.connections.manage`.
+         */
+        post: operations["completeConnectionSignIn"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -473,18 +588,24 @@ export interface components {
             updated_at: string | null;
         };
         Connection: {
+            /** @description Signed-in account display name. */
+            account: string | null;
             agents: components["schemas"]["CloudAgent"][];
             /** Format: date-time */
             created_at: string;
             /** @enum {string|null} */
-            failure: "invalid_credentials" | "not_licensed" | "provider_unavailable" | "invalid_report" | null;
+            failure: "invalid_credentials" | "not_licensed" | "provider_unavailable" | "invalid_report" | "sign_in_unavailable" | null;
             /** Format: uuid */
             id: string;
             kind: components["schemas"]["RemoteKind"];
             /** Format: date-time */
             last_sync_at: string | null;
             name: string;
+            /** @description Signed in but no environment or organization chosen yet; not synced. */
+            needs_scope: boolean;
             organization: string | null;
+            /** @description Created by provider sign-in rather than a pasted credential. */
+            sign_in: boolean;
         };
         ConnectionCreate: {
             /**
@@ -508,6 +629,16 @@ export interface components {
         };
         ConnectionPage: components["schemas"]["Page"] & {
             items?: components["schemas"]["Connection"][];
+        };
+        ConnectionProvider: {
+            kind: components["schemas"]["RemoteKind"];
+            /** @enum {string} */
+            sign_in: "available" | "needs_setup" | "unsupported";
+        };
+        ConnectionScope: {
+            description: string | null;
+            label: string;
+            value: string;
         };
         /**
          * @description Row outcomes. `accepted`: produced at least one new normalized record.
@@ -704,6 +835,10 @@ export interface components {
             kind: components["schemas"]["ToolKind"];
             name: string;
         };
+        ScopeSelect: {
+            repository?: string | null;
+            value: string;
+        };
         Session: {
             /** Format: uuid */
             agent_id: string | null;
@@ -760,6 +895,15 @@ export interface components {
         };
         SessionProjectPage: components["schemas"]["Page"] & {
             items?: components["schemas"]["SessionProject"][];
+        };
+        SignInComplete: {
+            /** Format: password */
+            code: string;
+            state: string;
+        };
+        SignInStart: {
+            /** @enum {string} */
+            kind: "copilot_studio" | "github_copilot";
         };
         Source: {
             /** Format: uuid */
@@ -944,6 +1088,7 @@ export interface components {
         };
     };
     parameters: {
+        ConnectionId: string;
         /** @description Opaque cursor from `next_cursor`, signed and bound to the tenant and filters. */
         Cursor: string;
         ExportLimit: number;
@@ -990,6 +1135,31 @@ export interface operations {
             409: components["responses"]["Error"];
             413: components["responses"]["Error"];
             422: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    listConnectionProviders: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One entry per provider kind. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["ConnectionProvider"][];
+                    };
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
             503: components["responses"]["Error"];
         };
     };
@@ -1071,6 +1241,129 @@ export interface operations {
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    selectConnectionScope: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                connection_id: components["parameters"]["ConnectionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScopeSelect"];
+            };
+        };
+        responses: {
+            /** @description Connection ready for its first sync. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Connection"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    listConnectionScopes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                connection_id: components["parameters"]["ConnectionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Options, sorted by label. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["ConnectionScope"][];
+                    };
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    startConnectionSignIn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SignInStart"];
+            };
+        };
+        responses: {
+            /** @description Authorization URL. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** Format: uri */
+                        authorization_url: string;
+                    };
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    completeConnectionSignIn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SignInComplete"];
+            };
+        };
+        responses: {
+            /** @description Connection created, waiting for a scope. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Connection"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            422: components["responses"]["Error"];
             503: components["responses"]["Error"];
         };
     };
