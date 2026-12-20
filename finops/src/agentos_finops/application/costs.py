@@ -54,6 +54,7 @@ class CostFilters:
     provider: str | None = None
     model: str | None = None
     source: str | None = None
+    assistants_only: bool = False
     basis: str | None = None
     simulated: bool | None = None
     imported_by: str | None = None
@@ -79,6 +80,8 @@ class CostFilters:
             conditions.append(cost_lines.c.model == self.model)
         if self.source is not None:
             conditions.append(cost_lines.c.source_kind == self.source)
+        if self.assistants_only:
+            conditions.append(cost_lines.c.source_kind.in_(("claude_code", "codex", "copilot")))
         if self.basis is not None:
             conditions.append(cost_lines.c.basis == self.basis)
         if self.simulated is not None:

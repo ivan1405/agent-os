@@ -92,7 +92,7 @@ function AgentDetailView({ agent }: { agent: Agent }) {
       />
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_360px]">
         <div className="flex min-w-0 flex-col gap-4">
-          <SimilarAgentsPanel agentId={agent.id} />
+          {agent.kind !== "assistant" ? <SimilarAgentsPanel agentId={agent.id} /> : null}
           <Versions agentId={agent.id} />
           {agent.kind === "native" ? (
             <Panel aria-labelledby="recent-runs">
@@ -205,7 +205,9 @@ function AgentDetailView({ agent }: { agent: Agent }) {
               </p>
             ) : null}
           </Panel>
-          {canReadMarketplace ? <AgentMarketplacePanel key={agent.id} agent={agent} /> : null}
+          {canReadMarketplace && agent.kind !== "assistant" ? (
+            <AgentMarketplacePanel key={agent.id} agent={agent} />
+          ) : null}
           <CapabilityBoundary moduleId="finops" hideWhenMissing>
             <AgentCost agent={agent} />
           </CapabilityBoundary>

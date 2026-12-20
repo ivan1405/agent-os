@@ -11,7 +11,14 @@ import { RankedBars } from "@/components/ui/RankedBars";
 import { EmptyState, LoadingState } from "@/components/ui/States";
 import { Stat } from "@/components/ui/Stat";
 import { TimeSeriesChart } from "@/components/ui/TimeSeriesChart";
-import { daysIn, primaryCost, tokenSum, type CostGroup } from "@/features/finops/api";
+import {
+  daysIn,
+  primaryCost,
+  SOURCE_LABEL,
+  tokenSum,
+  type CostGroup,
+  type UsageSource,
+} from "@/features/finops/api";
 import { KIND_LABEL, LIFECYCLE_LABEL } from "@/features/registry/api";
 import { useSession } from "@/lib/auth/session";
 import {
@@ -21,6 +28,13 @@ import {
 } from "@/lib/capabilities/CapabilitiesProvider";
 import { formatCompact, formatCount, formatDate, formatMoney } from "@/lib/format";
 import { useOverviewCatalog, useOverviewShares, useOverviewSpend } from "./api";
+
+function usageCost(item: CostGroup) {
+  const cost = primaryCost(item.costs);
+  return cost.amount === null
+    ? "No priced spend"
+    : `${formatMoney(cost.amount, cost.currency)} ${cost.currency}${cost.others ? ` · +${cost.others} currencies` : ""}`;
+}
 
 const RANGES = [
   ["7d", "Last 7 days"],
@@ -219,7 +233,7 @@ function TenantOverview() {
                     </div>
                   )}
                 </QueryView>
-                <div className="grid items-start gap-3 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+                <div className="grid items-start gap-3 xl:grid-cols-[minmax(0,3fr)_repeat(2,minmax(0,2fr))]">
                   <Panel>
                     <PanelHeader title="Daily spend" subtitle={`${currency} · UTC`} />
                     <QueryView
@@ -259,7 +273,6 @@ function TenantOverview() {
                               const items = data.items
                                 .filter((item) => agentNames.has(item.key))
                                 .map((item) => {
-                                  const cost = primaryCost(item.costs);
                                   return {
                                     key: item.key,
                                     label: (
@@ -271,10 +284,7 @@ function TenantOverview() {
                                       </Link>
                                     ),
                                     value: tokenSum(item.tokens),
-                                    detail:
-                                      cost.amount === null
-                                        ? "No priced spend"
-                                        : `${formatMoney(cost.amount, cost.currency)} ${cost.currency}${cost.others ? ` · +${cost.others} currencies` : ""}`,
+                                    detail: usageCost(item),
                                   };
                                 })
                                 .filter((item) => item.value > 0)
@@ -300,6 +310,44 @@ function TenantOverview() {
                       </QueryView>
                     )}
                   </Panel>
+                  <Panel>
+                    <PanelHeader
+                      title="AI assistants"
+                      subtitle="Coding tools ranked by metered tokens"
+                      as="h3"
+                      actions={
+                        <Link
+                          className="text-sm text-accent hover:underline"
+                          to="/usage?assistants=1&group=source"
+                        >
+                          View usage
+                        </Link>
+                      }
+                    />
+                    <QueryView
+                      query={spend.assistants}
+                      moduleName="FinOps"
+                      isEmpty={(data) => !data.items.length}
+                      empty={<EmptyState title="No assistant usage in this period" compact />}
+                    >
+                      {(data) => (
+                        <div className="p-4">
+                          <RankedBars
+                            label="AI assistants"
+                            items={data.items
+                              .map((item) => ({
+                                key: item.key,
+                                label: SOURCE_LABEL[item.key as UsageSource] ?? item.key,
+                                value: tokenSum(item.tokens),
+                                detail: usageCost(item),
+                              }))
+                              .sort((a, b) => b.value - a.value || a.key.localeCompare(b.key))}
+                            formatValue={(value) => `${formatCompact(value)} tokens`}
+                          />
+                        </div>
+                      )}
+                    </QueryView>
+                  </Panel>
                 </div>
                 <div className="grid gap-3 md:grid-cols-3">
                   {rankings.map(({ title, query, label }) => (
@@ -308,6 +356,9 @@ function TenantOverview() {
                       <QueryView query={query} moduleName="FinOps">
                         {(data) => {
                           const items = data.items
+                            .filter(
+                              (item) => title !== "Top agents by spend" || agentNames.has(item.key),
+                            )
                             .flatMap((item) => {
                               const cost = amounts(item, currency);
                               return cost === undefined
@@ -355,10 +406,12 @@ function TenantOverview() {
                       <div className="grid gap-3 sm:grid-cols-2">
                         <Counts
                           label="By kind"
-                          items={Object.entries(KIND_LABEL).map(([kind, label]) => [
-                            label,
-                            items.filter((agent) => agent.kind === kind).length,
-                          ])}
+                          items={Object.entries(KIND_LABEL)
+                            .filter(([kind]) => kind !== "assistant")
+                            .map(([kind, label]) => [
+                              label,
+                              items.filter((agent) => agent.kind === kind).length,
+                            ])}
                         />
                         <Counts
                           label="By lifecycle"

@@ -405,6 +405,24 @@ async def test_search_filters_and_pagination(
     assert bad.status_code == 422
 
 
+async def test_assistants_cannot_be_listed_even_with_an_existing_version(
+    marketplace: httpx.AsyncClient,
+    fake_registry: FakeRegistry,
+    as_user: UserHeaders,
+) -> None:
+    assistant = fake_registry.register(NORTHWIND, GRACE, "Claude Code", kind="assistant")
+    fake_registry.publish(assistant["id"])
+    grace = as_user(GRACE, NORTHWIND, "builder")
+    response = await marketplace.post(
+        f"{API}/listings",
+        json={"agent_id": assistant["id"], "category": "operations"},
+        headers=grace,
+    )
+    assert response.status_code == 409
+    assert response.json()["error"]["message"] == "AI assistants cannot be listed in Marketplace."
+    assert (await listable(marketplace, grace))["items"] == []
+
+
 async def test_publish_withdraw_and_version_rules(
     marketplace: httpx.AsyncClient,
     fake_registry: FakeRegistry,

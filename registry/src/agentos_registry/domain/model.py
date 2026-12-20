@@ -13,6 +13,7 @@ class AgentKind(StrEnum):
     NATIVE = "native"
     EXTERNAL = "external"
     PARTNER = "partner"
+    ASSISTANT = "assistant"
 
 
 class Lifecycle(StrEnum):

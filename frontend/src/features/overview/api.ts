@@ -23,8 +23,8 @@ export function useOverviewSpend(range: string, enabled: boolean) {
       api<CostSummary>("/api/v1/finops/summary", { query, signal }),
     enabled,
   });
-  const breakdown = (dimension: CostDimension) => {
-    const query = { ...window, dimension };
+  const breakdown = (dimension: CostDimension, assistantsOnly?: boolean) => {
+    const query = { ...window, dimension, assistants_only: assistantsOnly ?? null };
     return {
       queryKey: key("finops", "breakdown", query),
       queryFn: ({ signal }: { signal: AbortSignal }) =>
@@ -32,7 +32,7 @@ export function useOverviewSpend(range: string, enabled: boolean) {
       enabled,
     };
   };
-  const [current, prior, daily, teams, agents, models] = useQueries({
+  const [current, prior, daily, teams, agents, models, assistants] = useQueries({
     queries: [
       summary(window),
       summary(previous),
@@ -40,9 +40,10 @@ export function useOverviewSpend(range: string, enabled: boolean) {
       breakdown("team"),
       breakdown("agent"),
       breakdown("model"),
+      breakdown("source", true),
     ],
   });
-  return { window, current, prior, daily, teams, agents, models };
+  return { window, current, prior, daily, teams, agents, models, assistants };
 }
 
 async function listAll<T extends { id: string }>(path: string, signal: AbortSignal): Promise<T[]> {

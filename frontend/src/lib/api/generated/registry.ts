@@ -485,7 +485,7 @@ export interface components {
              * @description `not_found` and `not_visible` must be shown to users as 404.
              * @enum {string}
              */
-            reason: "allowed" | "not_found" | "not_visible" | "role_insufficient" | "not_owner" | "version_not_found" | "version_withdrawn" | "no_published_version" | "agent_not_launchable" | "agent_retired";
+            reason: "allowed" | "not_found" | "not_visible" | "role_insufficient" | "not_owner" | "version_not_found" | "version_withdrawn" | "no_published_version" | "agent_not_launchable" | "agent_retired" | "assistant_not_executable";
             /** @description Resolved version for launch checks. */
             version: number | null;
             version_status: components["schemas"]["VersionStatus"] | null;
@@ -547,7 +547,7 @@ export interface components {
             }[];
         };
         /** @enum {string} */
-        AgentKind: "native" | "external" | "partner";
+        AgentKind: "native" | "external" | "partner" | "assistant";
         AgentPage: {
             items: components["schemas"]["Agent"][];
             next_cursor: string | null;
@@ -561,7 +561,7 @@ export interface components {
              */
             endpoint_url?: string | null;
             /** @enum {string} */
-            kind: "external" | "partner";
+            kind: "external" | "partner" | "assistant";
             /**
              * @default active
              * @enum {string}
@@ -937,6 +937,7 @@ export interface operations {
             query?: {
                 /** @description Opaque signed cursor bound to the tenant; a tampered or foreign cursor answers 400. */
                 cursor?: components["parameters"]["Cursor"];
+                /** @description AI assistants are returned only when kind=assistant. */
                 kind?: components["schemas"]["AgentKind"];
                 lifecycle?: components["schemas"]["Lifecycle"];
                 limit?: components["parameters"]["Limit"];

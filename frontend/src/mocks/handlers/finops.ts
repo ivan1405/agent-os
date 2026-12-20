@@ -127,6 +127,7 @@ function select(data: TenantData, url: URL, userId: string) {
       eq("provider", u.provider) &&
       eq("model", u.model) &&
       eq("source", u.source) &&
+      (p.get("assistants_only") !== "true" || u.source !== "native") &&
       eq("basis", basisOf(u)) &&
       (p.get("imported_by") !== "me" || u.imported_by === userId) &&
       (simulated === null || (u.pricing_status === "simulated") === (simulated === "true"))

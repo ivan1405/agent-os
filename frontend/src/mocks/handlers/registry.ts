@@ -35,11 +35,12 @@ export function withAccess(a: Agent, ctx: Ctx): Agent {
     access: {
       view,
       launch:
+        a.kind !== "assistant" &&
         view &&
         (a.lifecycle === "active" || a.lifecycle === "deprecated") &&
         a.latest_version !== null,
       manage,
-      publish: manage && a.lifecycle !== "retired",
+      publish: a.kind !== "assistant" && manage && a.lifecycle !== "retired",
     },
   };
 }
@@ -98,8 +99,8 @@ function registrationProblems(body: Partial<R["AgentRegistration"]>): Problem[] 
   if (!body.name?.trim()) problems.push({ field: "name", issue: "Enter a name." });
   if (!body.description?.trim())
     problems.push({ field: "description", issue: "Enter a description." });
-  if (body.kind !== "external" && body.kind !== "partner")
-    problems.push({ field: "kind", issue: "Choose external or partner." });
+  if (body.kind !== "external" && body.kind !== "partner" && body.kind !== "assistant")
+    problems.push({ field: "kind", issue: "Choose external, partner or assistant." });
   if (body.endpoint_url && !/^https:\/\//.test(body.endpoint_url))
     problems.push({ field: "endpoint_url", issue: "Use an https:// URL." });
   const badTag = (body.tags ?? []).find((t) => !TAG.test(t));
@@ -180,7 +181,7 @@ export const registryHandlers = [
             `${a.name} ${a.description} ${a.tags.join(" ")} ${a.capabilities.join(" ")}`,
             q("q"),
           ) &&
-          (!q("kind") || a.kind === q("kind")) &&
+          (q("kind") ? a.kind === q("kind") : a.kind !== "assistant") &&
           (!q("team") || a.team?.toLowerCase() === q("team")?.toLowerCase()) &&
           (!q("tag") || a.tags.includes(q("tag")!)) &&
           (!q("lifecycle") || a.lifecycle === q("lifecycle")) &&
@@ -255,7 +256,9 @@ export const registryHandlers = [
       return invalid([{ field: "body", issue: "Review the search metadata." }]);
     const items = similarAgents(
       body,
-      visibleAgents(ctx).map((agent) => withAccess(agent, ctx)),
+      visibleAgents(ctx)
+        .filter((agent) => agent.kind !== "assistant")
+        .map((agent) => withAccess(agent, ctx)),
     );
     return HttpResponse.json({ items } satisfies R["SimilarAgentList"]);
   }),
@@ -268,10 +271,15 @@ export const registryHandlers = [
     const candidates = visibleAgents(ctx);
     const agent = candidates.find((candidate) => candidate.id === params.id);
     if (!agent) return missingAgent();
-    const items = similarAgents(
-      { ...agent, exclude_agent_id: agent.id, limit },
-      candidates.map((candidate) => withAccess(candidate, ctx)),
-    );
+    const items =
+      agent.kind === "assistant"
+        ? []
+        : similarAgents(
+            { ...agent, exclude_agent_id: agent.id, limit },
+            candidates
+              .filter((candidate) => candidate.kind !== "assistant")
+              .map((candidate) => withAccess(candidate, ctx)),
+          );
     return HttpResponse.json({ items } satisfies R["SimilarAgentList"]);
   }),
 
@@ -281,7 +289,9 @@ export const registryHandlers = [
     const limit = queryLimit(request, 20);
     if (!validLimit(limit)) return badLimit();
     const items = duplicateClusters(
-      visibleAgents(ctx).map((agent) => withAccess(agent, ctx)),
+      visibleAgents(ctx)
+        .filter((agent) => agent.kind !== "assistant")
+        .map((agent) => withAccess(agent, ctx)),
       limit,
     );
     return HttpResponse.json({

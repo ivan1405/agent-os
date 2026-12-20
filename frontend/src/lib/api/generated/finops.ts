@@ -1815,6 +1815,8 @@ export interface operations {
         parameters: {
             query: {
                 agent_id?: string | null;
+                /** @description Only usage from Claude Code, Codex and Copilot CLI. */
+                assistants_only?: boolean;
                 basis?: ("provider_reported" | "estimated" | "unpriced") | null;
                 dimension: "team" | "person" | "agent" | "model" | "provider" | "source" | "session" | "date";
                 from?: string | null;
@@ -2176,6 +2178,8 @@ export interface operations {
         parameters: {
             query?: {
                 agent_id?: string | null;
+                /** @description Only usage from Claude Code, Codex and Copilot CLI. */
+                assistants_only?: boolean;
                 basis?: ("provider_reported" | "estimated" | "unpriced") | null;
                 cursor?: string | null;
                 from?: string | null;
@@ -3071,6 +3075,8 @@ export interface operations {
         parameters: {
             query?: {
                 agent_id?: string | null;
+                /** @description Only usage from Claude Code, Codex and Copilot CLI. */
+                assistants_only?: boolean;
                 basis?: ("provider_reported" | "estimated" | "unpriced") | null;
                 /** @description One series per group of this dimension; omit for the total. */
                 dimension?: ("team" | "person" | "agent" | "model" | "provider" | "source") | null;
@@ -3154,6 +3160,8 @@ export interface operations {
         parameters: {
             query?: {
                 agent_id?: string | null;
+                /** @description Only usage from Claude Code, Codex and Copilot CLI. */
+                assistants_only?: boolean;
                 basis?: ("provider_reported" | "estimated" | "unpriced") | null;
                 from?: string | null;
                 /** @description `me`: only usage imported from the caller's own machine folders and sources. Native runs have no importer and are excluded. */

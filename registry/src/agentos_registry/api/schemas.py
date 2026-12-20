@@ -70,7 +70,7 @@ class Endpoint(Strict):
 
 
 class AgentRegistration(Strict):
-    kind: Literal["external", "partner"]
+    kind: Literal["external", "partner", "assistant"]
     name: Name
     description: Description
     owner_id: UUID | None = None

@@ -276,6 +276,26 @@ async def test_other_tenant_cannot_see_or_fetch_agents_by_id(
     assert internal.status_code == 404
 
 
+async def test_assistants_are_not_catalog_agents_or_publishable(
+    registry: httpx.AsyncClient, as_user: UserHeaders
+) -> None:
+    headers = as_user(GRACE, NORTHWIND, "builder")
+    agent = await register(registry, headers)
+    assistant = await register(registry, headers, kind="assistant", name="Supplier Lookup CLI")
+    assert assistant["kind"] == "assistant"
+    assert assistant["access"]["publish"] is False
+    catalog = await registry.get(f"{API}/agents", headers=headers)
+    assert [item["id"] for item in catalog.json()["items"]] == [agent["id"]]
+    tools = await registry.get(f"{API}/agents", params={"kind": "assistant"}, headers=headers)
+    assert [item["id"] for item in tools.json()["items"]] == [assistant["id"]]
+    neighbors = await registry.get(f"{API}/agents/{agent['id']}/similar", headers=headers)
+    assert neighbors.json()["items"] == []
+    denied = await registry.post(
+        f"{API}/agents/{assistant['id']}/versions", json={}, headers=headers
+    )
+    assert denied.status_code == 403
+
+
 async def test_similarity_only_exposes_visible_non_retired_agents(
     registry: httpx.AsyncClient, as_user: UserHeaders
 ) -> None:

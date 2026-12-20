@@ -47,6 +47,7 @@ def offered_version(listing: Listing, agent: AgentProjection) -> dict[str, Any] 
 def discoverable(listing: Listing, agent: AgentProjection, actor: Actor) -> bool:
     return (
         listing.tenant_id == actor.tenant_id
+        and agent.kind != "assistant"
         and listing.status is ListingStatus.PUBLISHED
         and agent.lifecycle in LAUNCHABLE
         and can_view(agent, actor)
@@ -56,4 +57,6 @@ def discoverable(listing: Listing, agent: AgentProjection, actor: Actor) -> bool
 
 def can_inspect(listing: Listing, agent: AgentProjection, actor: Actor) -> bool:
     """Managers also see their withdrawn or currently unavailable listings."""
-    return discoverable(listing, agent, actor) or may_manage(agent, actor)
+    return agent.kind != "assistant" and (
+        discoverable(listing, agent, actor) or may_manage(agent, actor)
+    )

@@ -38,7 +38,7 @@ import { useCursor, useSearchState } from "@/lib/hooks/useSearchState";
 import { providerForModel, providerForRegistry, providerForSource } from "@/lib/providers";
 import { usePeopleDirectory } from "@/features/identity/api";
 import { isBusy, useSources, useStartImport } from "@/features/ingestion/api";
-import { useAgentNames } from "@/features/registry/api";
+import { ALL_AGENTS, useAgentNames, useOrgAgents } from "@/features/registry/api";
 import {
   BASIS_LABEL,
   OTHER_GROUP,
@@ -80,6 +80,7 @@ type Param =
   | "tz"
   | "agent"
   | "source"
+  | "assistants"
   | "provider"
   | "model"
   | "split"
@@ -95,6 +96,7 @@ const DEFAULTS: Record<Param, string> = {
   tz: "UTC",
   agent: "",
   source: "",
+  assistants: "",
   provider: "",
   model: "",
   split: "team",
@@ -192,6 +194,7 @@ export function UsagePage() {
     range: s.range,
     agent: s.agent,
     source: s.source,
+    assistantsOnly: s.assistants === "1",
     provider: s.provider,
     model: s.model,
     group: (s.group as CostGroupBy) || "model",
@@ -205,6 +208,10 @@ export function UsagePage() {
   const models = useCostFacet(s.range, "model");
   const canReadAgents = useCan("registry.agents.read");
   const names = useAgentNames(canReadAgents);
+  const assistants = useOrgAgents({ ...ALL_AGENTS, kind: "assistant" }, canReadAgents);
+  const attributedNames = new Map(names.data);
+  for (const assistant of assistants.data?.items ?? [])
+    attributedNames.set(assistant.id, assistant.name);
   const canRunImports = useCan("ingestion.imports.run");
   const ingestion = useModuleState("ingestion");
   const local = browserTimeZone();
@@ -252,16 +259,26 @@ export function UsagePage() {
           label="Agent"
           value={s.agent}
           onChange={(agent) => set({ agent })}
-          options={[...(names.data ?? [])]
+          options={[...attributedNames]
             .sort((a, b) => a[1].localeCompare(b[1]))
             .map(([value, label]) => ({ value, label }))}
         />
         <FilterSelect
-          label="Source"
+          label="Usage type"
+          value={s.assistants}
+          onChange={(assistants) =>
+            set({ assistants, source: "", agent: "", group: assistants ? "source" : "", key: "" })
+          }
+          options={[{ value: "1", label: "AI assistants" }]}
+        />
+        <FilterSelect
+          label={filters.assistantsOnly ? "Tool" : "Source"}
           value={s.source}
           icon={<ProviderIcon provider={providerForSource(s.source)} decorative />}
           onChange={(source) => set({ source })}
-          options={SOURCES.map((key) => ({ value: key, label: SOURCE_LABEL[key] }))}
+          options={SOURCES.filter((key) => !filters.assistantsOnly || key !== "native").map(
+            (key) => ({ value: key, label: SOURCE_LABEL[key] }),
+          )}
         />
         <FilterSelect
           label="Provider"
@@ -302,7 +319,7 @@ export function UsagePage() {
             data={data}
             filters={filters}
             granularity={granularity}
-            names={names.data}
+            names={attributedNames}
             canPeople={canPeople}
             s={s}
             set={set}
@@ -363,7 +380,8 @@ function UsageBody({
   const canBudgets = useCan("finops.budget.read");
   const label = useLabels(names);
   // Run telemetry is not attributed to people, so it is left out of person and "my" views.
-  const scoped = filters.mine || Boolean(filters.person) || Boolean(filters.team);
+  const scoped =
+    filters.mine || filters.assistantsOnly || Boolean(filters.person) || Boolean(filters.team);
   const overview = useOverview(filters, observability === "available" && canObserve && !scoped);
   const previous = usePreviousSummary(filters);
   // Splitting by the dimension already in scope shows one series; go one level deeper instead.
@@ -415,13 +433,15 @@ function UsageBody({
   const o = scoped ? undefined : overview.data;
   const telemetry = filters.mine
     ? "Not shown for only my activity"
-    : scoped
-      ? "Not shown for a team or person"
-      : overview.isError
-        ? "Run telemetry unavailable"
-        : observability !== "available" || !canObserve
-          ? "Needs Observability"
-          : "Loading run telemetry";
+    : filters.assistantsOnly
+      ? "Not shown for assistant-only usage"
+      : scoped
+        ? "Not shown for a team or person"
+        : overview.isError
+          ? "Run telemetry unavailable"
+          : observability !== "available" || !canObserve
+            ? "Needs Observability"
+            : "Loading run telemetry";
   const silent = o?.sources.filter((x) => x.state === "no_telemetry").length ?? 0;
   const claude = o?.sources.find((x) => x.source === "claude_code");
   const drill: CostDrill = { day: null, group: s.key ? tableGroup : null, key: s.key || null };
@@ -821,17 +841,43 @@ function SpendExplorer({
   const scope =
     level === "person" ? label("person", filters.person ?? "") : label("team", filters.team ?? "");
   const primary: CostGroupBy =
-    level === "org" ? "team" : level === "team" && canPeople ? "person" : "agent";
+    level === "org"
+      ? "team"
+      : level === "team" && canPeople
+        ? "person"
+        : filters.assistantsOnly
+          ? "source"
+          : "agent";
   const primarySplit: SplitDimension =
-    primary === "team" ? (canPeople ? "person" : "model") : "model";
-  const secondary: CostGroupBy = level === "org" ? (canPeople ? "person" : "agent") : "model";
-  const secondarySplit: SplitDimension = secondary === "model" ? "agent" : "model";
+    filters.assistantsOnly && primary !== "source"
+      ? "source"
+      : primary === "team" && canPeople
+        ? "person"
+        : "model";
+  const secondary: CostGroupBy =
+    level === "org"
+      ? canPeople
+        ? "person"
+        : filters.assistantsOnly
+          ? "source"
+          : "agent"
+      : filters.assistantsOnly && primary !== "source"
+        ? "source"
+        : "model";
+  const secondarySplit: SplitDimension = filters.assistantsOnly
+    ? secondary === "source"
+      ? "model"
+      : "source"
+    : secondary === "model"
+      ? "agent"
+      : "model";
   const first = useCostBreakdown(filters, primary, true, primarySplit);
   const second = useCostBreakdown(filters, secondary, true, secondarySplit);
   const select = (dimension: CostGroupBy) => (key: string) => {
     if (dimension === "team") set({ team: key, person: "", key: "" });
     else if (dimension === "person") set({ person: key, key: "" });
     else if (dimension === "agent") set({ agent: key, key: "" });
+    else if (dimension === "source") set({ source: key, key: "" });
     else if (dimension === "model") {
       const { provider, model } = splitModelKey(key);
       set({ model, provider: provider ?? "", key: "" });
@@ -856,7 +902,7 @@ function SpendExplorer({
     agent: level === "org" ? "Top agents" : `Agents used by ${scope}`,
     model: `Models used by ${scope}`,
     provider: "Providers",
-    source: "Sources",
+    source: filters.assistantsOnly ? "Assistant tools" : "Sources",
   };
   const list = (dimension: CostGroupBy, split: SplitDimension, items: BreakdownItem[]) => {
     const r = rows(items, dimension, split);
@@ -864,6 +910,7 @@ function SpendExplorer({
       dimension === "team" ||
       dimension === "person" ||
       dimension === "agent" ||
+      dimension === "source" ||
       dimension === "model";
     return (
       <SpendList
@@ -881,15 +928,17 @@ function SpendExplorer({
         id="spend-explorer"
         title={level === "org" ? "Who spends and on what" : `Inside ${scope}`}
         subtitle={
-          level === "org"
-            ? canPeople
-              ? "Select a team to see its people, then a person to see their agents and models"
-              : "Select a team to see its agents and models"
-            : level === "team"
+          filters.assistantsOnly
+            ? "Select a team or person to see which AI assistants they use."
+            : level === "org"
               ? canPeople
-                ? "Select a person to see what they use"
-                : "Agents and models this team uses"
-              : "Agents and models this person uses"
+                ? "Select a team to see its people, then a person to see their agents and models"
+                : "Select a team to see its agents and models"
+              : level === "team"
+                ? canPeople
+                  ? "Select a person to see what they use"
+                  : "Agents and models this team uses"
+                : "Agents and models this person uses"
         }
         actions={level === "person" ? <PersonTeam userId={filters.person ?? ""} /> : null}
       />
