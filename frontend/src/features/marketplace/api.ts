@@ -61,6 +61,26 @@ export function useListableAgents(enabled = true) {
   });
 }
 
+export function useAgentListing(agentId: string) {
+  const key = useTenantKey();
+  return useQuery({
+    queryKey: key("marketplace", "agent-listing", agentId),
+    queryFn: async ({ signal }): Promise<ListableAgent["listing"]> => {
+      let cursor: string | null = null;
+      do {
+        const page: M["ListableAgentPage"] = await api("/api/v1/marketplace/agents", {
+          query: { cursor, limit: 100 },
+          signal,
+        });
+        const agent = page.items.find((item) => item.id === agentId);
+        if (agent) return agent.listing;
+        cursor = page.next_cursor;
+      } while (cursor);
+      return null;
+    },
+  });
+}
+
 function useMarketplaceMutation<TVars, TResult>(fn: (vars: TVars) => Promise<TResult>) {
   const key = useTenantKey();
   const client = useQueryClient();

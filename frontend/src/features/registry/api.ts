@@ -161,6 +161,21 @@ export function useRegisterAgent() {
   });
 }
 
+export function useSetAgentVisibility() {
+  const key = useTenantKey();
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ agent, visibility }: { agent: Agent; visibility: Visibility }) =>
+      api<Agent>(`/api/v1/registry/agents/${encodeURIComponent(agent.id)}`, {
+        method: "PATCH",
+        headers: { "If-Match": `"${agent.revision}"` },
+        body: { visibility } satisfies R["AgentUpdate"],
+      }),
+    onSuccess: (agent) => client.setQueryData(key("registry", "agent", agent.id), agent),
+    onSettled: () => client.invalidateQueries({ queryKey: key("registry") }),
+  });
+}
+
 export function useImports(status: CardImport["status"] | null, enabled = true) {
   const key = useTenantKey();
   return useQuery({

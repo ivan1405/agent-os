@@ -30,9 +30,11 @@ import {
   useRuns,
 } from "@/features/runtime/api";
 import { useDraftForAgent } from "@/features/studio/api";
+import { useSession } from "@/lib/auth/session";
 import { useCan, useModuleState } from "@/lib/capabilities/CapabilitiesProvider";
 import { formatCount, formatDate, formatDuration, formatRelative } from "@/lib/format";
 import { VISIBILITY_LABEL, useAgent, useAgentCosts, useAgentVersions, type Agent } from "../api";
+import { AgentMarketplacePanel } from "./AgentMarketplacePanel";
 
 const ORIGIN: Record<Agent["provenance"]["source"], string> = {
   manual: "Registered manually",
@@ -57,6 +59,8 @@ export function AgentDetailPage() {
 }
 
 function AgentDetailView({ agent }: { agent: Agent }) {
+  const { me } = useSession();
+  const canReadMarketplace = useCan("marketplace.listings.read");
   const people = usePeopleDirectory();
   const studioModule = useModuleState("studio") === "available";
   const studioAllowed = useCan("studio.draft.read");
@@ -175,6 +179,9 @@ function AgentDetailView({ agent }: { agent: Agent }) {
               </p>
             ) : null}
           </Panel>
+          {me?.user.id === agent.owner_id && canReadMarketplace ? (
+            <AgentMarketplacePanel key={agent.id} agent={agent} />
+          ) : null}
           <CapabilityBoundary moduleId="finops" hideWhenMissing>
             <AgentCost agent={agent} />
           </CapabilityBoundary>
