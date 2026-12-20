@@ -78,6 +78,7 @@ export function RegistryPage() {
   return (
     <PageFrame title="Registry">
       <PageHeader
+        eyebrow="Agent catalog"
         title="Registry"
         description="Every agent your organization runs, built in Studio or registered from elsewhere."
         actions={
@@ -271,7 +272,7 @@ function AgentTable({ agents, costs }: { agents: Agent[]; costs: Costs }) {
       <tbody>
         {agents.map((a) => (
           <TR key={a.id}>
-            <TD className="max-w-[340px]">
+            <TD className="max-w-[260px]">
               <div className="flex items-center gap-1.5">
                 <AgentProviderIcon agent={a} />
                 <Link to={`/registry/${a.id}`} className="font-semibold text-fg hover:underline">

@@ -41,6 +41,13 @@ export function appRoutes(modules: readonly FeatureModule[] = features): RouteOb
           errorElement: <RouteError />,
           children: [
             { index: true, element: <HomeRedirect modules={modules} /> },
+            {
+              path: "overview",
+              handle: { group: "Workspace", crumb: "Overview" } satisfies CrumbHandle,
+              lazy: async () => ({
+                Component: (await import("@/features/overview/OverviewPage")).OverviewPage,
+              }),
+            },
             { path: "switch-tenant/:tenantId", element: <SwitchTenantPage /> },
             ...modules.filter((m) => m.routes.length > 0).map(featureRoute),
             { path: "*", element: <NotFoundPage /> },

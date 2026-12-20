@@ -44,7 +44,7 @@ function StateBox({
       <span
         aria-hidden="true"
         className={cn(
-          "grid size-10 place-items-center rounded-full border [&_svg]:size-5",
+          "mb-1 grid size-11 place-items-center rounded-lg border shadow-card [&_svg]:size-5",
           tone === "bad" && "border-bad-line bg-bad-bg text-bad-fg",
           tone === "warn" && "border-warn-line bg-warn-bg text-warn-fg",
           tone === "neutral" && "border-line bg-surface-2 text-fg-2",
@@ -59,12 +59,21 @@ function StateBox({
   );
 }
 
+export function Skeleton({ className }: { className?: string }) {
+  return (
+    <div
+      aria-hidden="true"
+      className={cn("rounded-md bg-neutral-bg motion-safe:animate-pulse", className)}
+    />
+  );
+}
+
 export function LoadingState({ label = "Loading", rows = 5 }: { label?: string; rows?: number }) {
   return (
     <div role="status" aria-live="polite" className="flex flex-col gap-2.5 p-4">
       <span className="sr-only">{label}…</span>
       {Array.from({ length: rows }, (_, i) => (
-        <div key={i} aria-hidden="true" className="h-9 animate-pulse rounded-md bg-surface-2" />
+        <Skeleton key={i} className="h-9" />
       ))}
     </div>
   );

@@ -6,7 +6,7 @@ import { PageFrame } from "./PageFrame";
 import { EmptyState } from "@/components/ui/States";
 import { RequestError } from "@/components/ui/QueryView";
 
-/** Lands on the first page the principal can use (Registry for tenant users, Licensing for operators). */
+/** Lands on the first page the principal can use. */
 export function HomeRedirect({ modules }: { modules: readonly FeatureModule[] }) {
   const { query, groups } = useNavModel(modules);
   if (query.isPending) return <LoadingState />;

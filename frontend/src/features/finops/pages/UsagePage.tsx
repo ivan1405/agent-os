@@ -122,6 +122,7 @@ export function UsagePage() {
   return (
     <PageFrame title="Usage & cost">
       <PageHeader
+        eyebrow="FinOps"
         title="Usage & cost"
         description="Estimated spend across native runs and Claude Code, Codex and Copilot CLI sessions. Estimates, not invoices."
         actions={canRunImports && ingestion === "available" ? <ImportButton /> : null}

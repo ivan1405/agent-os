@@ -1,9 +1,16 @@
 import type { RouteObject } from "react-router";
 
 /** Sidebar groups. "Discover" and "Admin" follow the prototype; see Contract requests in the PR. */
-export type NavGroup = "Discover" | "Build" | "Operate" | "Govern" | "Admin";
+export type NavGroup = "Workspace" | "Discover" | "Build" | "Operate" | "Govern" | "Admin";
 
-export const NAV_GROUPS: readonly NavGroup[] = ["Discover", "Build", "Operate", "Govern", "Admin"];
+export const NAV_GROUPS: readonly NavGroup[] = [
+  "Workspace",
+  "Discover",
+  "Build",
+  "Operate",
+  "Govern",
+  "Admin",
+];
 
 export interface NavEntry {
   label: string;

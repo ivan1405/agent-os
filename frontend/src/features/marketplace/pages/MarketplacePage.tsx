@@ -62,6 +62,7 @@ export function MarketplacePage() {
   return (
     <PageFrame title="Marketplace">
       <PageHeader
+        eyebrow="Agent discovery"
         title="Marketplace"
         description="Approved agents your organization offers for reuse, native and from partners."
         actions={

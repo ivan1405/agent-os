@@ -4,7 +4,10 @@ import { cn } from "./cn";
 export function Panel({ className, ...rest }: ComponentProps<"section">) {
   return (
     <section
-      className={cn("min-w-0 overflow-hidden rounded-lg border border-line bg-surface", className)}
+      className={cn(
+        "min-w-0 overflow-hidden rounded-lg border border-line bg-surface shadow-card",
+        className,
+      )}
       {...rest}
     />
   );
@@ -24,7 +27,7 @@ export function PanelHeader({
   as?: "h2" | "h3";
 }) {
   return (
-    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 border-b border-line px-4 py-3">
+    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 border-b border-line-soft px-4 py-3.5">
       <Heading id={id} className="text-[14px] font-semibold">
         {title}
       </Heading>

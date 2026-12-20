@@ -16,7 +16,7 @@ export function PageFrame({
     document.title = `${title} · Agent OS`;
   }, [title]);
   return (
-    <div className="page-gap mx-auto flex w-full max-w-[1600px] flex-col px-4 pt-5 pb-10 sm:px-7 sm:pt-6">
+    <div className="page-gap mx-auto flex w-full max-w-[1536px] flex-col px-4 pt-6 pb-12 sm:px-8 sm:pt-8">
       {children}
     </div>
   );

@@ -70,10 +70,10 @@ export function GlobalSearch({ modules }: { modules: readonly FeatureModule[] })
         onClick={() => setOpen(true)}
         aria-label="Search agents and pages"
         aria-keyshortcuts={isMac ? "Meta+K" : "Control+K"}
-        className="flex h-[34px] w-full max-w-[420px] min-w-0 items-center gap-2 rounded-md border border-line bg-surface-2 px-2.5 text-[13px] text-muted hover:border-fg-2/30"
+        className="flex h-9 w-full max-w-[280px] min-w-0 items-center gap-2 rounded-md border border-line bg-bg px-2.5 text-sm text-muted transition-colors hover:border-fg-2/30 hover:text-fg"
       >
         <Search aria-hidden="true" className="size-[15px] shrink-0" />
-        <span className="min-w-0 flex-1 truncate text-left">Search agents, runs, channels…</span>
+        <span className="min-w-0 flex-1 truncate text-left">Search agents and pages</span>
         <span className="hidden sm:inline">
           <Kbd>{SEARCH_SHORTCUT}</Kbd>
         </span>
