@@ -44,6 +44,7 @@ import {
   type IngestedSession,
   type Source,
 } from "../api";
+import { AccountConnections } from "../components/AccountConnections";
 
 const DEFAULTS: Record<"kind" | "mapped", string> = { kind: "", mapped: "" };
 type Names = Map<string, string> | undefined;
@@ -129,6 +130,7 @@ export function IngestionPage() {
           </div>
         )}
       </QueryView>
+      <AccountConnections canManage={canManage} />
       <SessionsPanel names={names.data} />
       <ProjectsPanel names={names.data} />
       {adding ? <AddSourceDialog onClose={() => setAdding(false)} /> : null}

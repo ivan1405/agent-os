@@ -9,6 +9,7 @@ import { useToast } from "@/components/ui/Toast";
 import { groupPricing, primaryCost, sinceWindow, useCostGroups } from "@/features/finops/api";
 import {
   SOURCE_KIND_LABEL,
+  isRemoteKind,
   isUnregistered,
   tokenTotal,
   useRegisterTool,
@@ -18,7 +19,7 @@ import {
 import { errorMessage } from "@/lib/api/errors";
 import { useCan, useModuleState } from "@/lib/capabilities/CapabilitiesProvider";
 import { formatCount, formatRelative } from "@/lib/format";
-import { providerForTool } from "@/lib/providers";
+import { providerForSource } from "@/lib/providers";
 
 /** Coding agents seen in imported sessions that nobody registered yet, like agentsview lists them. */
 export function DiscoveredTools() {
@@ -39,7 +40,7 @@ export function DiscoveredTools() {
       <PanelHeader
         id="discovered-agents"
         title="Discovered agents"
-        subtitle="Coding agents found in imported sessions. Register one to own it and attribute its sessions and cost to it."
+        subtitle="Coding agents found in imported sessions or connected accounts. Register one to own it."
       />
       <Table label="Discovered coding agents">
         <thead>
@@ -61,7 +62,7 @@ export function DiscoveredTools() {
         <tbody>
           {discovered.map((tool) => (
             <DiscoveredRow
-              key={tool.kind}
+              key={tool.sources[0]?.id ?? tool.kind}
               tool={tool}
               costs={costs}
               canRegister={canRegister && canMap}
@@ -85,24 +86,28 @@ function DiscoveredRow({
   const register = useRegisterTool();
   const toast = useToast();
   const label = SOURCE_KIND_LABEL[tool.kind];
+  const remote = isRemoteKind(tool.kind);
+  const name = tool.connection_name ?? label;
   const tokens = tokenTotal(tool.tokens);
-  const group = costs.groups.get(tool.kind);
+  const group = remote ? undefined : costs.groups.get(tool.kind);
   const cost = group ? primaryCost(group.costs) : null;
   const sample = tool.sources.length > 0 && tool.sources.every((s) => s.simulated);
   return (
     <TR>
       <TD>
         <span className="flex items-center gap-2">
-          <ProviderIcon provider={providerForTool(tool.kind)} className="shrink-0" />
-          <span className="font-semibold text-fg">{label}</span>
+          <ProviderIcon provider={providerForSource(tool.kind)} className="shrink-0" />
+          <span className="font-semibold text-fg">{name}</span>
           {sample ? <SimulatedTag>Sample data</SimulatedTag> : null}
         </span>
         <p className="text-[12.5px] text-muted">
-          {tool.models.length ? tool.models.join(", ") : "No model reported"}
+          {remote ? `${label} · Remote connection` : null}
+          {remote && tool.models.length ? " · " : null}
+          {tool.models.length ? tool.models.join(", ") : remote ? null : "No model reported"}
         </p>
       </TD>
       <TD align="right" className="num">
-        {formatCount(tool.session_count)}
+        {remote ? "—" : formatCount(tool.session_count)}
       </TD>
       <TD className="hidden whitespace-nowrap md:table-cell">
         {tool.last_active_at ? formatRelative(tool.last_active_at) : "—"}
@@ -111,7 +116,11 @@ function DiscoveredRow({
         {tokens === null ? <span className="text-muted">Not reported</span> : formatCount(tokens)}
       </TD>
       <TD align="right">
-        {!costs.enabled ? (
+        {remote ? (
+          <Link to="/ingestion" className="text-muted hover:underline">
+            Account reports
+          </Link>
+        ) : !costs.enabled ? (
           <span className="text-muted">Unavailable</span>
         ) : group && cost ? (
           <CostValue
@@ -135,12 +144,14 @@ function DiscoveredRow({
               size="sm"
               variant="primary"
               loading={register.isPending}
-              aria-label={`Register ${label}`}
+              aria-label={`Register ${name}`}
               onClick={() =>
                 register.mutate(tool, {
                   onSuccess: () =>
                     toast.success(
-                      `${label} registered with you as owner. Its sessions and cost are attributed to it.`,
+                      remote
+                        ? `${name} registered with you as owner.`
+                        : `${label} registered with you as owner. Its sessions and cost are attributed to it.`,
                     ),
                   onError: (e) => toast.error(errorMessage(e)),
                 })

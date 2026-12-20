@@ -7,7 +7,10 @@ from typing import Literal
 from agentos_ingestion.domain.tokens import TokenCounts
 
 ToolKind = Literal["claude_code", "codex", "copilot"]
-SourceKind = Literal["claude_code", "codex", "copilot", "normalized_batch"]
+RemoteKind = Literal["github_copilot", "openai"]
+SourceKind = Literal[
+    "claude_code", "codex", "copilot", "normalized_batch", "github_copilot", "openai"
+]
 Role = Literal["user", "assistant", "tool_call", "tool_result", "system"]
 Reconciliation = Literal["per_call", "cumulative_delta", "cumulative_reset", "max_snapshot"]
 MESSAGE_ROLES: frozenset[str] = frozenset({"user", "assistant"})

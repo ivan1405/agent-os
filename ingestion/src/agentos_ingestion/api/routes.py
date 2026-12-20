@@ -9,12 +9,19 @@ from uuid import UUID
 
 from agentos_auth import Auth, Principal
 from agentos_service_kit import ApiError, current_correlation_id
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from agentos_ingestion.adapters import queries, store
-from agentos_ingestion.api.schemas import ImportRequest, ProjectMapping, SourceCreate, SourceUpdate
+from agentos_ingestion.adapters import queries, remote_connections, store
+from agentos_ingestion.adapters.connection_secrets import ConnectionSecrets
+from agentos_ingestion.api.schemas import (
+    ConnectionCreate,
+    ImportRequest,
+    ProjectMapping,
+    SourceCreate,
+    SourceUpdate,
+)
 from agentos_ingestion.application.batches import MAX_BATCH_BYTES, NormalizedBatch, batch_items
 from agentos_ingestion.application.exports import export_usage
 from agentos_ingestion.config import RootConfig
@@ -40,6 +47,7 @@ class RouteContext:
     auth: Auth
     cursors: CursorCodec
     roots: Mapping[str, RootConfig]
+    credentials: ConnectionSecrets | None = None
 
 
 def _not_found(what: str) -> ApiError:
@@ -84,6 +92,72 @@ def build_router(ctx: RouteContext) -> APIRouter:
             "items": items,
             "next_cursor": cursors.encode(listing, tenant, after) if after else None,
         }
+
+    @router.get("/api/v1/ingestion/connections", operation_id="listConnections")
+    async def list_connections(
+        cursor: CursorParam = None, limit: LimitParam = 50, principal: Principal = read_sources
+    ) -> dict[str, Any]:
+        tenant = _tenant(principal)
+        after = position("connections", tenant, cursor)
+        async with engine.connect() as conn:
+            rows = await remote_connections.list_connections(
+                conn, tenant, UUID(after["id"]) if after else None, limit=limit + 1
+            )
+        return page(
+            "connections",
+            tenant,
+            [remote_connections.view(row) for row in rows[:limit]],
+            {"id": str(rows[limit - 1].id)} if len(rows) > limit else None,
+        )
+
+    @router.post("/api/v1/ingestion/connections", status_code=201, operation_id="createConnection")
+    async def create_connection(
+        body: ConnectionCreate, principal: Principal = manage_sources
+    ) -> dict[str, Any]:
+        tenant = _tenant(principal)
+        if (body.kind == "github_copilot") != (body.organization is not None):
+            raise ApiError(
+                422,
+                "validation_failed",
+                "An organization slug is required only for GitHub Copilot.",
+            )
+        token = body.token.get_secret_value()
+        if not token.isascii() or not token.isprintable() or any(char.isspace() for char in token):
+            raise ApiError(422, "validation_failed", "The provider credential is invalid.")
+        if ctx.credentials is None:
+            raise ApiError(503, "dependency_unavailable", "Credential storage is not configured.")
+        async with engine.begin() as conn:
+            try:
+                source = await queries.create_source(
+                    conn,
+                    tenant,
+                    name=body.name.strip(),
+                    kind=body.kind,
+                    root=None,
+                    simulated=False,
+                    enabled=True,
+                    poll_interval_seconds=None,
+                    created_by=principal.subject,
+                )
+            except queries.ConflictError as exc:
+                raise ApiError(409, "conflict", "A source with this name exists.") from exc
+            source_id: UUID = source.id
+            sealed = ctx.credentials.seal(tenant, source_id, token)
+            return await remote_connections.add(conn, tenant, source_id, body.organization, sealed)
+
+    @router.delete(
+        "/api/v1/ingestion/connections/{connection_id}",
+        status_code=204,
+        operation_id="deleteConnection",
+    )
+    async def delete_connection(
+        connection_id: UUID, principal: Principal = manage_sources
+    ) -> Response:
+        tenant = _tenant(principal)
+        async with engine.begin() as conn:
+            if not await remote_connections.remove(conn, tenant, connection_id):
+                raise _not_found("connection")
+        return Response(status_code=204)
 
     @router.get("/api/v1/ingestion/roots")
     async def list_roots(principal: Principal = read_sources) -> dict[str, Any]:
@@ -165,7 +239,7 @@ def build_router(ctx: RouteContext) -> APIRouter:
                 raise _not_found("source")
             return await queries.source_view(conn, tenant, row)
 
-    @router.patch("/api/v1/ingestion/sources/{source_id}")
+    @router.patch("/api/v1/ingestion/sources/{source_id}", operation_id="updateSource")
     async def update_source(
         source_id: UUID, body: SourceUpdate, principal: Principal = manage_sources
     ) -> dict[str, Any]:
@@ -183,6 +257,10 @@ def build_router(ctx: RouteContext) -> APIRouter:
                 raise _not_found("source")
             if existing.kind == "normalized_batch" and changes.get("poll_interval_seconds"):
                 raise ApiError(422, "validation_failed", "Batch sources cannot poll.")
+            if existing.kind in remote_connections.REMOTE_KINDS and changes.keys() - {"agent_id"}:
+                raise ApiError(
+                    422, "validation_failed", "Remote sources are managed through /connections."
+                )
             try:
                 row = await queries.update_source(conn, tenant, source_id, changes)
             except queries.ConflictError as exc:
@@ -211,7 +289,9 @@ def build_router(ctx: RouteContext) -> APIRouter:
             )
         return page(listing, tenant, [queries.run_view(row) for row in rows], after)
 
-    @router.post("/api/v1/ingestion/sources/{source_id}/imports", status_code=202)
+    @router.post(
+        "/api/v1/ingestion/sources/{source_id}/imports", status_code=202, operation_id="startImport"
+    )
     async def start_import(
         source_id: UUID, body: ImportRequest, principal: Principal = run_imports
     ) -> dict[str, Any]:
@@ -222,6 +302,8 @@ def build_router(ctx: RouteContext) -> APIRouter:
                 raise _not_found("source")
             if source.kind == "normalized_batch":
                 raise ApiError(409, "conflict", "Batch sources import through /batches.")
+            if source.kind in remote_connections.REMOTE_KINDS:
+                raise ApiError(409, "conflict", "Remote sources sync automatically.")
             if not source.enabled:
                 raise ApiError(409, "conflict", "The source is disabled.")
             try:
@@ -306,7 +388,7 @@ def build_router(ctx: RouteContext) -> APIRouter:
             )
         return page("projects", tenant, items, after)
 
-    @router.get("/api/v1/ingestion/tools")
+    @router.get("/api/v1/ingestion/tools", operation_id="listTools")
     async def list_tools(principal: Principal = read_sessions) -> dict[str, Any]:
         tenant = _tenant(principal)
         async with engine.connect() as conn:

@@ -1,9 +1,19 @@
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, SecretStr
+
+from agentos_ingestion.domain.records import RemoteKind
 
 Interval = Annotated[int, Field(ge=10, le=86400)]
+
+
+class ConnectionCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    kind: RemoteKind
+    name: Annotated[str, Field(min_length=1, max_length=80, pattern=r"\S")]
+    organization: Annotated[str, Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9-]{0,38}$")] | None = None
+    token: Annotated[SecretStr, Field(min_length=1, max_length=4096)]
 
 
 class SourceCreate(BaseModel):

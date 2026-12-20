@@ -243,4 +243,63 @@ describe("Registry", () => {
     });
     expect(within(registered).getByRole("img", { name: "Anthropic" })).toBeInTheDocument();
   });
+
+  it("registers a remote connection without treating its aggregate usage as sessions", async () => {
+    const connectionId = "90000000-0000-4000-8000-000000000001";
+    let mappedAgent: string | null = null;
+    server.use(
+      http.get(`${API}/ingestion/tools`, () =>
+        HttpResponse.json({
+          items: [
+            {
+              kind: "openai",
+              connection_name: "API activity",
+              agent_id: mappedAgent,
+              sources: [{ id: connectionId, agent_id: mappedAgent, simulated: false }],
+              session_count: 0,
+              mapped_session_count: 0,
+              project_count: 0,
+              first_active_at: null,
+              last_active_at: null,
+              models: ["gpt-5"],
+              tokens: {
+                input_uncached: null,
+                cache_read: null,
+                cache_write: null,
+                output: null,
+                reasoning: null,
+              },
+            },
+          ],
+        }),
+      ),
+      http.patch(`${API}/ingestion/sources/${connectionId}`, async ({ request }) => {
+        const body = (await request.json()) as { agent_id: string };
+        mappedAgent = body.agent_id;
+        return HttpResponse.json({ id: connectionId, agent_id: mappedAgent });
+      }),
+    );
+    signInAs("ada@northwind.example");
+    const { user } = renderApp("/registry");
+    await findPage("Registry");
+    const panel = await screen.findByRole("region", { name: "Discovered agents" });
+    expect(within(panel).getByRole("img", { name: "OpenAI" })).toBeInTheDocument();
+    expect(within(panel).getByRole("link", { name: "Account reports" })).toHaveAttribute(
+      "href",
+      "/ingestion",
+    );
+    await user.click(within(panel).getByRole("button", { name: "Register API activity" }));
+    expect(
+      await screen.findByText("API activity registered with you as owner."),
+    ).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "Register API activity" })).toBeNull(),
+    );
+    expect(mappedAgent).toMatch(/^[\da-f-]{36}$/);
+    const agents = screen.getByRole("region", { name: "Agents" });
+    expect(await within(agents).findByRole("link", { name: "API activity" })).toHaveAttribute(
+      "href",
+      `/registry/${mappedAgent}`,
+    );
+  });
 });

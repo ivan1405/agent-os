@@ -7,8 +7,10 @@ from sqlalchemy import (
     Column,
     DateTime,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     Integer,
+    LargeBinary,
     MetaData,
     PrimaryKeyConstraint,
     Table,
@@ -39,6 +41,23 @@ sources = Table(
     Column("updated_at", DateTime(timezone=True), nullable=False, server_default=now),
     UniqueConstraint("tenant_id", "name", name="uq_sources_tenant_name"),
     UniqueConstraint("tenant_id", "id", name="uq_sources_tenant_id"),
+)
+
+remote_connections = Table(
+    "remote_connections",
+    metadata,
+    Column("tenant_id", Uuid, primary_key=True),
+    Column("source_id", Uuid, primary_key=True),
+    Column("organization", Text),
+    Column("credential", LargeBinary, nullable=False),
+    Column("next_sync_at", DateTime(timezone=True), nullable=False, server_default=now),
+    Column("last_sync_at", DateTime(timezone=True)),
+    Column("failure", Text),
+    Column("report", JSONB),
+    ForeignKeyConstraint(
+        ("tenant_id", "source_id"), ("sources.tenant_id", "sources.id"), ondelete="CASCADE"
+    ),
+    Index("ix_remote_connections_due", "next_sync_at"),
 )
 
 import_runs = Table(

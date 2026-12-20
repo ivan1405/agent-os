@@ -13,6 +13,37 @@ tenant-scoped export.
   [`usage.attributed`](../contracts/events/usage.attributed/v1/schema.json)
 - Manifest: [`module.yaml`](module.yaml)
 
+## Remote account reports
+
+Organization admins can add a connection in **Ingestion → Connect account**. The worker
+automatically refreshes reports roughly every six hours and retries failures. Credentials
+are encrypted using a key derived from ingestion's mounted `service_secret` and are never
+returned. If the service secret is rotated, remove and reconnect the affected accounts.
+Removing a connection deletes its stored credential and report, not the key at the provider
+or any registry agent previously registered for it.
+
+- **GitHub Copilot**: provide a GitHub organization slug with Copilot usage metrics enabled,
+  and a fine-grained token with **View Organization Copilot Metrics** permission, or a classic
+  token with `read:org` from an authorized user. Ingestion reads the [latest organization
+  report](https://docs.github.com/en/rest/copilot/copilot-usage-metrics#get-download-links-for-the-latest-28-day-organization-copilot-usage-metrics-report),
+  retaining only model names and the latest day's active-user count. The worker needs HTTPS
+  egress to `api.github.com` and its HTTPS report storage
+  (`*.blob.core.windows.net` or `*.githubusercontent.com`).
+- **OpenAI API**: provide an [organization Admin API
+  key](https://platform.openai.com/docs/api-reference/administration). Ingestion reads
+  [organization Usage and Costs](https://platform.openai.com/docs/api-reference/usage) on
+  `api.openai.com` for the previous 28 complete UTC days. It reports completion requests
+  and tokens, and the organization-wide USD amount across all OpenAI API products. This
+  does not cover ChatGPT or Codex subscription activity.
+- **Anthropic Claude Code**: there is no remote Claude Code session API. Keep using local
+  read-only folder ingestion for Claude Code sessions.
+
+Organization reports do not contain per-user transcripts or local projects. No prompts,
+raw provider reports or user-level activity are stored; aggregate reports are shown on
+the connection, not published as sessions or counted in local session usage or FinOps.
+Connections appear under **Discovered agents** and can be mapped to registry agents
+without implying those agents generated all organization activity.
+
 ## Processes
 
 | Command | Compose service | Role |

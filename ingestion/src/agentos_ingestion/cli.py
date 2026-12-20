@@ -28,18 +28,24 @@ async def run_worker(settings: Settings) -> None:
     from agentos_service_kit import configure_logging, read_secret
     from sqlalchemy.ext.asyncio import create_async_engine
 
+    from agentos_ingestion.adapters.connection_secrets import ConnectionSecrets
     from agentos_ingestion.adapters.tables import event_outbox
     from agentos_ingestion.application.importer import Importer
+    from agentos_ingestion.connectors.remote import connectors
     from agentos_ingestion.main import build_auth
+    from agentos_ingestion.workers.remote import RemotePoller
     from agentos_ingestion.workers.worker import Worker
 
     configure_logging(MODULE_ID, settings.log_level)
     secrets = settings.secrets_dir
     engine = create_async_engine(
-        settings.database_url(read_secret(secrets / "db_password")), pool_pre_ping=True
+        settings.database_url(read_secret(secrets / "db_password")),
+        pool_pre_ping=True,
+        hide_parameters=True,
     )
     http = httpx.AsyncClient()
-    auth = build_auth(settings, read_secret(secrets / "service_secret"), http)
+    service_secret = read_secret(secrets / "service_secret")
+    auth = build_auth(settings, service_secret, http)
     assert auth.entitlements is not None
     broker = await JetStreamBroker.connect(
         settings.nats_url,
@@ -48,6 +54,7 @@ async def run_worker(settings: Settings) -> None:
         password=read_secret(secrets / "broker_password"),
     )
     roots = {root.name: root for root in settings.roots}
+    remote_http = httpx.AsyncClient(trust_env=False)
     worker = Worker(
         engine,
         Importer(engine, roots, settings.limits),
@@ -56,16 +63,22 @@ async def run_worker(settings: Settings) -> None:
         roots=settings.roots,
         source_poll_seconds=settings.source_poll_seconds,
     )
+    remote = RemotePoller(
+        engine, ConnectionSecrets(service_secret), connectors(remote_http), auth.entitlements
+    )
     relay = OutboxRelay(engine, event_outbox, broker)
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(sig, stop.set)
     try:
-        await asyncio.gather(worker.run(stop), relay.run(stop))
+        await asyncio.gather(
+            worker.run(stop), remote.run(stop, settings.poll_seconds), relay.run(stop)
+        )
     finally:
         await broker.close()
         await http.aclose()
+        await remote_http.aclose()
         await engine.dispose()
 
 

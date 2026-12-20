@@ -22,6 +22,7 @@ export type Project = S["Project"];
 export type Root = S["Root"];
 export type ToolKind = S["ToolKind"];
 export type DiscoveredTool = S["Tool"];
+export type RemoteKind = S["RemoteKind"];
 export type SessionTokens = S["Tokens"];
 
 export const SOURCE_KIND_LABEL: Record<SourceKind, string> = {
@@ -29,6 +30,8 @@ export const SOURCE_KIND_LABEL: Record<SourceKind, string> = {
   codex: "Codex",
   copilot: "Copilot CLI",
   normalized_batch: "Normalized batch",
+  github_copilot: "GitHub Copilot",
+  openai: "OpenAI API",
 };
 
 export const SOURCE_STATE: Record<
@@ -65,11 +68,17 @@ export const QUARANTINE_CODE: Record<QuarantineEntry["code"], string> = {
 };
 
 /** Organization behind each coding tool, recorded as the registered agent's provider. */
-export const TOOL_PROVIDER: Record<ToolKind, string> = {
+export const TOOL_PROVIDER: Record<DiscoveredTool["kind"], string> = {
   claude_code: "Anthropic",
   codex: "OpenAI",
   copilot: "GitHub",
+  github_copilot: "GitHub",
+  openai: "OpenAI",
 };
+
+export function isRemoteKind(kind: SourceKind): kind is RemoteKind {
+  return kind === "github_copilot" || kind === "openai";
+}
 
 /** Billable tokens (reasoning is part of output). Null when no category was reported. */
 export function tokenTotal(tokens: SessionTokens): number | null {
@@ -78,9 +87,12 @@ export function tokenTotal(tokens: SessionTokens): number | null {
   return counts.length ? counts.reduce((sum, v) => sum + v, 0) : null;
 }
 
-/** A tool with imported sessions and at least one source not mapped to an agent yet. */
+/** An active local tool or a connected remote provider not mapped to an agent yet. */
 export function isUnregistered(tool: DiscoveredTool): boolean {
-  return tool.session_count > 0 && tool.sources.some((s) => s.agent_id === null);
+  return (
+    (isRemoteKind(tool.kind) || tool.session_count > 0) &&
+    tool.sources.some((s) => s.agent_id === null)
+  );
 }
 
 export function isBusy(source: Pick<Source, "status">): boolean {
@@ -220,14 +232,17 @@ export function useRegisterTool() {
   return useMutation({
     mutationFn: async (tool: DiscoveredTool) => {
       const label = SOURCE_KIND_LABEL[tool.kind];
+      const remote = isRemoteKind(tool.kind);
       const unmapped = tool.sources.filter((s) => s.agent_id === null);
       const agent = await api<{ id: string; name: string }>("/api/v1/registry/agents", {
         method: "POST",
         headers: { "Idempotency-Key": `discovered:${tool.kind}:${unmapped[0]?.id ?? "none"}` },
         body: {
           kind: "external",
-          name: label,
-          description: `${label} sessions imported from this machine.`,
+          name: tool.connection_name ?? label,
+          description: remote
+            ? `Connected ${label} organization usage reports.`
+            : `${label} sessions imported from this machine.`,
           provider: TOOL_PROVIDER[tool.kind],
           tags: ["coding-agent", "imported"],
           capabilities: [],
