@@ -42,6 +42,8 @@ export interface MockUsageRecord {
   team: string | null;
   /** Imported records: the tool's session id (FinOps `session` dimension). */
   session_id?: string;
+  /** Imported records: the user they were imported for (`imported_by=me`). */
+  imported_by?: string;
   provider: string;
   model: string;
   events: number;
@@ -1295,16 +1297,18 @@ export function seedTenant(slug: string): TenantData {
         session_count: 0,
       })),
   );
+  const importers = DEV_USERS.filter((u) => u.memberships.some((m) => m.tenant === slug));
   const sessions: IngestedSession[] = usage
     .filter((u) => u.source !== "native")
     .slice(0, 120)
-    .map((u) => {
+    .map((u, i) => {
       const kind = u.source as "claude_code" | "codex";
       const options = projects.filter((p) => p.kind === kind);
       const project = options[r.int(0, options.length - 1)]!;
       project.session_count += 1;
       const messages = r.int(12, 240);
       u.session_id = r.uuid();
+      u.imported_by = importers[i % Math.max(importers.length, 1)]?.id;
       return {
         id: r.uuid(),
         session_id: u.session_id,
@@ -1329,6 +1333,7 @@ export function seedTenant(slug: string): TenantData {
         },
         revision: 1,
         source_ids: [kind === "codex" ? codexId : claudeId],
+        imported_by: u.imported_by ?? null,
       };
     });
   const totals = (kind: "claude_code" | "codex"): Counts => {

@@ -630,6 +630,8 @@ export interface components {
             ended_at: string | null;
             /** Format: uuid */
             id: string;
+            /** @description User id the session was imported for (`imported_by` of its first source). Null when unknown. */
+            imported_by?: string | null;
             kind: components["schemas"]["ToolKind"];
             /** @enum {string} */
             mapping: "project" | "source" | "unmapped";
@@ -660,6 +662,8 @@ export interface components {
             enabled: boolean;
             /** Format: uuid */
             id: string;
+            /** @description User id whose sessions the source imports: the owner of the machine folder it reads, or the user who added it. Null when unknown. */
+            imported_by?: string | null;
             kind: components["schemas"]["SourceKind"];
             name: string;
             poll_interval_seconds: number | null;
@@ -806,6 +810,8 @@ export interface components {
             source: {
                 /** Format: uuid */
                 agent_id: string | null;
+                /** @description User id of the source's `imported_by`, carried on `usage.recorded.v1` as `source.imported_by`. */
+                imported_by?: string | null;
                 kind: components["schemas"]["ToolKind"];
                 session_id: string;
                 /** @description True for records imported from the built-in synthetic fixtures. */
@@ -1083,6 +1089,8 @@ export interface operations {
                 agent_id?: string;
                 /** @description Opaque cursor from `next_cursor`, signed and bound to the tenant and filters. */
                 cursor?: components["parameters"]["Cursor"];
+                /** @description `me`: only sessions imported from the caller's own machine folders and sources (`Session.imported_by` is the caller's user id). Still limited to the active tenant. */
+                imported_by?: "me";
                 kind?: components["schemas"]["ToolKind"];
                 limit?: components["parameters"]["Limit"];
                 mapped?: boolean;

@@ -15,6 +15,7 @@ import { ProgressBar } from "@/components/ui/Progress";
 import { QueryView } from "@/components/ui/QueryView";
 import { EmptyState, InlineNotice, LoadingState } from "@/components/ui/States";
 import { Table, TD, TH, TR } from "@/components/ui/Table";
+import { Segmented } from "@/components/ui/Segmented";
 import { Tabs } from "@/components/ui/Tabs";
 import { useToast } from "@/components/ui/Toast";
 import { errorMessage, fieldErrors } from "@/lib/api/errors";
@@ -46,7 +47,11 @@ import {
 } from "../api";
 import { AccountConnections } from "../components/AccountConnections";
 
-const DEFAULTS: Record<"kind" | "mapped", string> = { kind: "", mapped: "" };
+const DEFAULTS: Record<"kind" | "mapped" | "owner", string> = {
+  kind: "",
+  mapped: "",
+  owner: "mine",
+};
 type Names = Map<string, string> | undefined;
 
 export function IngestionPage() {
@@ -478,7 +483,7 @@ function SessionsPanel({ names }: { names: Names }) {
         title="Imported sessions"
         subtitle="Metadata, token usage and estimated cost only"
       />
-      <div className="px-4 pt-1">
+      <div className="flex flex-wrap items-end justify-between gap-2 px-4 pt-1">
         <Tabs
           label="Session source"
           value={s.kind || "all"}
@@ -490,6 +495,17 @@ function SessionsPanel({ names }: { names: Names }) {
             { value: "copilot", label: "Copilot CLI" },
           ]}
         />
+        <div className="pb-2">
+          <Segmented
+            label="Whose sessions"
+            value={s.owner === "all" ? "all" : "mine"}
+            onChange={(owner) => set({ owner })}
+            items={[
+              { value: "mine", label: "Mine" },
+              { value: "all", label: "All" },
+            ]}
+          />
+        </div>
       </div>
       <QueryView
         query={sessions}
@@ -497,7 +513,16 @@ function SessionsPanel({ names }: { names: Names }) {
         compact
         loading={<LoadingState rows={5} />}
         isEmpty={(d) => d.items.length === 0}
-        empty={<EmptyState title="No sessions imported yet" compact />}
+        empty={
+          s.owner === "all" ? (
+            <EmptyState title="No sessions imported yet" compact />
+          ) : (
+            <EmptyState title="No sessions imported for you yet" compact>
+              Sessions from your machine folders and the sources you add appear here. Choose All to
+              see everyone&apos;s.
+            </EmptyState>
+          )
+        }
       >
         {(data) => (
           <>
@@ -505,7 +530,7 @@ function SessionsPanel({ names }: { names: Names }) {
               <thead>
                 <tr>
                   <TH>Started (UTC)</TH>
-                  <TH>Tool</TH>
+                  <TH>Platform</TH>
                   <TH>Project</TH>
                   <TH className="hidden md:table-cell">Agent</TH>
                   <TH className="hidden lg:table-cell">Models</TH>
@@ -525,7 +550,9 @@ function SessionsPanel({ names }: { names: Names }) {
                 {data.items.map((x) => (
                   <TR key={x.id}>
                     <TD className="whitespace-nowrap">
-                      {x.started_at ? formatDateTime(x.started_at) : "—"}
+                      <Link to={`/ingestion/sessions/${x.id}`} className="hover:underline">
+                        {x.started_at ? formatDateTime(x.started_at) : "Not started"}
+                      </Link>
                     </TD>
                     <TD>
                       <span className="inline-flex items-center gap-1.5">

@@ -1,5 +1,6 @@
-import { screen, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
+import { server } from "@/mocks/node";
 import { findPage, renderApp, signInAs } from "@/test/render";
 
 describe("Usage & cost", () => {
@@ -33,5 +34,25 @@ describe("Usage & cost", () => {
     const table = await screen.findByRole("region", { name: "Cost by Source" });
     const claude = await within(table).findByRole("button", { name: "Claude Code" });
     expect(claude.querySelector("img")).toHaveAttribute("alt", "");
+  });
+
+  it("narrows every cost query to my own imported activity", async () => {
+    const owners: (string | null)[] = [];
+    server.events.on("request:start", ({ request }) => {
+      const url = new URL(request.url);
+      if (url.pathname.startsWith("/api/v1/finops/"))
+        owners.push(url.searchParams.get("imported_by"));
+    });
+    signInAs("ada@northwind.example");
+    const { router, user } = renderApp("/usage");
+    await findPage("Usage & cost");
+    await screen.findByText("Estimated cost");
+    expect(owners).not.toContain("me");
+    owners.length = 0;
+    await user.click(screen.getByRole("checkbox", { name: "Only my activity" }));
+    expect(router.state.location.search).toContain("mine=1");
+    await waitFor(() => expect(owners.filter((o) => o === "me").length).toBeGreaterThanOrEqual(3));
+    expect(await screen.findAllByText("Not shown for only my activity")).not.toHaveLength(0);
+    server.events.removeAllListeners();
   });
 });
