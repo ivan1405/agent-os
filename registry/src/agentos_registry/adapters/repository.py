@@ -239,6 +239,14 @@ class SqlRepository(Repository):
         )
         return [_agent(row) for row in await self._conn.execute(query)]
 
+    async def list_similarity_candidates(self, actor: Actor) -> list[Agent]:
+        query = select(agents).where(
+            agents.c.tenant_id == actor.tenant_id,
+            visible_to(actor),
+            agents.c.lifecycle != Lifecycle.RETIRED.value,
+        )
+        return [_agent(row) for row in await self._conn.execute(query)]
+
     async def name_taken(self, tenant_id: UUID, name: str, exclude: UUID | None = None) -> bool:
         query = select(agents.c.id).where(
             agents.c.tenant_id == tenant_id, func.lower(agents.c.name) == name.lower()

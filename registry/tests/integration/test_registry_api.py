@@ -276,6 +276,72 @@ async def test_other_tenant_cannot_see_or_fetch_agents_by_id(
     assert internal.status_code == 404
 
 
+async def test_similarity_only_exposes_visible_non_retired_agents(
+    registry: httpx.AsyncClient, as_user: UserHeaders
+) -> None:
+    owner = as_user(GRACE, NORTHWIND, "builder")
+    reader = as_user(LINUS, NORTHWIND, "builder")
+    admin = as_user(ADA, NORTHWIND, "admin")
+    outsider = as_user(MAYA, CONTOSO, "admin")
+    visible = await register(registry, owner)
+    hidden = await register(registry, owner, name="Supplier Lookup Archive", visibility="private")
+    restricted = await register(
+        registry, owner, name="Supplier Record Lookup", visibility="restricted"
+    )
+    managed = await register(registry, owner, name="Lookup Supplier", visibility="private")
+    retired = await register(registry, owner, name="Supplier Lookup Legacy")
+    assert (
+        await registry.patch(
+            f"{API}/agents/{retired['id']}", json={"lifecycle": "retired"}, headers=owner
+        )
+    ).status_code == 200
+    for agent, permission in ((restricted, "use"), (managed, "manage")):
+        grant = await registry.put(
+            f"{API}/agents/{agent['id']}/grants/{LINUS}",
+            json={"permission": permission},
+            headers=owner,
+        )
+        assert grant.status_code == 200
+    await register(registry, outsider)
+
+    search = await registry.post(
+        f"{API}/agents/similar",
+        json={"name": visible["name"], "exclude_agent_id": visible["id"]},
+        headers=reader,
+    )
+    assert search.status_code == 200, search.text
+    agents = {item["agent"]["id"]: item for item in search.json()["items"]}
+    assert agents.keys() == {restricted["id"], managed["id"]}
+    assert agents[managed["id"]]["agent"]["access"]["manage"] is True
+    assert agents[restricted["id"]]["agent"]["access"]["manage"] is False
+    assert agents[managed["id"]]["reasons"] == ["Similar name"]
+
+    detail = await registry.get(f"{API}/agents/{visible['id']}/similar", headers=reader)
+    assert detail.status_code == 200
+    assert {item["agent"]["id"] for item in detail.json()["items"]} == agents.keys()
+    for headers, agent_id in ((reader, hidden["id"]), (outsider, visible["id"])):
+        missing = await registry.get(f"{API}/agents/{agent_id}/similar", headers=headers)
+        assert missing.status_code == 404
+        assert missing.json()["error"]["code"] == "not_found"
+
+    for headers, expected in (
+        (reader, {visible["id"], restricted["id"], managed["id"]}),
+        (admin, {visible["id"], restricted["id"], managed["id"], hidden["id"]}),
+        (outsider, set()),
+    ):
+        duplicate = await registry.get(f"{API}/duplicates", headers=headers)
+        assert duplicate.status_code == 200, duplicate.text
+        data = duplicate.json()
+        assert len(data["items"]) == bool(expected)
+        assert {agent["id"] for cluster in data["items"] for agent in cluster["agents"]} == expected
+        assert data["total_agents_in_clusters"] == len(expected)
+
+    empty = await registry.post(f"{API}/agents/similar", json={}, headers=reader)
+    assert empty.status_code == 200 and empty.json() == {"items": []}
+    bad_query = await registry.post(f"{API}/agents/similar", json={"limit": 0}, headers=reader)
+    assert bad_query.status_code == 422
+
+
 async def test_cursor_is_bound_to_tenant_and_user(
     registry: httpx.AsyncClient, as_user: UserHeaders
 ) -> None:

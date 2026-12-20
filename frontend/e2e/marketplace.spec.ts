@@ -10,6 +10,13 @@ test("shares from My agents and uses the community feed", async ({ page }, testI
   await expect(share).toBeEnabled();
   if (screenshots)
     await page.screenshot({ path: join(screenshots, "my-agents-share.png"), fullPage: true });
+  await page.getByLabel("Group by:").selectOption("kind");
+  const partners = page.getByRole("region", { name: "Partner", exact: true });
+  await page.getByRole("radio", { name: "List" }).click();
+  await expect(partners.getByRole("table").filter({ has: share })).toBeVisible();
+  await expect(share).toBeEnabled();
+  await page.getByRole("radio", { name: "Cards" }).click();
+  await expect(partners.getByRole("list", { name: "Agents" }).filter({ has: share })).toBeVisible();
   await share.click();
   await expect(
     page

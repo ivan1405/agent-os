@@ -40,7 +40,7 @@ def test_app_serves_exactly_the_contract_operations(tmp_path: Path) -> None:
         (method.upper(), path) for path, item in app.openapi()["paths"].items() for method in item
     }
     assert served == _contract_operations()
-    assert len(served) == 23
+    assert len(served) == 26
     assert app.openapi()["paths"]["/api/v1/registry/agents/cloud"]["post"]["operationId"] == (
         "registerCloudAgent"
     )

@@ -79,6 +79,25 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/registry/agents/{agent_id}/similar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent_id: components["parameters"]["AgentId"];
+            };
+            cookie?: never;
+        };
+        /** Find visible, non-retired agents similar to this agent, excluding itself. */
+        get: operations["listSimilarAgents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/registry/agents/{agent_id}/versions": {
         parameters: {
             query?: never;
@@ -156,6 +175,40 @@ export interface paths {
          *     cloud provider or copy the agent's instructions, credentials, or execution.
          */
         post: operations["registerCloudAgent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/registry/agents/similar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Find visible, non-retired agents similar to the supplied metadata. */
+        post: operations["findSimilarAgents"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/registry/duplicates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List possible duplicate clusters of agents visible to the caller. */
+        get: operations["listDuplicateClusters"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -574,6 +627,19 @@ export interface components {
             /** Format: date-time */
             updated_at?: string | null;
         };
+        DuplicateClusterList: {
+            items: components["schemas"]["DuplicateClusterOut"][];
+            /** @description Number of agents in the returned clusters. */
+            total_agents_in_clusters: number;
+        };
+        DuplicateClusterOut: {
+            agents: components["schemas"]["Agent"][];
+            /** Format: uuid */
+            id: string;
+            reasons: string[];
+            /** @description Strongest qualifying pair within the cluster. */
+            score: number;
+        };
         EffectiveAccess: {
             launch: boolean;
             manage: boolean;
@@ -776,6 +842,26 @@ export interface components {
             snapshot: components["schemas"]["PublicSnapshot"];
             /** Format: uuid */
             tenant_id: string;
+        };
+        SimilarAgentList: {
+            items: components["schemas"]["SimilarAgentOut"][];
+        };
+        SimilarAgentOut: {
+            agent: components["schemas"]["Agent"];
+            reasons: string[];
+            score: number;
+        };
+        SimilarAgentsQuery: {
+            capabilities?: components["schemas"]["Capabilities"];
+            /** @default  */
+            description: string;
+            /** Format: uuid */
+            exclude_agent_id?: string | null;
+            /** @default 5 */
+            limit: number;
+            /** @default  */
+            name: string;
+            tags?: components["schemas"]["Tags"];
         };
         /** @description Full version content, internal only. */
         Snapshot: components["schemas"]["PublicSnapshot"] & {
@@ -1064,6 +1150,34 @@ export interface operations {
             404: components["responses"]["Error"];
         };
     };
+    listSimilarAgents: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                agent_id: components["parameters"]["AgentId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Matches ranked by similarity, highest first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SimilarAgentList"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+        };
+    };
     listVersions: {
         parameters: {
             query?: {
@@ -1224,6 +1338,58 @@ export interface operations {
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
             409: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+        };
+    };
+    findSimilarAgents: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SimilarAgentsQuery"];
+            };
+        };
+        responses: {
+            /** @description Matches ranked by similarity, highest first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SimilarAgentList"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+        };
+    };
+    listDuplicateClusters: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Non-retired agents grouped by similarity, strongest clusters first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DuplicateClusterList"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
             422: components["responses"]["Error"];
         };
     };

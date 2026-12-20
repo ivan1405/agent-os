@@ -30,6 +30,7 @@ export type Credential = D["CredentialOut"];
 export interface ContractState {
   tenantId: string;
   agents: Agent[];
+  agentGrants: Map<string, Map<string, R["GrantPermission"]>>;
   /** Newest first, per agent id. */
   versions: Map<string, AgentVersion[]>;
   imports: CardImport[];
@@ -475,6 +476,7 @@ function build(data: TenantData): ContractState {
   return {
     tenantId,
     agents,
+    agentGrants: new Map(),
     versions,
     imports: [],
     drafts,

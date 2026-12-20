@@ -17,7 +17,14 @@ from agentos_registry.api.deps import (
     etag,
     parse_if_match,
 )
-from agentos_registry.api.serializers import agent_out, grant_out, import_out, public_version
+from agentos_registry.api.serializers import (
+    agent_out,
+    duplicate_cluster_out,
+    grant_out,
+    import_out,
+    public_version,
+    similar_agent_out,
+)
 from agentos_registry.api.serializers import version_summary as summary_out
 from agentos_registry.application.ports import AgentFilters
 from agentos_registry.domain.agent_card import MAX_CARD_BYTES
@@ -103,6 +110,23 @@ def public_router(auth: Auth) -> APIRouter:
         response.headers["ETag"] = etag(view.agent.revision)
         return agent_out(view, actor)
 
+    @router.post(
+        "/agents/similar", operation_id="findSimilarAgents", response_model=schemas.SimilarAgentList
+    )
+    async def find_similar_agents(
+        body: schemas.SimilarAgentsQuery, service: Service, actor: Reader
+    ) -> dict[str, Any]:
+        matches = await service.find_similar_agents(
+            actor,
+            name=body.name,
+            description=body.description,
+            capabilities=body.capabilities,
+            tags=body.tags,
+            exclude_agent_id=body.exclude_agent_id,
+            limit=body.limit,
+        )
+        return {"items": [similar_agent_out(match, actor) for match in matches]}
+
     @router.get("/agents/{agent_id}", response_model=schemas.AgentOut)
     async def get_agent(
         agent_id: UUID, service: Service, actor: Reader, response: Response
@@ -110,6 +134,31 @@ def public_router(auth: Auth) -> APIRouter:
         view = await service.get_agent(actor, agent_id)
         response.headers["ETag"] = etag(view.agent.revision)
         return agent_out(view, actor)
+
+    @router.get(
+        "/agents/{agent_id}/similar",
+        operation_id="listSimilarAgents",
+        response_model=schemas.SimilarAgentList,
+    )
+    async def list_similar_agents(
+        agent_id: UUID, service: Service, actor: Reader, limit: Limit = 5
+    ) -> dict[str, Any]:
+        matches = await service.list_similar_agents(actor, agent_id, limit=limit)
+        return {"items": [similar_agent_out(match, actor) for match in matches]}
+
+    @router.get(
+        "/duplicates",
+        operation_id="listDuplicateClusters",
+        response_model=schemas.DuplicateClusterList,
+    )
+    async def list_duplicate_clusters(
+        service: Service, actor: Reader, limit: Limit = 20
+    ) -> dict[str, Any]:
+        clusters = await service.list_duplicate_clusters(actor, limit=limit)
+        return {
+            "items": [duplicate_cluster_out(cluster, actor) for cluster in clusters],
+            "total_agents_in_clusters": sum(len(cluster.agents) for cluster in clusters),
+        }
 
     @router.patch("/agents/{agent_id}", response_model=schemas.AgentOut)
     async def update_agent(

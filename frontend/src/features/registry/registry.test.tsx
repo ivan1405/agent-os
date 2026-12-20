@@ -1,13 +1,128 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { describe, expect, it } from "vitest";
+import { api } from "@/lib/api/client";
+import { db } from "@/mocks/db";
 import { contractState, type Agent } from "@/mocks/data/state";
 import { publishVersion, withAccess } from "@/mocks/handlers/registry";
 import { API, errorResponse, guard } from "@/mocks/http";
 import { server } from "@/mocks/node";
 import { findPage, renderApp, signInAs } from "@/test/render";
+import type { DuplicateClusterList, SimilarAgentList } from "./api";
 
 describe("Registry", () => {
+  it("groups visible agents across the catalog and filters by owner in cards and list", async () => {
+    signInAs("ada@northwind.example");
+    const { user } = renderApp("/registry?view=table&group=team");
+    const finance = await screen.findByRole("region", { name: "Finance" });
+    expect(within(finance).getByRole("link", { name: "Invoice Triage" })).toBeVisible();
+    expect(within(finance).getByText(/\d+ agents?/)).toBeVisible();
+
+    const owner = screen.getByLabelText(/^Owner/);
+    await user.selectOptions(
+      owner,
+      await within(owner).findByRole("option", { name: "Ada Lovelace (you)" }),
+    );
+    const operations = await screen.findByRole("region", { name: "Operations" });
+    expect(
+      await within(operations).findByRole("link", { name: "Invoice Intake Triage" }),
+    ).toBeVisible();
+    expect(screen.queryByRole("region", { name: "Finance" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("radio", { name: "Cards" }));
+    expect(within(operations).getByRole("list", { name: "Agents" })).toBeVisible();
+  });
+
+  it("opens similar agents from an administrator's possible duplicates panel", async () => {
+    signInAs("ada@northwind.example");
+    const { user } = renderApp("/registry");
+    const panel = await screen.findByRole("region", { name: "Possible duplicates" });
+    expect(await within(panel).findByText(/\d+% match/)).toBeVisible();
+    expect(within(panel).getByText(/Shared capabilities/)).toBeVisible();
+    await user.click(within(panel).getByRole("link", { name: "Invoice Triage" }));
+    await findPage("Invoice Triage");
+    const related = await screen.findByRole("region", { name: "Similar agents" });
+    expect(
+      await within(related).findByRole("link", { name: "Invoice Intake Triage" }),
+    ).toBeVisible();
+    expect(within(related).queryByRole("link", { name: "Invoice Triage" })).toBeNull();
+  });
+
+  it("does not show the duplicate panel to viewers", async () => {
+    signInAs("alan@northwind.example");
+    renderApp("/registry");
+    await screen.findByRole("region", { name: "Agents" });
+    expect(screen.queryByRole("region", { name: "Possible duplicates" })).toBeNull();
+    expect(
+      within(screen.getByRole("region", { name: "Catalog summary" })).queryByText(
+        "Possible duplicates",
+      ),
+    ).toBeNull();
+  });
+
+  it("uses Registry visibility and retired exclusions in the similarity mock API", async () => {
+    signInAs("grace@northwind.example");
+    const state = contractState(db.tenants[db.session!.tenantId!]!);
+    const invoice = state.agents.find((agent) => agent.name === "Invoice Triage")!;
+    const intake = state.agents.find((agent) => agent.name === "Invoice Intake Triage")!;
+    intake.visibility = "private";
+    const search = () =>
+      api<SimilarAgentList>(`${API}/registry/agents/similar`, {
+        method: "POST",
+        body: { name: invoice.name },
+      });
+    expect((await search()).items.map(({ agent }) => agent.id)).not.toContain(intake.id);
+    await expect(api(`${API}/registry/agents/${intake.id}/similar`)).rejects.toMatchObject({
+      status: 404,
+    });
+
+    state.agentGrants.set(intake.id, new Map([[db.session!.userId, "manage"]]));
+    expect(
+      (await search()).items.find(({ agent }) => agent.id === intake.id)?.agent.access?.manage,
+    ).toBe(true);
+    intake.lifecycle = "retired";
+    expect((await search()).items.map(({ agent }) => agent.id)).not.toContain(intake.id);
+    const result = await api<DuplicateClusterList>(`${API}/registry/duplicates`);
+    expect(
+      result.items.flatMap((cluster) => cluster.agents.map((agent) => agent.id)),
+    ).not.toContain(intake.id);
+  });
+
+  it("warns about similar agents without preventing registration", async () => {
+    signInAs("grace@northwind.example");
+    const { user } = renderApp("/registry/new");
+    await findPage("Register agent");
+    await user.type(screen.getByLabelText(/^Name/), "Invoice Triage Helper");
+    await user.type(
+      screen.getByLabelText(/^Description/),
+      "Classifies supplier invoices and flags purchase-order mismatches.",
+    );
+    expect(await screen.findByText("Check before you build")).toBeVisible();
+    expect(
+      within(screen.getByRole("list", { name: "Possible matches" })).getByRole("link", {
+        name: "Invoice Triage",
+      }),
+    ).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Register agent" }));
+    await findPage("Invoice Triage Helper");
+  });
+
+  it("keeps the preflight warning out of the way when the check fails", async () => {
+    let checked = false;
+    server.use(
+      http.post(`${API}/registry/agents/similar`, () => {
+        checked = true;
+        return errorResponse(500, "internal_error", "Similarity unavailable.");
+      }),
+    );
+    signInAs("grace@northwind.example");
+    const { user } = renderApp("/registry/new");
+    await findPage("Register agent");
+    await user.type(screen.getByLabelText(/^Name/), "Invoice Triage Helper");
+    await waitFor(() => expect(checked).toBe(true));
+    expect(screen.queryByText("Check before you build")).toBeNull();
+    expect(screen.getByRole("button", { name: "Register agent" })).toBeEnabled();
+  });
+
   it("lists agents with owners, status and cost", async () => {
     signInAs("ada@northwind.example");
     renderApp("/registry");
@@ -92,7 +207,8 @@ describe("Registry", () => {
     signInAs("ada@northwind.example");
     const { user } = renderApp("/registry");
     await findPage("Registry");
-    await user.click(await screen.findByRole("link", { name: "Invoice Triage" }));
+    const agents = await screen.findByRole("region", { name: "Agents" });
+    await user.click(within(agents).getByRole("link", { name: "Invoice Triage" }));
     await findPage("Invoice Triage");
     expect(screen.getByRole("img", { name: "Parser" })).toBeInTheDocument();
     expect(await screen.findByRole("region", { name: "Evaluation runs" })).toBeInTheDocument();
