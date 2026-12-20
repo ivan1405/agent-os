@@ -43,6 +43,7 @@ export function TimeSeriesChart({
   formatValue,
   formatAxis = formatValue,
   variant = "area",
+  plotHeightClassName = "h-48 sm:h-56",
 }: {
   label: string;
   points: readonly TimeSeriesPoint[];
@@ -50,6 +51,7 @@ export function TimeSeriesChart({
   formatValue: (value: number) => string;
   formatAxis?: (value: number) => string;
   variant?: "line" | "area" | "stacked";
+  plotHeightClassName?: string;
 }) {
   const [current, setCurrent] = useState<number | null>(null);
   const point = current === null ? undefined : points[current];
@@ -85,7 +87,7 @@ export function TimeSeriesChart({
               viewBox={`0 0 ${width} ${height}`}
               preserveAspectRatio="none"
               aria-hidden="true"
-              className="h-48 w-full overflow-visible sm:h-56"
+              className={`w-full overflow-visible ${plotHeightClassName}`}
             >
               {ticks.map((t) => (
                 <line

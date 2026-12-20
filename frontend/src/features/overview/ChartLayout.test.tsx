@@ -1,6 +1,6 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { ChartLayout } from "./ChartLayout";
 
 const charts = {
@@ -13,31 +13,54 @@ const charts = {
 };
 const storageKey = "test:tenant-a:user-a";
 
-afterEach(() => localStorage.clear());
+afterEach(() => {
+  localStorage.clear();
+  vi.restoreAllMocks();
+});
 
-it("reorders and resizes cards, saves the row layout, and restores defaults on reset", async () => {
+it("migrates old widths and order, saves keyboard edits, and resets the layout", async () => {
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 0, 1100, 500),
+  );
+  localStorage.setItem(
+    storageKey,
+    JSON.stringify({
+      row: true,
+      cards: [
+        { id: "models", size: "full" },
+        { id: "daily", size: "wide" },
+      ],
+    }),
+  );
   const user = userEvent.setup();
   const { unmount } = render(<ChartLayout storageKey={storageKey} charts={charts} />);
   const cards = () =>
-    within(screen.getByRole("list", { name: "Chart cards" })).getAllByRole("listitem");
+    within(screen.getByRole("list", { name: "Chart cards" })).getAllByRole("listitem", {
+      name: /.+/,
+    });
   await user.click(screen.getByRole("button", { name: "Customize" }));
-  screen.getByRole("button", { name: "Move Most used agents earlier" }).focus();
-  await user.keyboard("{Enter}");
-  expect(cards()[0]).toHaveAccessibleName("Most used agents");
-  expect(screen.getByRole("status")).toHaveTextContent("moved to position 1 of 6");
-  await user.selectOptions(screen.getByRole("combobox", { name: "Daily spend size" }), "wide");
-  expect(cards()[1]).toHaveClass("lg:col-span-8");
-  await user.selectOptions(screen.getByRole("combobox", { name: "Layout" }), "row");
-  expect(screen.getByRole("combobox", { name: "Daily spend size" })).toBeDisabled();
+  expect(cards()[0]).toHaveAccessibleName("Top models");
+  expect(screen.getByRole("slider", { name: "Resize Top models" })).toHaveAttribute(
+    "aria-valuenow",
+    "12",
+  );
+  screen.getByRole("button", { name: "Move Daily spend" }).focus();
+  await user.keyboard("{ArrowLeft}");
+  expect(cards()[0]).toHaveAccessibleName("Daily spend");
+  expect(screen.getByText("Daily spend moved to position 1 of 6.")).toBeInTheDocument();
+  const slider = () => screen.getByRole("slider", { name: "Resize Daily spend" });
+  expect(slider()).toHaveAttribute("aria-valuenow", "8");
+  slider().focus();
+  await user.keyboard("{ArrowRight}");
+  expect(slider()).toHaveAttribute("aria-valuenow", "9");
   unmount();
   render(<ChartLayout storageKey={storageKey} charts={charts} />);
-  expect(cards()[0]).toHaveAccessibleName("Most used agents");
+  expect(cards()[0]).toHaveAccessibleName("Daily spend");
   await user.click(screen.getByRole("button", { name: "Customize" }));
-  expect(screen.getByRole("combobox", { name: "Layout" })).toHaveValue("row");
-  expect(screen.getByRole("combobox", { name: "Daily spend size" })).toHaveValue("wide");
+  expect(slider()).toHaveAttribute("aria-valuenow", "9");
   await user.click(screen.getByRole("button", { name: "Reset layout" }));
   expect(cards()[0]).toHaveAccessibleName("Daily spend");
-  expect(screen.getByRole("combobox", { name: "Layout" })).toHaveValue("grid");
+  expect(slider()).toHaveAttribute("aria-valuenow", "4");
   expect(localStorage.getItem(storageKey)).toBeNull();
 });
 

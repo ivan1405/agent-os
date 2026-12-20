@@ -1,55 +1,110 @@
-import { expect, test } from "@playwright/test";
+import { join } from "node:path";
+import { expect, test, type Locator } from "@playwright/test";
 import { signIn } from "./support";
 
-test("customizes chart order and width and saves an equal-width single row", async ({
+async function bounds(locator: Locator) {
+  const box = await locator.boundingBox();
+  if (!box) throw new Error("Expected visible chart controls");
+  return box;
+}
+
+test("drags charts, previews snapped widths, and remembers the arrangement", async ({
   page,
 }, info) => {
   const desktop = info.project.name === "desktop";
+  const screenshots = desktop && process.env.OVERVIEW_CUSTOMIZE_SCREENSHOTS;
   await signIn(page, "ada@northwind.example", "/overview?theme=a");
   await page.getByRole("button", { name: "Customize" }).click();
   const grid = page.getByRole("list", { name: "Chart cards" });
-  const cards = grid.getByRole("listitem").filter({ has: page.getByRole("heading") });
+  const cards = grid.locator(":scope > li");
   const daily = grid.getByRole("listitem", { name: "Daily spend", exact: true });
+  const agents = grid.getByRole("listitem", { name: "Most used agents", exact: true });
   const assistants = grid.getByRole("listitem", { name: "AI assistants", exact: true });
+  await expect(daily.getByRole("figure", { name: "Daily spend trend" })).toBeVisible();
+  await grid.evaluate((node) => {
+    node.scrollIntoView({ block: "start" });
+    node.ownerDocument.defaultView?.scrollBy(0, -155);
+  });
+
   if (desktop) {
-    const handle = assistants.getByTitle("Drag AI assistants");
-    await handle.hover();
-    const bounds = await handle.boundingBox();
-    if (!bounds) throw new Error("Chart drag handle is not visible");
+    const start = await bounds(assistants.getByRole("button", { name: "Move AI assistants" }));
+    const target = await bounds(daily);
+    await page.mouse.move(start.x + start.width / 2, start.y + start.height / 2);
     await page.mouse.down();
-    await page.mouse.move(bounds.x + bounds.width / 2 - 12, bounds.y + bounds.height / 2, {
-      steps: 4,
-    });
-    await daily.getByRole("heading").hover();
-    await daily.getByRole("heading").hover({ position: { x: 5, y: 5 } });
+    await page.mouse.move(target.x + target.width / 2, target.y + 30, { steps: 16 });
+    await expect(grid.locator("[data-drop-target]")).toHaveAccessibleName("Daily spend");
+    if (screenshots) {
+      await page.screenshot({
+        path: join(screenshots, "overview-drag.png"),
+        animations: "disabled",
+      });
+    }
     await page.mouse.up();
+    await expect(cards.first()).toHaveAccessibleName("AI assistants");
+
+    const resize = daily.getByRole("slider", { name: "Resize Daily spend" });
+    await resize.scrollIntoViewIfNeeded();
+    const handle = await bounds(resize);
+    const plot = daily.locator("figure svg");
+    const initialPlot = await bounds(plot);
+    const step = ((await bounds(grid)).width + 12) / 12;
+    await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(handle.x + handle.width / 2 + step * 4, handle.y + handle.height / 2, {
+      steps: 16,
+    });
+    await expect(resize).toHaveAttribute("aria-valuenow", "8");
+    await expect(daily.locator("text=8 / 12 columns")).toBeVisible();
+    expect((await bounds(plot)).height).toBeGreaterThan(initialPlot.height);
+    if (screenshots) {
+      await page.screenshot({
+        path: join(screenshots, "overview-resize.png"),
+        animations: "disabled",
+      });
+    }
+    await page.mouse.up();
+    await expect(resize).toHaveAttribute("aria-valuenow", "8");
+    await resize.focus();
+    await page.keyboard.press("End");
+    await expect(resize).toHaveAttribute("aria-valuenow", "12");
+    expect((await bounds(daily)).width).toBeCloseTo((await bounds(grid)).width, 0);
+
+    await page.setViewportSize({ width: 990, height: 900 });
+    await expect(resize).toHaveAttribute("aria-valuemin", "6");
+    await resize.press("Home");
+    await expect(resize).toHaveAttribute("aria-valuenow", "6");
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await expect(resize).toHaveAttribute("aria-valuenow", "12");
   } else {
-    await assistants.getByRole("button", { name: "Move AI assistants earlier" }).click();
-    await assistants.getByRole("button", { name: "Move AI assistants earlier" }).click();
+    await expect(page.getByRole("slider")).toHaveCount(0);
+    expect((await bounds(daily)).width).toBeCloseTo((await bounds(grid)).width, 0);
+    const start = await bounds(daily.getByRole("button", { name: "Move Daily spend" }));
+    const target = await bounds(agents);
+    const session = await page.context().newCDPSession(page);
+    const touch = { x: start.x + start.width / 2, y: start.y + start.height / 2 };
+    await session.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [touch] });
+    for (let step = 1; step <= 12; step++) {
+      await session.send("Input.dispatchTouchEvent", {
+        type: "touchMove",
+        touchPoints: [{ x: touch.x, y: touch.y + ((target.y + 45 - touch.y) * step) / 12 }],
+      });
+    }
+    await expect(grid.locator("[data-drop-target]")).toHaveAccessibleName("Most used agents");
+    await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await expect(cards.first()).toHaveAccessibleName("Most used agents");
   }
-  await expect(cards.first()).toHaveAccessibleName("AI assistants");
-  await daily.getByRole("combobox", { name: "Daily spend size" }).selectOption("full");
-  await expect
-    .poll(async () => (await daily.boundingBox())?.width)
-    .toBeGreaterThanOrEqual((await grid.boundingBox())!.width - 1);
-  if (desktop && process.env.OVERVIEW_CUSTOMIZE_SCREENSHOT) {
-    await daily.getByRole("combobox", { name: "Daily spend size" }).selectOption("wide");
-    await page
-      .getByRole("region", { name: "Overview charts" })
-      .getByRole("heading", {
-        name: "Spend & usage charts",
-      })
-      .evaluate((heading) => heading.scrollIntoView({ block: "center" }));
-    await page.screenshot({ path: process.env.OVERVIEW_CUSTOMIZE_SCREENSHOT });
-  }
-  await page.getByRole("combobox", { name: "Layout", exact: true }).selectOption("row");
-  await expect.poll(() => grid.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
-  const widths = await Promise.all([daily.boundingBox(), assistants.boundingBox()]);
-  expect(widths[0]?.width).toBe(widths[1]?.width);
+
+  await page.getByRole("button", { name: "Done" }).click();
+  await expect(page.getByRole("button", { name: "Move Daily spend" })).toHaveCount(0);
   await page.reload();
-  await expect(cards.first()).toHaveAccessibleName("AI assistants");
+  await expect(cards.first()).toHaveAccessibleName(desktop ? "AI assistants" : "Most used agents");
   await page.getByRole("button", { name: "Customize" }).click();
-  await expect(page.getByRole("combobox", { name: "Layout", exact: true })).toHaveValue("row");
+  if (desktop) {
+    await expect(daily.getByRole("slider", { name: "Resize Daily spend" })).toHaveAttribute(
+      "aria-valuenow",
+      "12",
+    );
+  }
   await page.getByRole("button", { name: "Reset layout" }).click();
   await expect(cards.first()).toHaveAccessibleName("Daily spend");
 });
