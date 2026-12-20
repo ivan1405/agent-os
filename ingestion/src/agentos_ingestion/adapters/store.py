@@ -27,9 +27,10 @@ from agentos_ingestion.adapters.tables import (
     usage_records,
 )
 from agentos_ingestion.config import MODULE_ID
-from agentos_ingestion.domain import identity
+from agentos_ingestion.domain import identity, project_meta
 from agentos_ingestion.domain.checkpoints import Checkpoint
 from agentos_ingestion.domain.diagnostics import QuarantineCode
+from agentos_ingestion.domain.project_meta import ProjectMetadata
 from agentos_ingestion.domain.records import LineResult, UsageObservation
 from agentos_ingestion.domain.tokens import TokenCounts
 
@@ -124,14 +125,15 @@ def _merge(observations: Iterable[UsageObservation]) -> UsageObservation:
 async def _upsert_sessions(
     conn: AsyncConnection,
     source: SourceRef,
-    wanted: dict[tuple[str, str], tuple[str | None, datetime | None]],
-) -> dict[tuple[str, str], UUID]:
+    wanted: dict[tuple[str, str], tuple[str | None, ProjectMetadata | None]],
+) -> dict[tuple[str, str], tuple[UUID, str | None]]:
     if not wanted:
         return {}
     tenant = source.tenant_id
     rows = []
-    project_rows = []
-    for (kind, session_id), (project, _) in sorted(wanted.items()):
+    project_rows: dict[str, dict[str, Any]] = {}
+    project_metas: dict[str, ProjectMetadata] = {}
+    for (kind, session_id), (project, meta) in sorted(wanted.items()):
         key = identity.project_key(tenant, kind, project) if project else None
         rows.append(
             {
@@ -145,11 +147,33 @@ async def _upsert_sessions(
             }
         )
         if key:
-            project_rows.append({"tenant_id": tenant, "project_key": key, "kind": kind})
+            if meta is not None:
+                prev = project_metas.get(key)
+                project_metas[key] = prev.merge(meta) if prev is not None else meta
+            merged = project_metas.get(key)
+            project_rows[key] = {
+                "tenant_id": tenant,
+                "project_key": key,
+                "kind": kind,
+                "display_name": merged.display_name if merged else None,
+                "repository": merged.repository if merged else None,
+                "remote_host": merged.remote_host if merged else None,
+                "branch": merged.branch if merged else None,
+            }
     if project_rows:
-        unique = {row["project_key"]: row for row in project_rows}
+        insert_projects = pg_insert(projects).values(list(project_rows.values()))
+        excluded_p = insert_projects.excluded
         await conn.execute(
-            pg_insert(projects).values(list(unique.values())).on_conflict_do_nothing()
+            insert_projects.on_conflict_do_update(
+                constraint="pk_projects",
+                set_={
+                    "display_name": func.coalesce(excluded_p.display_name, projects.c.display_name),
+                    "repository": func.coalesce(excluded_p.repository, projects.c.repository),
+                    "remote_host": func.coalesce(excluded_p.remote_host, projects.c.remote_host),
+                    "branch": func.coalesce(excluded_p.branch, projects.c.branch),
+                    "updated_at": func.now(),
+                },
+            )
         )
     insert_sessions = pg_insert(sessions).values(rows)
     statement = insert_sessions.on_conflict_do_update(
@@ -164,9 +188,9 @@ async def _upsert_sessions(
             ),
             "updated_at": func.now(),
         },
-    ).returning(sessions.c.id, sessions.c.kind, sessions.c.session_id)
+    ).returning(sessions.c.id, sessions.c.kind, sessions.c.session_id, sessions.c.project_key)
     result = await conn.execute(statement)
-    return {(row.kind, row.session_id): row.id for row in result}
+    return {(row.kind, row.session_id): (row.id, row.project_key) for row in result}
 
 
 async def persist_chunk(
@@ -182,20 +206,25 @@ async def persist_chunk(
     """Store records, usage, quarantine, settlement events and the checkpoint atomically."""
     tenant = source.tenant_id
     outcome = ChunkOutcome()
-    wanted: dict[tuple[str, str], tuple[str | None, datetime | None]] = {}
+    wanted: dict[tuple[str, str], tuple[str | None, ProjectMetadata | None]] = {}
     for item in items:
         result = item.result
         if result is None:
             continue
         if result.session is not None:
             key = (item.kind, result.session.session_id)
-            project, _ = wanted.get(key, (None, None))
-            wanted[key] = (project or result.session.project, None)
+            project, meta = wanted.get(key, (None, None))
+            merged_meta = (
+                meta.merge(result.session.project_meta)
+                if meta is not None
+                else result.session.project_meta
+            )
+            wanted[key] = (project or result.session.project, merged_meta)
         for record in result.records:
             wanted.setdefault((item.kind, record.session_id), (None, None))
         for usage in result.usage:
             wanted.setdefault((item.kind, usage.session_id), (None, None))
-    session_pks = await _upsert_sessions(conn, source, wanted)
+    session_info = await _upsert_sessions(conn, source, wanted)
 
     record_rows: dict[tuple[str, str], dict[str, Any]] = {}
     line_records: list[list[tuple[str, str]]] = []
@@ -216,7 +245,7 @@ async def persist_chunk(
                         "tenant_id": tenant,
                         "kind": item.kind,
                         "record_hash": key[1],
-                        "session_pk": session_pks[(item.kind, record.session_id)],
+                        "session_pk": session_info[(item.kind, record.session_id)][0],
                         "role": record.role,
                         "occurred_at": record.occurred_at,
                         "tool_name": record.tool_name,
@@ -252,14 +281,14 @@ async def persist_chunk(
         for usage_id in sorted(grouped):
             observation = _merge(grouped[usage_id])
             kind = usage_kind[usage_id]
-            project, _ = wanted.get((kind, observation.session_id), (None, None))
+            session_pk, session_project_key = session_info[(kind, observation.session_id)]
             usage_rows.append(
                 {
                     "id": uuid4(),
                     "tenant_id": tenant,
                     "usage_id": usage_id,
                     "kind": kind,
-                    "session_pk": session_pks[(kind, observation.session_id)],
+                    "session_pk": session_pk,
                     "session_id": observation.session_id,
                     "invocation_id": observation.invocation_id,
                     "provider": observation.provider,
@@ -271,7 +300,7 @@ async def persist_chunk(
                     "output": observation.tokens.output,
                     "reasoning": observation.tokens.reasoning,
                     "reconciliation": observation.reconciliation,
-                    "project_key": identity.project_key(tenant, kind, project) if project else None,
+                    "project_key": session_project_key,
                     "source_id": source.id,
                     "simulated": source.simulated,
                 }
@@ -348,7 +377,7 @@ async def persist_chunk(
     outcome.usage_recorded = len(inserted_usage)
 
     touched = {record_rows[key]["session_pk"] for key in new_records if key in record_rows} | {
-        session_pks[(usage_kind[usage_id], grouped[usage_id][0].session_id)]
+        session_info[(usage_kind[usage_id], grouped[usage_id][0].session_id)][0]
         for usage_id in inserted_usage | changed_usage
     }
     if touched:
@@ -584,22 +613,32 @@ async def flush_sessions(conn: AsyncConnection, tenant_id: UUID, *, correlation_
     if not rows:
         return 0
     keys = sorted({row.project_key for row in rows if row.project_key})
-    aliases: dict[str, str] = {}
+    project_rows: dict[str, Any] = {}
     if keys:
-        aliases = {
-            row.project_key: row.alias
+        project_rows = {
+            row.project_key: row
             for row in await conn.execute(
-                select(projects.c.project_key, projects.c.alias).where(
+                select(
+                    projects.c.project_key,
+                    projects.c.alias,
+                    projects.c.repository,
+                    projects.c.display_name,
+                ).where(
                     projects.c.tenant_id == tenant_id,
                     projects.c.project_key.in_(keys),
-                    projects.c.alias.is_not(None),
                 )
             )
         }
     for row in rows:
         label = None
         if row.project_key:
-            label = aliases.get(row.project_key) or identity.default_project_label(row.project_key)
+            proj = project_rows.get(row.project_key)
+            label = project_meta.effective_label(
+                row.project_key,
+                alias=proj.alias if proj is not None else None,
+                repository=proj.repository if proj is not None else None,
+                display_name=proj.display_name if proj is not None else None,
+            )
         await enqueue(
             conn,
             event_outbox,

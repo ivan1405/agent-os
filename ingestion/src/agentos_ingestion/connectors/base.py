@@ -28,4 +28,5 @@ class JsonlConnector:
         return JsonlLines(handle, offset, line_no, stop, limits.max_record_bytes)
 
     def checkpoint(self, state: dict[str, Any]) -> dict[str, Any]:
-        return copy.deepcopy(state)
+        # Never persist raw filesystem paths (e.g. `project` / cwd) into source_files.parser_state.
+        return copy.deepcopy({key: value for key, value in state.items() if key != "project"})

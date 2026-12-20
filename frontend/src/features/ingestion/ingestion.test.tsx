@@ -289,5 +289,124 @@ describe("Ingestion", () => {
       "Total1,277",
       "Estimated cost$0.42",
     ]);
+    // Project name links to its project detail page.
+    const projectLink = within(summary).getByRole("link", { name: "ledger" });
+    expect(projectLink).toHaveAttribute("href", "/ingestion/projects/prj_a802282b96d039ee7303");
+  });
+
+  it("shows project detail with repository metadata, sessions, and preserves alias when mapping changes", async () => {
+    const projectKey = "prj_a802282b96d039ee7303";
+    let storedAlias: string | null = null;
+    let storedAgentId: string | null = null;
+    const mappingPayloads: Array<Record<string, unknown>> = [];
+
+    server.use(
+      http.get(`${API}/ingestion/projects/${projectKey}`, () =>
+        HttpResponse.json({
+          project_key: projectKey,
+          kind: "claude_code",
+          label: "ivan1405/agent-os",
+          alias: storedAlias,
+          repository: "ivan1405/agent-os",
+          remote_host: "github.com",
+          branch: "feat/projects",
+          agent_id: storedAgentId,
+          session_count: 1,
+          message_count: 4,
+          tool_call_count: 1,
+          usage_record_count: 3,
+          tool_names: ["Read"],
+          models: ["claude-sonnet-4-5"],
+          tokens: {
+            input_uncached: 20,
+            cache_read: 500,
+            cache_write: 620,
+            output: 137,
+            reasoning: null,
+          },
+          first_seen_at: "2026-12-18T09:00:00Z",
+          last_seen_at: "2026-12-18T09:30:00Z",
+          session_ids: ["session-priced"],
+        }),
+      ),
+      http.get(`${API}/ingestion/sessions`, ({ request }) => {
+        const url = new URL(request.url);
+        expect(url.searchParams.get("project_key")).toBe(projectKey);
+        return HttpResponse.json({
+          items: [
+            {
+              ...SESSION,
+              id: "5c000000-0000-4000-8000-000000000001",
+              session_id: "session-priced",
+              project_key: projectKey,
+              project_label: storedAlias ?? "ivan1405/agent-os",
+              started_at: "2026-12-18T09:00:00Z",
+              usage_record_count: 3,
+              tokens: {
+                input_uncached: 20,
+                cache_read: 500,
+                cache_write: 620,
+                output: 137,
+                reasoning: null,
+              },
+            },
+          ],
+          next_cursor: null,
+        });
+      }),
+      http.put(`${API}/ingestion/projects/${projectKey}/mapping`, async ({ request }) => {
+        const body = (await request.json()) as {
+          agent_id?: string | null;
+          alias?: string | null;
+        };
+        mappingPayloads.push(body);
+        if ("alias" in body) storedAlias = body.alias ?? null;
+        if ("agent_id" in body) storedAgentId = body.agent_id ?? null;
+        return HttpResponse.json({
+          project_key: projectKey,
+          kind: "claude_code",
+          label: "ivan1405/agent-os",
+          alias: storedAlias,
+          repository: "ivan1405/agent-os",
+          remote_host: "github.com",
+          branch: "feat/projects",
+          agent_id: storedAgentId,
+          session_count: 1,
+        });
+      }),
+    );
+
+    signInAs("ada@northwind.example");
+    const { user } = renderApp(`/ingestion/projects/${projectKey}`);
+    await findPage("ivan1405/agent-os");
+
+    const summary = screen.getByRole("region", { name: "Project" });
+    expect(within(summary).getByText("github.com/ivan1405/agent-os")).toBeInTheDocument();
+    expect(within(summary).getByText("feat/projects")).toBeInTheDocument();
+    expect(within(summary).getByText("Claude Code")).toBeInTheDocument();
+
+    const sessionsPanel = screen.getByRole("region", { name: "Sessions" });
+    const sessionLink = await within(sessionsPanel).findByRole("link", { name: "session-priced" });
+    expect(sessionLink).toHaveAttribute(
+      "href",
+      "/ingestion/sessions/5c000000-0000-4000-8000-000000000001",
+    );
+
+    // Edit alias and save.
+    const aliasInput = within(summary).getByLabelText("Project alias");
+    await user.type(aliasInput, "Core Platform");
+    await user.click(within(summary).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(storedAlias).toBe("Core Platform"));
+    expect(mappingPayloads[0]).toEqual({ alias: "Core Platform" });
+
+    // Changing agent mapping sends only agent_id, preserving alias.
+    const agentSelect = within(summary).getByLabelText("Agent for Core Platform");
+    const firstOption = within(agentSelect)
+      .getAllByRole("option")
+      .find((opt) => (opt as HTMLOptionElement).value !== "") as HTMLOptionElement;
+    await user.selectOptions(agentSelect, firstOption.value);
+    await waitFor(() => expect(storedAgentId).toBe(firstOption.value));
+    expect(mappingPayloads[1]).toEqual({ agent_id: firstOption.value });
+    expect(storedAlias).toBe("Core Platform");
   });
 });

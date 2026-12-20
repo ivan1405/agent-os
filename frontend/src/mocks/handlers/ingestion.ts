@@ -299,26 +299,81 @@ export const ingestionHandlers = [
     if (ctx instanceof Response) return ctx;
     return HttpResponse.json(paginate(ctx.data.projects, new URL(request.url), 10));
   }),
+  http.get(`${API}/ingestion/projects/:key`, async ({ params }) => {
+    const ctx = await guard("ingestion.sessions.read");
+    if (ctx instanceof Response) return ctx;
+    const project = ctx.data.projects.find((p) => p.project_key === params.key);
+    if (!project) return errorResponse(404, "not_found", "Project not found.");
+    const projectSessions = ctx.data.sessions.filter((s) => s.project_key === project.project_key);
+    const sumToken = (
+      field: "input_uncached" | "cache_read" | "cache_write" | "output" | "reasoning",
+    ) => {
+      const vals = projectSessions
+        .map((s) => s.tokens[field])
+        .filter((v): v is number => v !== null);
+      return vals.length ? vals.reduce((a, b) => a + b, 0) : null;
+    };
+    const starts = projectSessions
+      .map((s) => s.started_at)
+      .filter((v): v is string => v !== null)
+      .sort();
+    const ends = projectSessions
+      .map((s) => s.ended_at ?? s.started_at)
+      .filter((v): v is string => v !== null)
+      .sort();
+    return HttpResponse.json({
+      ...project,
+      session_count: projectSessions.length,
+      message_count: projectSessions.reduce((a, s) => a + s.message_count, 0),
+      tool_call_count: projectSessions.reduce((a, s) => a + s.tool_call_count, 0),
+      usage_record_count: projectSessions.reduce((a, s) => a + s.usage_record_count, 0),
+      tool_names: [...new Set(projectSessions.flatMap((s) => s.tool_names))].sort(),
+      models: [...new Set(projectSessions.flatMap((s) => s.models))].sort(),
+      tokens: {
+        input_uncached: sumToken("input_uncached"),
+        cache_read: sumToken("cache_read"),
+        cache_write: sumToken("cache_write"),
+        output: sumToken("output"),
+        reasoning: sumToken("reasoning"),
+      },
+      first_seen_at: starts[0] ?? null,
+      last_seen_at: ends.at(-1) ?? null,
+      session_ids: projectSessions.map((s) => s.session_id),
+    });
+  }),
   http.put(`${API}/ingestion/projects/:key/mapping`, async ({ params, request }) => {
     const ctx = await guard("ingestion.mappings.manage");
     if (ctx instanceof Response) return ctx;
     const project = ctx.data.projects.find((p) => p.project_key === params.key);
     if (!project) return errorResponse(404, "not_found", "Project not found.");
-    const { agent_id } = (await request.json()) as { agent_id: string | null };
-    if (agent_id && !ctx.data.agents.some((a) => a.id === agent_id))
-      return errorResponse(422, "validation_failed", "Check the mapping.", [
-        { field: "agent_id", issue: "Choose an agent in this tenant." },
-      ]);
-    project.agent_id = agent_id;
-    for (const session of ctx.data.sessions) {
-      if (session.project_key !== project.project_key) continue;
-      const source = ctx.data.sources.find((s) => session.source_ids.includes(s.id));
-      session.agent_id = agent_id ?? source?.agent_id ?? null;
-      session.mapping = agent_id ? "project" : session.agent_id ? "source" : "unmapped";
-      session.revision += 1;
-      for (const u of ctx.data.usage)
-        if (u.session_id === session.session_id)
-          u.agent = session.agent_id ? { id: session.agent_id, name: "" } : null;
+    const body = (await request.json()) as {
+      agent_id?: string | null;
+      alias?: string | null;
+    };
+    if ("agent_id" in body) {
+      const agentId = body.agent_id ?? null;
+      if (agentId && !ctx.data.agents.some((a) => a.id === agentId))
+        return errorResponse(422, "validation_failed", "Check the mapping.", [
+          { field: "agent_id", issue: "Choose an agent in this tenant." },
+        ]);
+      project.agent_id = agentId;
+      for (const session of ctx.data.sessions) {
+        if (session.project_key !== project.project_key) continue;
+        const source = ctx.data.sources.find((s) => session.source_ids.includes(s.id));
+        session.agent_id = agentId ?? source?.agent_id ?? null;
+        session.mapping = agentId ? "project" : session.agent_id ? "source" : "unmapped";
+        session.revision += 1;
+        for (const u of ctx.data.usage)
+          if (u.session_id === session.session_id)
+            u.agent = session.agent_id ? { id: session.agent_id, name: "" } : null;
+      }
+    }
+    if ("alias" in body) {
+      project.alias = body.alias ?? null;
+      for (const session of ctx.data.sessions) {
+        if (session.project_key !== project.project_key) continue;
+        session.project_label = project.alias ?? project.label;
+      }
     }
     return HttpResponse.json(project);
   }),

@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Literal
 
+from agentos_ingestion.domain.project_meta import ProjectMetadata
 from agentos_ingestion.domain.tokens import TokenCounts
 
 ToolKind = Literal["claude_code", "codex", "copilot"]
@@ -52,6 +53,7 @@ class SessionContext:
     session_id: str
     project: str | None
     occurred_at: datetime | None
+    project_meta: ProjectMetadata | None = None
 
 
 @dataclass(slots=True)

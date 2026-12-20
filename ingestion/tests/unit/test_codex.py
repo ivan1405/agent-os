@@ -177,6 +177,35 @@ def test_response_items_become_metadata_records() -> None:
     assert "private" not in repr(results) and "secret" not in repr(results)
 
 
+def test_session_meta_extracts_git_metadata_and_checkpoint_omits_raw_cwd() -> None:
+    state: dict[str, Any] = {}
+    result = connector.normalize(
+        {
+            "timestamp": "2026-11-04T10:00:00Z",
+            "type": "session_meta",
+            "payload": {
+                "id": "sess-git",
+                "cwd": "/Users/alice/repos/agent-os",
+                "git": {
+                    "repository_url": "https://github.com/ivan1405/agent-os.git",
+                    "branch": "main",
+                },
+            },
+        },
+        state,
+        CTX,
+    )
+    assert result.session is not None
+    assert result.session.project_meta is not None
+    assert result.session.project_meta.display_name == "agent-os"
+    assert result.session.project_meta.repository == "ivan1405/agent-os"
+    assert result.session.project_meta.remote_host == "github.com"
+    assert result.session.project_meta.branch == "main"
+    checkpoint = connector.checkpoint(state)
+    assert "project" not in checkpoint
+    assert "/Users/alice" not in repr(checkpoint)
+
+
 def test_without_session_meta_the_session_comes_from_the_file_name() -> None:
     result = connector.normalize(_count("2026-11-04T10:00:08Z", None, _usage(10, 0, 5, 0)), {}, CTX)
     assert (result.usage[0].session_id, result.usage[0].model, result.usage[0].provider) == (

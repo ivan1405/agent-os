@@ -15,6 +15,7 @@ from agentos_ingestion.application.ports import LineContext
 from agentos_ingestion.connectors.base import JsonlConnector
 from agentos_ingestion.connectors.claude_code import tool_name
 from agentos_ingestion.domain.diagnostics import QuarantineError
+from agentos_ingestion.domain.project_meta import derive_project_metadata
 from agentos_ingestion.domain.records import (
     LineResult,
     MessageRecord,
@@ -133,14 +134,30 @@ class CodexConnector(JsonlConnector):
                 state["project"] = payload["cwd"]
             if isinstance(payload.get("model_provider"), str):
                 state["provider"] = payload["model_provider"]
+            raw_git = payload.get("git")
+            git: dict[str, Any] = raw_git if isinstance(raw_git, dict) else {}
+            meta = derive_project_metadata(
+                cwd=payload.get("cwd"),
+                remote_url=git.get("repository_url") or git.get("remote_url"),
+                repository=git.get("repository"),
+                branch=git.get("branch"),
+            )
             started = parse_timestamp(payload.get("timestamp")) or occurred_at
             session_id = self._session_id(state, ctx)
-            return LineResult(session=SessionContext(session_id, state.get("project"), started))
+            return LineResult(
+                session=SessionContext(session_id, state.get("project"), started, meta)
+            )
         if row_type == "turn_context":
             if isinstance(payload.get("model"), str):
                 state["model"] = payload["model"]
             if isinstance(payload.get("cwd"), str) and not state.get("project"):
                 state["project"] = payload["cwd"]
+                meta = derive_project_metadata(cwd=payload.get("cwd"))
+                if meta is not None:
+                    session_id = self._session_id(state, ctx)
+                    return LineResult(
+                        session=SessionContext(session_id, state.get("project"), occurred_at, meta)
+                    )
             return LineResult()
 
         session_id = self._session_id(state, ctx)

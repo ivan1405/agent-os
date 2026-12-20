@@ -15,6 +15,11 @@ export const ingestionFeature: FeatureModule = {
           handle: { crumb: "Session" },
           lazy: lazyPage(() => import("./pages/SessionDetailPage"), "SessionDetailPage"),
         },
+        {
+          path: "projects/:projectKey",
+          handle: { crumb: "Project" },
+          lazy: lazyPage(() => import("./pages/ProjectDetailPage"), "ProjectDetailPage"),
+        },
       ],
     },
   ],

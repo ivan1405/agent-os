@@ -1289,10 +1289,13 @@ export function seedTenant(slug: string): TenantData {
     spec.projects
       .slice(0, kind === "codex" ? Math.max(1, spec.projects.length - 2) : undefined)
       .map((label, i) => ({
-        project_key: r.hex(16),
+        project_key: `prj_${r.hex(20)}`,
         kind,
-        label,
+        label: `${slug}/${label}`,
         alias: null,
+        repository: `${slug}/${label}`,
+        remote_host: "github.com",
+        branch: i === 0 ? "main" : "feat/cleanup",
         agent_id: kind === "claude_code" && i === 0 ? (metered[0]?.id ?? null) : null,
         session_count: 0,
       })),

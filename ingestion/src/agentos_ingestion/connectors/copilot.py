@@ -17,6 +17,7 @@ from agentos_ingestion.application.ports import LineContext
 from agentos_ingestion.connectors.base import JsonlConnector
 from agentos_ingestion.connectors.claude_code import tool_name
 from agentos_ingestion.domain.diagnostics import QuarantineError
+from agentos_ingestion.domain.project_meta import derive_project_metadata
 from agentos_ingestion.domain.records import (
     LineResult,
     MessageRecord,
@@ -113,10 +114,20 @@ class CopilotConnector(JsonlConnector):
             if isinstance(data.get("sessionId"), str) and data["sessionId"]:
                 state["session_id"] = data["sessionId"]
             context = data.get("context")
-            if isinstance(context, dict) and isinstance(context.get("cwd"), str):
-                state["project"] = context["cwd"]
+            meta = None
+            if isinstance(context, dict):
+                if isinstance(context.get("cwd"), str):
+                    state["project"] = context["cwd"]
+                meta = derive_project_metadata(
+                    cwd=context.get("cwd"),
+                    git_root=context.get("gitRoot"),
+                    repository=context.get("repository"),
+                    branch=context.get("branch"),
+                )
             session_id = self._session_id(state, ctx)
-            return LineResult(session=SessionContext(session_id, state.get("project"), occurred_at))
+            return LineResult(
+                session=SessionContext(session_id, state.get("project"), occurred_at, meta)
+            )
         if event == "session.model_change":
             model = _model(data.get("newModel"))
             if model is not None:

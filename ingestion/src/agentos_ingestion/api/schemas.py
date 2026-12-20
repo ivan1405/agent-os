@@ -43,5 +43,5 @@ class ImportRequest(BaseModel):
 
 class ProjectMapping(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    agent_id: UUID | None
+    agent_id: UUID | None = None
     alias: Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9 ._-]{0,59}$")] | None = None

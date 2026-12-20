@@ -370,7 +370,7 @@ def build_router(ctx: RouteContext) -> APIRouter:
             )
         return page(listing, tenant, items, after)
 
-    @router.get("/api/v1/ingestion/sessions")
+    @router.get("/api/v1/ingestion/sessions", operation_id="listSessions")
     async def list_sessions(
         cursor: CursorParam = None,
         limit: LimitParam = 50,
@@ -378,12 +378,13 @@ def build_router(ctx: RouteContext) -> APIRouter:
         source_id: UUID | None = None,
         agent_id: UUID | None = None,
         mapped: bool | None = None,
+        project_key: Annotated[str | None, Query(pattern=PROJECT_KEY)] = None,
         imported_by: Annotated[str | None, Query(pattern="^me$")] = None,
         principal: Principal = read_sessions,
     ) -> dict[str, Any]:
         tenant = _tenant(principal)
         owner = principal.subject if imported_by == "me" else None
-        filters = f"{kind}:{source_id}:{agent_id}:{mapped}:{owner}"
+        filters = f"{kind}:{source_id}:{agent_id}:{mapped}:{project_key}:{owner}"
         listing = f"sessions:{filters}"
         async with engine.connect() as conn:
             items, after = await queries.list_sessions(
@@ -395,11 +396,12 @@ def build_router(ctx: RouteContext) -> APIRouter:
                 source_id=source_id,
                 agent_id=agent_id,
                 mapped=mapped,
+                project_key=project_key,
                 imported_by=owner,
             )
         return page(listing, tenant, items, after)
 
-    @router.get("/api/v1/ingestion/sessions/{session_ref}")
+    @router.get("/api/v1/ingestion/sessions/{session_ref}", operation_id="getSession")
     async def get_session(
         session_ref: UUID, principal: Principal = read_sessions
     ) -> dict[str, Any]:
@@ -410,7 +412,7 @@ def build_router(ctx: RouteContext) -> APIRouter:
             raise _not_found("session")
         return view
 
-    @router.get("/api/v1/ingestion/projects")
+    @router.get("/api/v1/ingestion/projects", operation_id="listProjects")
     async def list_projects(
         cursor: CursorParam = None, limit: LimitParam = 50, principal: Principal = read_sessions
     ) -> dict[str, Any]:
@@ -421,13 +423,24 @@ def build_router(ctx: RouteContext) -> APIRouter:
             )
         return page("projects", tenant, items, after)
 
+    @router.get("/api/v1/ingestion/projects/{project_key}", operation_id="getProject")
+    async def get_project(project_key: str, principal: Principal = read_sessions) -> dict[str, Any]:
+        tenant = _tenant(principal)
+        if not re.match(PROJECT_KEY, project_key):
+            raise _not_found("project")
+        async with engine.connect() as conn:
+            view = await queries.get_project(conn, tenant, project_key)
+        if view is None:
+            raise _not_found("project")
+        return view
+
     @router.get("/api/v1/ingestion/tools", operation_id="listTools")
     async def list_tools(principal: Principal = read_sessions) -> dict[str, Any]:
         tenant = _tenant(principal)
         async with engine.connect() as conn:
             return {"items": await queries.list_tools(conn, tenant)}
 
-    @router.put("/api/v1/ingestion/projects/{project_key}/mapping")
+    @router.put("/api/v1/ingestion/projects/{project_key}/mapping", operation_id="mapProject")
     async def map_project(
         project_key: str,
         body: ProjectMapping,
@@ -436,16 +449,18 @@ def build_router(ctx: RouteContext) -> APIRouter:
         tenant = _tenant(principal)
         if not re.match(PROJECT_KEY, project_key):
             raise _not_found("project")
+        changes = {name: getattr(body, name) for name in body.model_fields_set}
+        if not changes:
+            raise ApiError(422, "validation_failed", "Nothing to update.")
         async with engine.begin() as conn:
             view = await queries.map_project(
                 conn,
                 tenant,
                 project_key,
-                agent_id=body.agent_id,
-                alias=body.alias,
+                changes=changes,
                 updated_by=principal.subject,
             )
-            if view is not None:
+            if view is not None and "agent_id" in changes:
                 await queries.reattribute(
                     conn, tenant, project_key=project_key, correlation_id=current_correlation_id()
                 )

@@ -73,7 +73,19 @@ function SessionView({ session: s }: { session: IngestedSession }) {
                   </span>
                 ),
               },
-              { label: "Project", value: <span className="code">{s.project_label ?? "—"}</span> },
+              {
+                label: "Project",
+                value: s.project_key ? (
+                  <Link
+                    to={`/ingestion/projects/${encodeURIComponent(s.project_key)}`}
+                    className="code hover:underline"
+                  >
+                    {s.project_label ?? s.project_key}
+                  </Link>
+                ) : (
+                  <span className="code">{s.project_label ?? "—"}</span>
+                ),
+              },
               {
                 label: "Agent",
                 value: s.agent_id ? (
