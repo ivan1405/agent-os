@@ -7,6 +7,25 @@ import { findPage, renderApp, signInAs } from "@/test/render";
 const northwind = DEV_TENANTS[0];
 
 describe("Studio", () => {
+  it("checks for similar agents from the draft description and still creates a draft", async () => {
+    signInAs("grace@northwind.example");
+    const { user } = renderApp("/studio");
+    await findPage("Studio");
+    await user.click(screen.getByRole("button", { name: "New agent" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "New agent" }));
+    expect(dialog.queryByText("Check before you build")).toBeNull();
+    await user.type(
+      dialog.getByLabelText("Description"),
+      "Classifies supplier invoices and flags purchase-order mismatches.",
+    );
+    expect(await dialog.findByText("Check before you build")).toBeVisible();
+    expect(dialog.getByRole("link", { name: "Invoice Triage" })).toBeVisible();
+    await user.type(dialog.getByLabelText(/^Name/), "Invoice Triage Helper");
+    await user.type(dialog.getByLabelText("Instructions"), "Classify a supplied invoice.");
+    await user.click(dialog.getByRole("button", { name: "Create draft" }));
+    await findPage("Invoice Triage Helper");
+  });
+
   it("asks before discarding unsaved changes", async () => {
     signInAs("grace@northwind.example");
     const draft = db.tenants[northwind.id]!.drafts[0]!;

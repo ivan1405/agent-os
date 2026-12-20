@@ -20,6 +20,7 @@ import {
   type AgentRegistration,
   type Visibility,
 } from "../api";
+import { SimilarAgentsWarning } from "../components/SimilarAgentsWarning";
 
 const EMPTY = {
   name: "",
@@ -148,6 +149,16 @@ function RegisterForm() {
               />
             )}
           </Field>
+          <div className="empty:hidden md:col-span-2">
+            <SimilarAgentsWarning
+              input={{
+                name: form.name,
+                description: form.description,
+                capabilities: list(form.capabilities),
+                tags: list(form.tags).map((tag) => tag.toLowerCase()),
+              }}
+            />
+          </div>
           <Field label="Owning team" error={errors.team}>
             {(p) => (
               <>

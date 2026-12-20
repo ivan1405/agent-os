@@ -100,6 +100,7 @@ describe("Marketplace sharing from the agent detail", () => {
 
   it("does not offer listing actions to someone who does not own the agent", async () => {
     const { agent } = ownedAgentFixture();
+    agent.visibility = "tenant";
     signInAs("grace@northwind.example");
     renderApp(`/registry/${agent.id}`);
     await findPage("Invoice Triage");

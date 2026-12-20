@@ -36,6 +36,7 @@ import { useCan, useModuleState } from "@/lib/capabilities/CapabilitiesProvider"
 import { formatCount, formatDate, formatDuration, formatRelative } from "@/lib/format";
 import { providerForRegistry } from "@/lib/providers";
 import { VISIBILITY_LABEL, useAgent, useAgentCosts, useAgentVersions, type Agent } from "../api";
+import { SimilarAgentsPanel } from "../components/AgentOverlapPanels";
 import { AgentMarketplacePanel } from "./AgentMarketplacePanel";
 
 const ORIGIN: Record<Agent["provenance"]["source"], string> = {
@@ -93,6 +94,7 @@ function AgentDetailView({ agent }: { agent: Agent }) {
       />
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_360px]">
         <div className="flex min-w-0 flex-col gap-4">
+          <SimilarAgentsPanel agentId={agent.id} />
           <Versions agentId={agent.id} />
           {agent.kind === "native" ? (
             <Panel aria-labelledby="recent-runs">

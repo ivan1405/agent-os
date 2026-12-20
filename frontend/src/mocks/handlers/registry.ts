@@ -1,6 +1,7 @@
 import { http, HttpResponse } from "msw";
 import type { registry } from "@/lib/api/generated";
 import { roleIn } from "../capabilities";
+import { duplicateClusters, similarAgents } from "../data/registrySimilarity";
 import {
   contractState,
   digestOf,
@@ -24,17 +25,47 @@ export function invalid(details: Problem[]) {
 /** The caller's effective access, as the registry adds it to public responses. */
 export function withAccess(a: Agent, ctx: Ctx): Agent {
   const role = roleIn(ctx.userId, ctx.tenantId);
-  const manage = role === "admin" || (role === "builder" && a.owner_id === ctx.userId);
+  const grant = contractState(ctx.data).agentGrants.get(a.id)?.get(ctx.userId);
+  const view = visibleTo(a, ctx);
+  const manage =
+    view &&
+    (role === "admin" || (role === "builder" && (a.owner_id === ctx.userId || grant === "manage")));
   return {
     ...a,
     access: {
-      view: true,
-      launch: a.lifecycle === "active" && a.latest_version !== null,
+      view,
+      launch:
+        view &&
+        (a.lifecycle === "active" || a.lifecycle === "deprecated") &&
+        a.latest_version !== null,
       manage,
-      publish: manage,
+      publish: manage && a.lifecycle !== "retired",
     },
   };
 }
+
+function visibleTo(agent: Agent, ctx: Ctx) {
+  if (agent.tenant_id !== ctx.tenantId) return false;
+  const grant = contractState(ctx.data).agentGrants.get(agent.id)?.get(ctx.userId);
+  return (
+    roleIn(ctx.userId, ctx.tenantId) === "admin" ||
+    agent.owner_id === ctx.userId ||
+    agent.visibility === "tenant" ||
+    grant === "manage" ||
+    (agent.visibility === "restricted" && grant !== undefined)
+  );
+}
+
+const visibleAgents = (ctx: Ctx) =>
+  contractState(ctx.data).agents.filter((agent) => visibleTo(agent, ctx));
+const validLimit = (n: unknown) =>
+  typeof n === "number" && Number.isInteger(n) && n >= 1 && n <= 100;
+const queryLimit = (request: Request, fallback: number) => {
+  const raw = new URL(request.url).searchParams.get("limit");
+  return raw === null ? fallback : Number(raw);
+};
+const badLimit = () => invalid([{ field: "limit", issue: "Use a whole number from 1 to 100." }]);
+const missingAgent = () => errorResponse(404, "not_found", "Agent not found.");
 
 /** Appends an immutable version, as the registry does for Studio and external publishes. */
 export function publishVersion(
@@ -141,15 +172,15 @@ export const registryHandlers = [
     if (ctx instanceof Response) return ctx;
     const url = new URL(request.url);
     const q = (key: string) => url.searchParams.get(key);
-    const items = contractState(ctx.data)
-      .agents.filter(
+    const items = visibleAgents(ctx)
+      .filter(
         (a) =>
           matches(
             `${a.name} ${a.description} ${a.tags.join(" ")} ${a.capabilities.join(" ")}`,
             q("q"),
           ) &&
           (!q("kind") || a.kind === q("kind")) &&
-          (!q("team") || a.team === q("team")) &&
+          (!q("team") || a.team?.toLowerCase() === q("team")?.toLowerCase()) &&
           (!q("tag") || a.tags.includes(q("tag")!)) &&
           (!q("lifecycle") || a.lifecycle === q("lifecycle")) &&
           (!q("visibility") || a.visibility === q("visibility")) &&
@@ -195,11 +226,74 @@ export const registryHandlers = [
     return HttpResponse.json(withAccess(agent, ctx), { status: 201 });
   }),
 
+  http.post(`${API}/registry/agents/similar`, async ({ request }) => {
+    const ctx = await guard("registry.agents.read");
+    if (ctx instanceof Response) return ctx;
+    const body = (await request.json().catch(() => null)) as Partial<
+      R["SimilarAgentsQuery"]
+    > | null;
+    if (!body || typeof body !== "object" || Array.isArray(body))
+      return invalid([{ field: "body", issue: "Enter agent metadata." }]);
+    if (body.limit !== undefined && !validLimit(body.limit)) return badLimit();
+    if (
+      (body.name !== undefined && (typeof body.name !== "string" || body.name.length > 120)) ||
+      (body.description !== undefined &&
+        (typeof body.description !== "string" || body.description.length > 2000)) ||
+      (body.capabilities !== undefined &&
+        (!Array.isArray(body.capabilities) ||
+          body.capabilities.length > 50 ||
+          body.capabilities.some(
+            (value) => typeof value !== "string" || !value.length || value.length > 60,
+          ))) ||
+      (body.tags !== undefined &&
+        (!Array.isArray(body.tags) ||
+          body.tags.length > 20 ||
+          new Set(body.tags).size !== body.tags.length ||
+          body.tags.some((value) => typeof value !== "string" || !TAG.test(value))))
+    )
+      return invalid([{ field: "body", issue: "Review the search metadata." }]);
+    const items = similarAgents(
+      body,
+      visibleAgents(ctx).map((agent) => withAccess(agent, ctx)),
+    );
+    return HttpResponse.json({ items } satisfies R["SimilarAgentList"]);
+  }),
+
+  http.get(`${API}/registry/agents/:id/similar`, async ({ params, request }) => {
+    const ctx = await guard("registry.agents.read");
+    if (ctx instanceof Response) return ctx;
+    const limit = queryLimit(request, 5);
+    if (!validLimit(limit)) return badLimit();
+    const candidates = visibleAgents(ctx);
+    const agent = candidates.find((candidate) => candidate.id === params.id);
+    if (!agent) return missingAgent();
+    const items = similarAgents(
+      { ...agent, exclude_agent_id: agent.id, limit },
+      candidates.map((candidate) => withAccess(candidate, ctx)),
+    );
+    return HttpResponse.json({ items } satisfies R["SimilarAgentList"]);
+  }),
+
+  http.get(`${API}/registry/duplicates`, async ({ request }) => {
+    const ctx = await guard("registry.agents.read");
+    if (ctx instanceof Response) return ctx;
+    const limit = queryLimit(request, 20);
+    if (!validLimit(limit)) return badLimit();
+    const items = duplicateClusters(
+      visibleAgents(ctx).map((agent) => withAccess(agent, ctx)),
+      limit,
+    );
+    return HttpResponse.json({
+      items,
+      total_agents_in_clusters: items.reduce((total, cluster) => total + cluster.agents.length, 0),
+    } satisfies R["DuplicateClusterList"]);
+  }),
+
   http.get(`${API}/registry/agents/:id`, async ({ params }) => {
     const ctx = await guard("registry.agents.read");
     if (ctx instanceof Response) return ctx;
-    const agent = contractState(ctx.data).agents.find((a) => a.id === params.id);
-    if (!agent) return errorResponse(404, "not_found", "Agent not found.");
+    const agent = visibleAgents(ctx).find((a) => a.id === params.id);
+    if (!agent) return missingAgent();
     return HttpResponse.json(withAccess(agent, ctx));
   }),
 
@@ -207,8 +301,7 @@ export const registryHandlers = [
     const ctx = await guard("registry.agents.read");
     if (ctx instanceof Response) return ctx;
     const state = contractState(ctx.data);
-    if (!state.agents.some((a) => a.id === params.id))
-      return errorResponse(404, "not_found", "Agent not found.");
+    if (!visibleAgents(ctx).some((a) => a.id === params.id)) return missingAgent();
     return HttpResponse.json(
       paginate(state.versions.get(String(params.id)) ?? [], new URL(request.url)),
     );
