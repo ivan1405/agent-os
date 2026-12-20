@@ -25,6 +25,7 @@ export type ActionableError = S["ActionableError"];
 export type Counts = S["Counts"];
 export type QuarantineEntry = S["QuarantineEntry"];
 export type IngestedSession = S["Session"];
+export type SessionProject = S["SessionProject"];
 export type Project = S["Project"];
 export type ProjectDetail = S["ProjectDetail"];
 export type Root = S["Root"];
@@ -187,16 +188,24 @@ export function useQuarantine(sourceId: string, enabled: boolean) {
   });
 }
 
+type SessionFilters = { kind: string; mapped: string; owner?: string };
+
+function sessionFilters(filters: SessionFilters) {
+  return {
+    kind: filters.kind || null,
+    mapped: filters.mapped === "" ? null : filters.mapped === "yes",
+    imported_by: filters.owner === "mine" ? ("me" as const) : null,
+  };
+}
+
 export function useIngestedSessions(
-  filters: { kind: string; mapped: string; owner?: string; projectKey?: string },
+  filters: SessionFilters & { projectKey?: string },
   cursor: string | null,
 ) {
   const key = useTenantKey();
   const query = {
-    kind: filters.kind || null,
-    mapped: filters.mapped === "" ? null : filters.mapped === "yes",
+    ...sessionFilters(filters),
     project_key: filters.projectKey || null,
-    imported_by: filters.owner === "mine" ? "me" : null,
     cursor,
     limit: 10,
   };
@@ -205,6 +214,16 @@ export function useIngestedSessions(
     queryFn: ({ signal }) =>
       api<Page<IngestedSession>>("/api/v1/ingestion/sessions", { query, signal }),
     placeholderData: keepPreviousData,
+  });
+}
+
+export function useSessionProjects(filters: SessionFilters, cursor: string | null) {
+  const key = useTenantKey();
+  const query = { ...sessionFilters(filters), cursor, limit: 10 };
+  return useQuery({
+    queryKey: key("ingestion", "session-projects", query),
+    queryFn: ({ signal }) =>
+      api<Page<SessionProject>>("/api/v1/ingestion/sessions/by-project", { query, signal }),
   });
 }
 

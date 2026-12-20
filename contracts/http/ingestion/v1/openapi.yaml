@@ -364,7 +364,9 @@ paths:
           schema: {type: boolean}
         - name: project_key
           in: query
-          schema: {$ref: "#/components/schemas/ProjectKey"}
+          description: Restrict sessions to a project; use `none` for sessions without a project.
+          schema:
+            anyOf: [{$ref: "#/components/schemas/ProjectKey"}, {type: string, const: none}]
         - name: imported_by
           in: query
           description: "`me`: only sessions imported from the caller's own machine folders and sources (`Session.imported_by` is the caller's user id). Still limited to the active tenant."
@@ -375,6 +377,37 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/SessionPage"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+  /api/v1/ingestion/sessions/by-project:
+    get:
+      tags: [sessions]
+      operationId: listSessionProjects
+      summary: Imported sessions grouped by project
+      description: |
+        Aggregates include every matching session, not just a page of session rows.
+        Sessions without a project form a single group. Action `ingestion.sessions.read`.
+      parameters:
+        - {$ref: "#/components/parameters/Cursor"}
+        - {$ref: "#/components/parameters/Limit"}
+        - name: kind
+          in: query
+          schema: {$ref: "#/components/schemas/ToolKind"}
+        - name: mapped
+          in: query
+          schema: {type: boolean}
+        - name: imported_by
+          in: query
+          description: "`me`: only sessions imported for the caller in the active tenant."
+          schema: {type: string, enum: [me]}
+      responses:
+        "200":
+          description: One page of project groups, most recent activity first.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/SessionProjectPage"}
         "400": {$ref: "#/components/responses/Error"}
         "401": {$ref: "#/components/responses/Error"}
         "403": {$ref: "#/components/responses/Error"}
@@ -857,6 +890,35 @@ components:
         - {$ref: "../../common/v1/components.yaml#/components/schemas/Page"}
         - properties:
             items: {type: array, items: {$ref: "#/components/schemas/Session"}}
+    SessionProject:
+      type: object
+      additionalProperties: false
+      required: [project_key, label, repository, branch, session_count, last_activity_at, first_usage_at, last_usage_at, tokens, members]
+      properties:
+        project_key: {anyOf: [{$ref: "#/components/schemas/ProjectKey"}, {type: "null"}]}
+        label: {type: [string, "null"], description: Effective alias or safe display label; null for sessions without a project.}
+        repository: {type: [string, "null"]}
+        branch: {type: [string, "null"]}
+        session_count: {type: integer, minimum: 1}
+        last_activity_at: {type: string, format: date-time, description: Latest session end, start, or import time.}
+        first_usage_at: {type: [string, "null"], format: date-time}
+        last_usage_at: {type: [string, "null"], format: date-time}
+        tokens: {$ref: "#/components/schemas/Tokens"}
+        members:
+          type: array
+          description: Matching session identifiers by platform for lookup of FinOps cost.
+          items:
+            type: object
+            additionalProperties: false
+            required: [kind, session_ids]
+            properties:
+              kind: {$ref: "#/components/schemas/ToolKind"}
+              session_ids: {type: array, items: {type: string}}
+    SessionProjectPage:
+      allOf:
+        - {$ref: "../../common/v1/components.yaml#/components/schemas/Page"}
+        - properties:
+            items: {type: array, items: {$ref: "#/components/schemas/SessionProject"}}
     Project:
       type: object
       additionalProperties: false

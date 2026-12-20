@@ -743,6 +743,78 @@ async def test_sessions_and_usage_name_who_they_were_imported_for(api: Api) -> N
     assert {item["source"]["imported_by"] for item in usage["items"]} == {ADA}
 
 
+async def test_session_projects_aggregate_before_paginating_and_follow_session_filters(
+    api: Api,
+) -> None:
+    source = await api.source("fixtures-claude-code", "claude_code")
+    await api.imported(source["id"])
+    sessions = "/api/v1/ingestion/sessions"
+    grouped = f"{sessions}/by-project"
+    listed = (await api.client.get(sessions, headers=api.viewer())).json()["items"]
+    key = next(s["project_key"] for s in listed if s["session_id"] == SESSION_1)
+    async with api.engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE sessions SET project_key = :key WHERE session_id = :session"),
+            {"key": key, "session": SESSION_2},
+        )
+        await conn.execute(
+            text("""
+                INSERT INTO sessions (id, tenant_id, kind, session_id, first_source_id,
+                                      started_at, revision)
+                SELECT gen_random_uuid(), tenant_id, 'codex', 'no-project', first_source_id,
+                       '2020-01-01T00:00:00Z', 1 FROM sessions WHERE session_id = :session
+            """),
+            {"session": SESSION_1},
+        )
+    renamed = await api.client.put(
+        f"/api/v1/ingestion/projects/{key}/mapping",
+        json={"alias": "Ledger bot"},
+        headers=api.admin(),
+    )
+    assert renamed.status_code == 200
+    first = await api.client.get(grouped, params={"limit": 1}, headers=api.viewer())
+    assert first.status_code == 200, first.text
+    assert first.json()["next_cursor"]
+    [ledger] = first.json()["items"]
+    assert (ledger["project_key"], ledger["label"], ledger["branch"], ledger["session_count"]) == (
+        key,
+        "Ledger bot",
+        "main",
+        2,
+    )
+    assert ledger["tokens"] == {
+        "input_uncached": 40,
+        "cache_read": 800,
+        "cache_write": 620,
+        "output": 201,
+        "reasoning": None,
+    }
+    assert ledger["members"] == [{"kind": "claude_code", "session_ids": [SESSION_1, SESSION_2]}]
+    assert ledger["last_activity_at"] == max(s["ended_at"] or s["started_at"] for s in listed)
+    second = await api.client.get(
+        grouped, params={"limit": 1, "cursor": first.json()["next_cursor"]}, headers=api.viewer()
+    )
+    assert second.status_code == 200, second.text
+    [unknown] = second.json()["items"]
+    assert (unknown["project_key"], unknown["label"], unknown["tokens"]) == (None, None, NO_TOKENS)
+    assert unknown["members"] == [{"kind": "codex", "session_ids": ["no-project"]}]
+    assert second.json()["next_cursor"] is None
+    rows = await api.client.get(sessions, params={"project_key": "none"}, headers=api.viewer())
+    assert [s["session_id"] for s in rows.json()["items"]] == ["no-project"]
+    mine = {"imported_by": "me", "kind": "codex"}
+    assert (await api.client.get(grouped, params=mine, headers=api.admin())).json()["items"] == [
+        unknown
+    ]
+    assert (await api.client.get(grouped, params=mine, headers=api.viewer())).json()["items"] == []
+    assert (await api.client.get(grouped, headers=api.other())).json()["items"] == []
+    wrong_filter = await api.client.get(
+        grouped,
+        params={"kind": "codex", "cursor": first.json()["next_cursor"]},
+        headers=api.viewer(),
+    )
+    assert wrong_filter.status_code == 400
+
+
 async def test_project_detail_session_filter_and_partial_mapping_preserves_alias(api: Api) -> None:
     claude = await api.source("fixtures-claude-code", "claude_code")
     await api.imported(claude["id"])

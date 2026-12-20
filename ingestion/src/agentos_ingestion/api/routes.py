@@ -378,7 +378,7 @@ def build_router(ctx: RouteContext) -> APIRouter:
         source_id: UUID | None = None,
         agent_id: UUID | None = None,
         mapped: bool | None = None,
-        project_key: Annotated[str | None, Query(pattern=PROJECT_KEY)] = None,
+        project_key: Annotated[str | None, Query(pattern=r"^(prj_[0-9a-f]{20}|none)$")] = None,
         imported_by: Annotated[str | None, Query(pattern="^me$")] = None,
         principal: Principal = read_sessions,
     ) -> dict[str, Any]:
@@ -398,6 +398,30 @@ def build_router(ctx: RouteContext) -> APIRouter:
                 mapped=mapped,
                 project_key=project_key,
                 imported_by=owner,
+            )
+        return page(listing, tenant, items, after)
+
+    @router.get("/api/v1/ingestion/sessions/by-project", operation_id="listSessionProjects")
+    async def list_session_projects(
+        cursor: CursorParam = None,
+        limit: LimitParam = 50,
+        kind: Annotated[str | None, Query(pattern="^(claude_code|codex|copilot)$")] = None,
+        mapped: bool | None = None,
+        imported_by: Annotated[str | None, Query(pattern="^me$")] = None,
+        principal: Principal = read_sessions,
+    ) -> dict[str, Any]:
+        tenant = _tenant(principal)
+        owner = principal.subject if imported_by == "me" else None
+        listing = f"session-projects:{kind}:{mapped}:{owner}"
+        async with engine.connect() as conn:
+            items, after = await queries.list_session_projects(
+                conn,
+                tenant,
+                position(listing, tenant, cursor),
+                limit,
+                kind=kind,
+                imported_by=owner,
+                mapped=mapped,
             )
         return page(listing, tenant, items, after)
 

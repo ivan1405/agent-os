@@ -225,6 +225,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/ingestion/sessions/by-project": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Imported sessions grouped by project
+         * @description Aggregates include every matching session, not just a page of session rows.
+         *     Sessions without a project form a single group. Action `ingestion.sessions.read`.
+         */
+        get: operations["listSessionProjects"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/ingestion/sources": {
         parameters: {
             query?: never;
@@ -714,6 +735,32 @@ export interface components {
         SessionPage: components["schemas"]["Page"] & {
             items?: components["schemas"]["Session"][];
         };
+        SessionProject: {
+            branch: string | null;
+            /** Format: date-time */
+            first_usage_at: string | null;
+            /** @description Effective alias or safe display label; null for sessions without a project. */
+            label: string | null;
+            /**
+             * Format: date-time
+             * @description Latest session end
+             */
+            last_activity_at: string;
+            /** Format: date-time */
+            last_usage_at: string | null;
+            /** @description Matching session identifiers by platform for lookup of FinOps cost. */
+            members: {
+                kind: components["schemas"]["ToolKind"];
+                session_ids: string[];
+            }[];
+            project_key: components["schemas"]["ProjectKey"] | null;
+            repository: string | null;
+            session_count: number;
+            tokens: components["schemas"]["Tokens"];
+        };
+        SessionProjectPage: components["schemas"]["Page"] & {
+            items?: components["schemas"]["SessionProject"][];
+        };
         Source: {
             /** Format: uuid */
             agent_id: string | null;
@@ -1178,7 +1225,8 @@ export interface operations {
                 kind?: components["schemas"]["ToolKind"];
                 limit?: components["parameters"]["Limit"];
                 mapped?: boolean;
-                project_key?: components["schemas"]["ProjectKey"];
+                /** @description Restrict sessions to a project; use `none` for sessions without a project. */
+                project_key?: components["schemas"]["ProjectKey"] | "none";
                 source_id?: string;
             };
             header?: never;
@@ -1226,6 +1274,38 @@ export interface operations {
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    listSessionProjects: {
+        parameters: {
+            query?: {
+                /** @description Opaque cursor from `next_cursor`, signed and bound to the tenant and filters. */
+                cursor?: components["parameters"]["Cursor"];
+                /** @description `me`: only sessions imported for the caller in the active tenant. */
+                imported_by?: "me";
+                kind?: components["schemas"]["ToolKind"];
+                limit?: components["parameters"]["Limit"];
+                mapped?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of project groups, most recent activity first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionProjectPage"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
             503: components["responses"]["Error"];
         };
     };
