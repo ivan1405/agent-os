@@ -1,4 +1,4 @@
-"""Claim one due connection, recheck entitlements, then refresh its aggregate snapshot."""
+"""Claim one due connection, recheck entitlements, then refresh its agent inventory."""
 
 import asyncio
 import logging
@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from agentos_ingestion.adapters import remote_connections
 from agentos_ingestion.adapters.connection_secrets import ConnectionSecrets
-from agentos_ingestion.application.remote_ports import RemoteConnector
+from agentos_ingestion.connectors.remote import Fetch
 
 _log = logging.getLogger("agentos.ingestion.remote")
 
@@ -28,7 +28,7 @@ class RemotePoller:
         self,
         engine: AsyncEngine,
         credentials: ConnectionSecrets,
-        connectors: Mapping[str, RemoteConnector],
+        connectors: Mapping[str, Fetch],
         entitlements: Entitlements,
     ) -> None:
         self.engine = engine
@@ -45,14 +45,15 @@ class RemotePoller:
         row, lease = claimed
         tenant: UUID = row.tenant_id
         source: UUID = row.source_id
-        report = None
+        inventory = None
         failure = None
         try:
             await self.entitlements.require(tenant, "ingestion")
             token = self.credentials.open(tenant, source, row.credential)
             async with asyncio.timeout(90):
-                snapshot = await self.connectors[row.kind].discover(token, row.organization, now)
-            report = snapshot.checkpoint()
+                inventory = await self.connectors[row.kind](
+                    token, row.organization, row.settings or {}
+                )
         except ApiError as exc:
             failure = "not_licensed" if exc.status == 403 else "provider_unavailable"
         except InvalidTag:
@@ -68,7 +69,7 @@ class RemotePoller:
         except (ValueError, TypeError, KeyError, ArithmeticError):
             failure = "invalid_report"
         async with self.engine.begin() as conn:
-            await remote_connections.finish(conn, tenant, source, lease, failure, report)
+            await remote_connections.finish(conn, tenant, source, lease, failure, inventory)
         return source
 
     async def run(self, stop: asyncio.Event, poll_seconds: float) -> None:

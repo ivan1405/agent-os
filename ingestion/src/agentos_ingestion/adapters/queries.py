@@ -20,7 +20,6 @@ from agentos_ingestion.adapters.tables import (
     import_runs,
     projects,
     quarantine,
-    remote_connections,
     sessions,
     source_files,
     sources,
@@ -803,40 +802,6 @@ async def list_tools(conn: AsyncConnection, tenant_id: UUID) -> list[dict[str, A
                 "last_active_at": _iso(stats.last_active_at) if stats else None,
                 "models": sorted(models.get(kind, [])),
                 "tokens": _token_sums(sums._mapping) if sums else _NO_TOKENS,
-            }
-        )
-    for connection in await conn.execute(
-        select(
-            sources.c.kind,
-            sources.c.id,
-            sources.c.name,
-            sources.c.agent_id,
-            remote_connections.c.report,
-        )
-        .select_from(sources.join(remote_connections))
-        .where(sources.c.tenant_id == tenant_id)
-        .order_by(sources.c.kind, sources.c.id)
-    ):
-        remote = connection.report or {}
-        items.append(
-            {
-                "kind": connection.kind,
-                "connection_name": connection.name,
-                "agent_id": str(connection.agent_id) if connection.agent_id else None,
-                "sources": [
-                    {
-                        "id": str(connection.id),
-                        "agent_id": str(connection.agent_id) if connection.agent_id else None,
-                        "simulated": False,
-                    }
-                ],
-                "session_count": 0,
-                "mapped_session_count": 0,
-                "project_count": 0,
-                "first_active_at": None,
-                "last_active_at": None,
-                "models": remote.get("models", []),
-                "tokens": _NO_TOKENS,
             }
         )
     return sorted(items, key=lambda item: (-int(item["session_count"]), str(item["kind"])))

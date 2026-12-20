@@ -21,12 +21,16 @@ dependencies:
 entitlement: ingestion
 actions:
   - id: ingestion.sources.read
-    description: View approved roots, sources, import runs, status and quarantined row diagnostics.
+    description: View approved roots, sources, import runs, status, diagnostics and own cloud inventory.
     min_role: viewer
     licensed: true
   - id: ingestion.sources.manage
     description: Bind an approved root or batch source to the tenant, rename, enable or disable it.
     min_role: admin
+    licensed: true
+  - id: ingestion.connections.manage
+    description: Connect and disconnect your cloud agent inventory providers.
+    min_role: builder
     licensed: true
   - id: ingestion.imports.run
     description: Queue a manual import, rescan or retry.

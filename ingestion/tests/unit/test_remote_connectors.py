@@ -1,152 +1,209 @@
-from datetime import UTC, datetime
-from uuid import uuid4
-
 import httpx
 import pytest
-from cryptography.exceptions import InvalidTag
 
-from agentos_ingestion.adapters.connection_secrets import ConnectionSecrets
-from agentos_ingestion.connectors.remote import GitHubReports, OpenAIReports, ReportError
-
-NOW = datetime(2026, 12, 20, tzinfo=UTC)
-FAKE_TOKEN = "test-credential"
+from agentos_ingestion.connectors.remote import connectors
 
 
-async def test_openai_counts_all_pages_and_sums_decimal_costs() -> None:
-    seen: list[str | None] = []
+async def test_openai_lists_reusable_project_agents_without_instructions() -> None:
+    seen = []
 
-    def handle(request: httpx.Request) -> httpx.Response:
-        assert request.url.host == "api.openai.com"
-        assert request.headers["Authorization"] == "Bearer test-credential"
-        assert request.url.params["start_time"] == "1795305600"
-        assert request.url.params["end_time"] == "1797724800"
-        if request.url.path == "/v1/organization/costs":
-            return httpx.Response(
-                200,
-                content=b"""{
-                "has_more": false, "data": [{"results": [
-                    {"amount": {"value": 0.1, "currency": "usd"}},
-                    {"amount": {"value": 0.2, "currency": "usd"}}
-                ]}]
-            }""",
-            )
-        assert request.url.path == "/v1/organization/usage/completions"
-        assert request.url.params["group_by"] == "model"
-        page = request.url.params.get("page")
-        seen.append(page)
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/v1/agents"
+        assert request.headers["openai-beta"] == "agents=v1"
+        assert request.headers["authorization"] == "Bearer project-key"
+        after = request.url.params.get("after")
+        seen.append(after)
+        if after:
+            return httpx.Response(200, json={"data": [], "has_more": False})
         return httpx.Response(
             200,
             json={
-                "has_more": page is None,
-                "next_page": "page-2" if page is None else None,
                 "data": [
                     {
-                        "results": [
-                            {
-                                "input_tokens": 120,
-                                "output_tokens": 15,
-                                "num_model_requests": 2,
-                                "model": "gpt-4.1" if page is None else "ft:gpt-4.1:customer",
-                            }
-                        ]
+                        "id": "agent_1",
+                        "name": "Lab Notes",
+                        "model": "gpt-5",
+                        "instructions": "Discard this",
+                        "metadata": {"secret": "Discard this too"},
+                        "updated_at": 1,
                     }
                 ],
+                "has_more": True,
+                "last_id": "agent_1",
             },
         )
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
-        report = await OpenAIReports(client).discover(FAKE_TOKEN, None, NOW)
-    assert seen == [None, "page-2"]
-    assert report.checkpoint() == {
-        "start_day": "2026-11-22",
-        "end_day": "2026-12-19",
-        "models": ["gpt-4.1"],
-        "input_tokens": 240,
-        "output_tokens": 30,
-        "requests": 4,
-        "active_users": None,
-        "usd_amount": "0.3",
-    }
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        assert await connectors(client)["openai"]("project-key", None, {}) == [
+            {
+                "external_id": "agent_1",
+                "name": "Lab Notes",
+                "description": None,
+                "model": "gpt-5",
+                "updated_at": "1970-01-01T00:00:01+00:00",
+            }
+        ]
+    assert seen == [None, "agent_1"]
 
 
-async def test_github_imports_organization_report_without_sending_token_to_storage() -> None:
-    def handle(request: httpx.Request) -> httpx.Response:
-        if request.url.host == "api.github.com":
-            assert (
-                request.url.path
-                == "/orgs/my-org/copilot/metrics/reports/organization-28-day/latest"
-            )
-            assert request.headers["Authorization"] == "Bearer test-credential"
-            return httpx.Response(
-                200,
-                json={
-                    "report_start_day": "2026-11-21",
-                    "report_end_day": "2026-12-18",
-                    "download_links": [
-                        "https://reports.blob.core.windows.net/report.ndjson?sig=test-signature"
-                    ],
-                },
-            )
-        assert request.url.host == "reports.blob.core.windows.net"
-        assert "Authorization" not in request.headers
+async def test_anthropic_reads_managed_agent_fields() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/v1/agents"
+        assert request.headers["anthropic-beta"] == "managed-agents-2026-04-01"
+        assert request.headers["x-api-key"] == "workspace-key"
+        if request.url.params.get("page") == "next-page":
+            return httpx.Response(200, json={"data": [], "next_page": None})
         return httpx.Response(
             200,
             json={
-                "day_totals": [
+                "data": [
                     {
-                        "day": "2026-12-17",
-                        "daily_active_users": 19,
-                        "totals_by_model_feature": [{"model": "gpt-4.1"}],
-                    },
+                        "id": "agent_managed",
+                        "name": "Tickets",
+                        "description": "Routes tickets.",
+                        "model": {"id": "claude-model"},
+                        "system": "Do not save this",
+                        "updated_at": "2026-10-25T10:30:00Z",
+                    }
+                ],
+                "next_page": "next-page",
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        assert await connectors(client)["anthropic"]("workspace-key", None, {}) == [
+            {
+                "external_id": "agent_managed",
+                "name": "Tickets",
+                "description": "Routes tickets.",
+                "model": "claude-model",
+                "updated_at": "2026-10-25T10:30:00+00:00",
+            }
+        ]
+
+
+async def test_dataverse_uses_application_token_and_projects_agent_fields() -> None:
+    settings = {
+        "tenant_id": "7e31ad65-b60a-4e29-9edc-87b2d865a843",
+        "client_id": "87ddabcd-d96b-40bc-b251-7f325b32e159",
+        "environment_url": "https://example.crm.dynamics.com",
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST":
+            assert request.url.host == "login.microsoftonline.com"
+            assert request.url.path == f"/{settings['tenant_id']}/oauth2/v2.0/token"
+            assert b"grant_type=client_credentials" in request.content
+            assert b"client_secret=entra-secret" in request.content
+            return httpx.Response(200, json={"access_token": "dataverse-token"})
+        assert request.url.host == "example.crm.dynamics.com"
+        assert request.url.path == "/api/data/v9.2/bots"
+        assert request.headers["authorization"] == "Bearer dataverse-token"
+        assert request.url.params["$select"] == "botid,name,modifiedon"
+        assert request.url.params["$expand"] == (
+            "bot_botcomponent($select=description;$filter=componenttype eq 15)"
+        )
+        return httpx.Response(
+            200,
+            json={
+                "value": [
                     {
-                        "day": "2026-12-18",
-                        "daily_active_users": 9,
-                        "totals_by_model_feature": [{"model": "claude-sonnet-4.5"}],
-                        "totals_by_custom_agent": [{"custom_agent_name": "internal-agent"}],
-                    },
+                        "botid": "bot-1",
+                        "name": "Support",
+                        "bot_botcomponent": [
+                            {"description": "Answers FAQs.", "data": "Do not save this"}
+                        ],
+                        "modifiedon": "2026-11-02T08:00:00Z",
+                    }
                 ]
             },
         )
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
-        report = await GitHubReports(client).discover(FAKE_TOKEN, "my-org", NOW)
-    assert report.checkpoint() == {
-        "start_day": "2026-11-21",
-        "end_day": "2026-12-18",
-        "models": ["claude-sonnet-4.5", "gpt-4.1"],
-        "active_users": 9,
-        "input_tokens": None,
-        "output_tokens": None,
-        "requests": None,
-        "usd_amount": None,
-    }
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        assert await connectors(client)["copilot_studio"]("entra-secret", None, settings) == [
+            {
+                "external_id": "bot-1",
+                "name": "Support",
+                "description": "Answers FAQs.",
+                "model": None,
+                "updated_at": "2026-11-02T08:00:00+00:00",
+            }
+        ]
+
+    def wrong_origin(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST":
+            return httpx.Response(200, json={"access_token": "dataverse-token"})
+        assert request.url.host == "example.crm.dynamics.com"
+        return httpx.Response(200, json={"value": [], "@odata.nextLink": "https://wrong.example/"})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(wrong_origin)) as client:
+        with pytest.raises(ValueError, match="Invalid Dataverse pagination link"):
+            await connectors(client)["copilot_studio"]("entra-secret", None, settings)
 
 
-async def test_github_does_not_follow_unrecognized_download_hosts() -> None:
-    def handle(request: httpx.Request) -> httpx.Response:
+@pytest.mark.parametrize("scope", ["sample/toolbox", "sample", "enterprise:sample"])
+async def test_github_reads_custom_agent_frontmatter_only(scope: str) -> None:
+    repo = {
+        "sample/toolbox": "sample/toolbox",
+        "sample": "sample/.github",
+        "enterprise:sample": "sample/.github-private",
+    }[scope]
+    directory = ".github/agents" if scope == "sample/toolbox" else "agents"
+    path = f"{directory}/triage.agent.md"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.headers["authorization"] == "Bearer github-token"
         assert request.url.host == "api.github.com"
-        return httpx.Response(
-            200,
-            json={
-                "report_start_day": "2026-12-01",
-                "report_end_day": "2026-12-19",
-                "download_links": ["https://reports.blob.core.windows.net.internal.invalid/file"],
-            },
-        )
+        request_path = request.url.path
+        if request_path == "/enterprises/sample/copilot/custom-agents":
+            return httpx.Response(
+                200,
+                json={
+                    "custom_agents": [
+                        {
+                            "file_path": path,
+                            "url": f"https://github.com/{repo}/blob/main/{path}",
+                        }
+                    ]
+                },
+            )
+        if request_path == f"/repos/{repo}/contents/{directory}":
+            return httpx.Response(
+                200,
+                json=[
+                    {
+                        "type": "file",
+                        "path": path,
+                        "name": "triage.agent.md",
+                    }
+                ],
+            )
+        if request_path == f"/repos/{repo}/contents/{path}":
+            assert request.headers["accept"] == "application/vnd.github.raw+json"
+            return httpx.Response(
+                200,
+                text="---\nname: Triage\ndescription: Sorts issues.\nmodel: Model A\n---\nPrivate prompt",
+            )
+        if request_path == f"/repos/{repo}/commits":
+            assert request.url.params["path"] == path
+            return httpx.Response(
+                200,
+                json=[
+                    {
+                        "commit": {"committer": {"date": "2026-12-10T12:00:00Z"}},
+                    }
+                ],
+            )
+        assert request_path == "/repos/sample/.github-private/contents/agents"
+        return httpx.Response(404)
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
-        with pytest.raises(ReportError, match="Unrecognized GitHub report host"):
-            await GitHubReports(client).discover(FAKE_TOKEN, "my-org", NOW)
-
-
-def test_connection_ciphertext_is_randomized_and_tenant_and_source_bound() -> None:
-    cipher = ConnectionSecrets("test-service-key")
-    tenant, source = uuid4(), uuid4()
-    first = cipher.seal(tenant, source, FAKE_TOKEN)
-    assert first != cipher.seal(tenant, source, FAKE_TOKEN)
-    assert FAKE_TOKEN.encode() not in first
-    assert cipher.open(tenant, source, first) == FAKE_TOKEN
-    with pytest.raises(InvalidTag):
-        cipher.open(uuid4(), source, first)
-    with pytest.raises(InvalidTag):
-        cipher.open(tenant, uuid4(), first)
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        assert await connectors(client)["github_copilot"]("github-token", scope, {}) == [
+            {
+                "external_id": f"{repo}:{path}",
+                "name": "Triage",
+                "description": "Sorts issues.",
+                "model": "Model A",
+                "updated_at": "2026-12-10T12:00:00+00:00",
+            }
+        ]

@@ -83,6 +83,26 @@ def public_router(auth: Auth) -> APIRouter:
         response.headers["ETag"] = etag(view.agent.revision)
         return agent_out(view, actor)
 
+    @router.post(
+        "/agents/cloud",
+        operation_id="registerCloudAgent",
+        response_model=schemas.AgentOut,
+        status_code=status.HTTP_201_CREATED,
+        responses={200: {"model": schemas.AgentOut, "description": REPLAY}},
+    )
+    async def register_cloud_agent(
+        body: schemas.CloudAgentRegistration,
+        service: Service,
+        actor: Registrar,
+        response: Response,
+        _publisher: Publisher,
+    ) -> dict[str, Any]:
+        view, created = await service.register_cloud_agent(actor, body.model_dump(mode="json"))
+        response.status_code = status.HTTP_201_CREATED if created else status.HTTP_200_OK
+        response.headers["Location"] = f"{PREFIX}/agents/{view.agent.id}"
+        response.headers["ETag"] = etag(view.agent.revision)
+        return agent_out(view, actor)
+
     @router.get("/agents/{agent_id}", response_model=schemas.AgentOut)
     async def get_agent(
         agent_id: UUID, service: Service, actor: Reader, response: Response

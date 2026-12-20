@@ -84,6 +84,15 @@ class AgentRegistration(Strict):
     lifecycle: Literal["draft", "active"] = "active"
 
 
+class CloudAgentRegistration(Strict):
+    provider: Literal["openai", "anthropic", "github_copilot", "copilot_studio"]
+    external_id: Annotated[str, StringConstraints(min_length=1, max_length=400)]
+    name: Name
+    description: Description | None = None
+    model: Annotated[str, StringConstraints(min_length=1, max_length=120)] | None = None
+    updated_at: datetime | None = None
+
+
 _NOT_NULL = ("name", "description", "owner_id", "tags", "capabilities", "visibility", "lifecycle")
 
 
@@ -190,6 +199,7 @@ class ImportApproval(Strict):
 
 
 class ProvenanceOut(BaseModel):
+    external_id: str | None = None
     source: ProvenanceSource
     registered_by: UUID
     import_id: UUID | None

@@ -37,6 +37,7 @@ import {
   type Visibility,
 } from "../api";
 import { DiscoveredTools } from "./DiscoveredTools";
+import { CloudAgents } from "./CloudAgents";
 
 const DEFAULTS: Record<"q" | "tab" | "team" | "lifecycle" | "visibility" | "view", string> = {
   q: "",
@@ -107,6 +108,7 @@ export function RegistryPage() {
         ]}
       />
       {s.tab === "all" || s.tab === "mine" ? <DiscoveredTools /> : null}
+      {s.tab === "mine" ? <CloudAgents /> : null}
       <div role="search" aria-label="Filter agents" className="flex flex-wrap items-center gap-2">
         <SearchInput
           label="Filter agents"

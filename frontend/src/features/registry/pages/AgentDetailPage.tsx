@@ -190,7 +190,7 @@ function AgentDetailView({ agent }: { agent: Agent }) {
                   : []),
                 {
                   label: "Origin",
-                  value: `${ORIGIN[agent.provenance.source]} by ${people(agent.provenance.registered_by)}`,
+                  value: `${agent.provenance.external_id ? "Registered from a cloud provider" : ORIGIN[agent.provenance.source]} by ${people(agent.provenance.registered_by)}`,
                 },
                 { label: "Registered", value: formatDate(agent.created_at) },
                 { label: "Updated", value: formatRelative(agent.updated_at) },
@@ -198,7 +198,10 @@ function AgentDetailView({ agent }: { agent: Agent }) {
             />
             {agent.provenance.untrusted_fields.length ? (
               <p className="mt-3 text-xs text-warn-fg">
-                Unverified, from the Agent Card: {agent.provenance.untrusted_fields.join(", ")}
+                {agent.provenance.external_id
+                  ? "Unverified cloud metadata: "
+                  : "Unverified, from the Agent Card: "}
+                {agent.provenance.untrusted_fields.join(", ")}
               </p>
             ) : null}
           </Panel>

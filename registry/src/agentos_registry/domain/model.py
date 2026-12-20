@@ -73,6 +73,7 @@ class Provenance:
     import_id: UUID | None = None
     card_digest: str | None = None
     untrusted_fields: list[str] = field(default_factory=list)
+    external_id: str | None = None
 
 
 @dataclass(slots=True)
