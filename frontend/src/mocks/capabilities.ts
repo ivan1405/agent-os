@@ -47,6 +47,7 @@ export const ACTIONS: Record<string, [string, Role | "operator"][]> = {
     ["marketplace.listings.read", "viewer"],
     ["marketplace.listings.manage", "builder"],
     ["marketplace.listings.launch", "viewer"],
+    ["marketplace.community.participate", "viewer"],
   ],
   studio: [
     ["studio.draft.read", "builder"],

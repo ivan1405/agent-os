@@ -20,6 +20,47 @@ function ownedAgentFixture() {
   return { agent, state };
 }
 
+describe("Marketplace sharing from My agents", () => {
+  it.each(["table", "cards"])("shares directly from the %s view", async (view) => {
+    const { agent, state } = ownedAgentFixture();
+    signInAs("ada@northwind.example");
+    const { user } = renderApp(`/registry?tab=mine&view=${view}`);
+    const action = await screen.findByRole("button", {
+      name: "Share Invoice Triage to marketplace",
+    });
+    await waitFor(() => expect(action).toBeEnabled());
+    await user.click(action);
+    await waitFor(() => {
+      expect(state.listings.find((item) => item.agent_id === agent.id)?.status).toBe("published");
+      expect(state.agents.find((item) => item.id === agent.id)?.visibility).toBe("tenant");
+      expect(
+        screen.queryByRole("button", { name: "Share Invoice Triage to marketplace" }),
+      ).not.toBeInTheDocument();
+    });
+  });
+
+  it("leaves visibility unchanged when approval denies sharing", async () => {
+    const { agent, state } = ownedAgentFixture();
+    server.use(
+      http.post(`${API}/marketplace/listings`, () =>
+        errorResponse(403, "forbidden", "Approval missing.", [
+          { field: "approval", issue: "approval_required" },
+        ]),
+      ),
+    );
+    signInAs("ada@northwind.example");
+    const { user } = renderApp("/registry?tab=mine&view=cards");
+    const action = await screen.findByRole("button", {
+      name: "Share Invoice Triage to marketplace",
+    });
+    await waitFor(() => expect(action).toBeEnabled());
+    await user.click(action);
+    expect(await screen.findByText("Approval needed to list v3.")).toBeVisible();
+    expect(state.agents.find((item) => item.id === agent.id)?.visibility).toBe("private");
+    expect(state.listings.some((item) => item.agent_id === agent.id)).toBe(false);
+  });
+});
+
 describe("Marketplace sharing from the agent detail", () => {
   it("shares the owned agent and withdraws the listing without changing its visibility again", async () => {
     const { agent, state } = ownedAgentFixture();
@@ -100,6 +141,7 @@ describe("Marketplace sharing from the agent detail", () => {
 
   it("does not offer listing actions to someone who does not own the agent", async () => {
     const { agent } = ownedAgentFixture();
+    agent.visibility = "tenant";
     signInAs("grace@northwind.example");
     renderApp(`/registry/${agent.id}`);
     await findPage("Invoice Triage");

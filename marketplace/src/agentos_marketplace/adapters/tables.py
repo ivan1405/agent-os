@@ -2,6 +2,7 @@ from agentos_messaging.outbox import inbox_table
 from sqlalchemy import (
     Column,
     DateTime,
+    ForeignKeyConstraint,
     Index,
     Integer,
     MetaData,
@@ -60,7 +61,31 @@ listings = Table(
     Column("withdrawn_at", DateTime(timezone=True)),
     Column("withdrawal_reason", String(32)),
     UniqueConstraint("tenant_id", "agent_id", name="uq_listings_tenant_agent"),
+    UniqueConstraint("tenant_id", "id", name="uq_listings_tenant_id"),
     Index("ix_listings_tenant_status", "tenant_id", "status"),
+)
+
+listing_members = Table(
+    "listing_members",
+    metadata,
+    Column("tenant_id", Uuid, primary_key=True),
+    Column("listing_id", Uuid, primary_key=True),
+    Column("kind", String(8), primary_key=True),
+    Column("user_id", Uuid, primary_key=True),
+    ForeignKeyConstraint(["tenant_id", "listing_id"], ["listings.tenant_id", "listings.id"]),
+)
+
+listing_comments = Table(
+    "listing_comments",
+    metadata,
+    Column("tenant_id", Uuid, primary_key=True),
+    Column("listing_id", Uuid, primary_key=True),
+    Column("id", Uuid, primary_key=True),
+    Column("author_id", Uuid, nullable=False),
+    Column("body", String(2000), nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    ForeignKeyConstraint(["tenant_id", "listing_id"], ["listings.tenant_id", "listings.id"]),
+    Index("ix_listing_comments_thread", "tenant_id", "listing_id", "created_at", "id"),
 )
 
 event_inbox = inbox_table(metadata)

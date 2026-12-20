@@ -212,6 +212,7 @@ interface AgentSpec {
   model?: string;
   channels: ChannelKind[];
   tags: string[];
+  skills?: string[];
   /** Relative daily run volume for native agents. */
   volume?: number;
 }
@@ -270,6 +271,7 @@ const NORTHWIND: TenantSpec = {
       model: "claude-sonnet-4.5",
       channels: ["mcp", "teams"],
       tags: ["finance", "erp"],
+      skills: ["invoice-classification", "purchase-order-matching"],
       volume: 43,
     },
     {
@@ -543,6 +545,18 @@ const NORTHWIND: TenantSpec = {
       channels: ["chatgpt"],
       tags: ["sales"],
       volume: 15,
+    },
+    {
+      name: "Invoice Intake Triage",
+      description:
+        "Classifies supplier invoices and flags purchase-order mismatches for Operations review.",
+      source: "external",
+      status: "approved",
+      owner: 6,
+      version: "1.0.0",
+      channels: [],
+      tags: ["finance", "erp"],
+      skills: ["invoice-classification", "purchase-order-matching"],
     },
   ],
 };
@@ -899,8 +913,9 @@ export function seedTenant(slug: string): TenantData {
         a.protocol === "a2a"
           ? `https://agents.${slug}.example/${slugify(a.name)}/.well-known/agent-card.json`
           : null,
-      skills:
-        a.source === "native"
+      skills: a.skills
+        ? a.skills.map((id) => ({ id, name: id.replaceAll("-", " "), description: a.description }))
+        : a.source === "native"
           ? []
           : [
               { id: "primary", name: a.name, description: a.description },

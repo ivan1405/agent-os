@@ -1,4 +1,13 @@
-import { FileJson, LayoutGrid, List, Plus } from "lucide-react";
+import {
+  Boxes,
+  CircleCheck,
+  FileJson,
+  GitCompareArrows,
+  LayoutGrid,
+  List,
+  Plus,
+  UsersRound,
+} from "lucide-react";
 import { useCallback } from "react";
 import { Link } from "react-router";
 import { PageFrame } from "@/app/shell/PageFrame";
@@ -6,12 +15,13 @@ import { AgentStatusPill, SourceLabel, VersionText } from "@/components/domain/A
 import { CostValue } from "@/components/domain/Cost";
 import { ProviderIcon } from "@/components/domain/ProviderIcon";
 import { Person } from "@/components/ui/Avatar";
+import { Chip } from "@/components/ui/Badge";
 import { Button, ButtonLink } from "@/components/ui/Button";
 import { cn } from "@/components/ui/cn";
 import { FilterSelect, SearchInput } from "@/components/ui/Form";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Pagination } from "@/components/ui/Pagination";
-import { Panel } from "@/components/ui/Panel";
+import { Panel, PanelHeader } from "@/components/ui/Panel";
 import { QueryView } from "@/components/ui/QueryView";
 import { Segmented } from "@/components/ui/Segmented";
 import { EmptyState, LoadingState } from "@/components/ui/States";
@@ -27,60 +37,123 @@ import { useSearchText } from "@/lib/hooks/useSearchText";
 import { providerForAgent } from "@/lib/providers";
 import { useTheme } from "@/styles/ThemeProvider";
 import {
+  ALL_AGENTS,
+  KIND_LABEL,
   LIFECYCLE_LABEL,
   VISIBILITY_LABEL,
   useAgentCosts,
   useAgents,
-  useAgentTeams,
+  useDuplicateClusters,
+  useOrgAgents,
   type Agent,
   type AgentLifecycle,
   type Visibility,
 } from "../api";
+import { PossibleDuplicates } from "../components/AgentOverlapPanels";
 import { DiscoveredTools } from "./DiscoveredTools";
 import { CloudAgents } from "./CloudAgents";
+import { AgentShareAction } from "./AgentMarketplacePanel";
 
-const DEFAULTS: Record<"q" | "tab" | "team" | "lifecycle" | "visibility" | "view", string> = {
+const DEFAULTS = {
   q: "",
   tab: "all",
   team: "",
+  owner: "",
   lifecycle: "",
   visibility: "",
   view: "",
+  group: "",
 };
 
 const KINDS = ["native", "external", "partner"];
+const GROUPS = [
+  { value: "team", label: "Team" },
+  { value: "owner", label: "Owner" },
+  { value: "kind", label: "Kind" },
+  { value: "lifecycle", label: "Lifecycle" },
+] as const;
+type GroupKey = (typeof GROUPS)[number]["value"];
 
 type Costs = { enabled: boolean; costs: Map<string, CostGroup> };
+
+function groupAgents(agents: Agent[], group: GroupKey, people: (id: string) => string) {
+  const groups = new Map<string, { key: string; label: string; agents: Agent[] }>();
+  for (const agent of agents) {
+    const [key, label] =
+      group === "team"
+        ? [agent.team ?? "", agent.team ?? "No team"]
+        : group === "owner"
+          ? [agent.owner_id, people(agent.owner_id)]
+          : group === "kind"
+            ? [agent.kind, KIND_LABEL[agent.kind]]
+            : [agent.lifecycle, LIFECYCLE_LABEL[agent.lifecycle]];
+    const existing = groups.get(key);
+    if (existing) existing.agents.push(agent);
+    else groups.set(key, { key, label, agents: [agent] });
+  }
+  return [...groups.values()].sort((a, b) => a.label.localeCompare(b.label));
+}
 
 export function RegistryPage() {
   const [s, set] = useSearchState(DEFAULTS);
   const { cursor, hasPrevious, next, previous } = useCursor();
   const { theme } = useTheme();
-  const { me } = useSession();
+  const { me, role } = useSession();
   const view = (s.view || theme.discoveryView) === "cards" ? "cards" : "table";
   const canWrite = useCan("registry.agents.register");
   const canImport = useCan("registry.imports.manage");
+  const canReadMarketplace = useCan("marketplace.listings.read");
+  const showShare = s.tab === "mine" && canReadMarketplace;
   const commitQuery = useCallback((q: string) => set({ q }), [set]);
   const [text, setText] = useSearchText(s.q, commitQuery);
-  const teams = useAgentTeams();
+  const organization = useOrgAgents(ALL_AGENTS);
+  const visible = organization.data?.items;
+  const teams = [...new Set(visible?.flatMap((agent) => (agent.team ? [agent.team] : [])))].sort();
+  const people = usePeopleDirectory();
+  const owners = [...new Set(visible?.map((agent) => agent.owner_id))]
+    .map((value) => ({ value, label: people(value) }))
+    .sort((a, b) => a.label.localeCompare(b.label));
+  const admin = role === "admin";
+  const duplicates = useDuplicateClusters(admin);
   const costs = useAgentCosts();
-  const agents = useAgents({
+  const group = GROUPS.find(({ value }) => value === s.group)?.value;
+  const filters = {
     q: s.q,
     kind: KINDS.includes(s.tab) ? s.tab : "",
-    owner_id: s.tab === "mine" ? (me?.user.id ?? "") : "",
+    owner_id: s.tab === "mine" ? (me?.user.id ?? "") : s.owner,
     team: s.team,
     lifecycle: s.lifecycle,
     visibility: s.visibility,
-    cursor,
-  });
-  const filtered = Boolean(s.q || s.team || s.lifecycle || s.visibility || s.tab !== "all");
+  };
+  const filtered = Object.values(filters).some(Boolean);
+  const pagedAgents = useAgents({ ...filters, cursor }, 25, !group);
+  const groupedAgents = useOrgAgents(filters, !!group && filtered);
+  const agents = !group ? pagedAgents : filtered ? groupedAgents : organization;
+  const summary = [
+    { label: "Total visible agents", value: visible?.length, icon: Boxes },
+    {
+      label: "Active",
+      value: visible?.filter((agent) => agent.lifecycle === "active").length,
+      icon: CircleCheck,
+    },
+    { label: "Teams", value: visible ? teams.length : undefined, icon: UsersRound },
+    ...(admin
+      ? [
+          {
+            label: "Possible duplicates",
+            value: duplicates.data?.total_agents_in_clusters,
+            icon: GitCompareArrows,
+          },
+        ]
+      : []),
+  ];
 
   return (
     <PageFrame title="Registry">
       <PageHeader
         eyebrow="Agent catalog"
         title="Registry"
-        description="Every agent your organization runs, built in Studio or registered from elsewhere."
+        description="Discover the agents you can access across your organization. Find who owns them and what you can reuse."
         actions={
           <>
             {canImport ? (
@@ -96,6 +169,34 @@ export function RegistryPage() {
           </>
         }
       />
+      <Panel aria-label="Catalog summary">
+        <dl
+          className={cn(
+            "grid grid-cols-2 gap-3 p-3 sm:gap-4 sm:px-4",
+            admin ? "sm:grid-cols-4" : "sm:grid-cols-3",
+          )}
+        >
+          {summary.map(({ label, value, icon: Icon }) => (
+            <div key={label} className="flex min-w-0 items-center gap-2 sm:gap-3">
+              <span
+                className={cn(
+                  "grid size-8 shrink-0 place-items-center rounded-md bg-accent-soft text-accent-text",
+                  label === "Possible duplicates" && "bg-warn-bg text-warn-fg",
+                )}
+              >
+                <Icon aria-hidden="true" className="size-4" />
+              </span>
+              <div className="min-w-0">
+                <dt className="text-xs leading-tight text-muted">{label}</dt>
+                <dd className="text-lg leading-tight font-semibold tabular-nums">
+                  {value === undefined ? "—" : formatCount(value)}
+                </dd>
+              </div>
+            </div>
+          ))}
+        </dl>
+      </Panel>
+      {admin ? <PossibleDuplicates query={duplicates} /> : null}
       <Tabs
         label="Agent source"
         value={s.tab}
@@ -108,16 +209,22 @@ export function RegistryPage() {
           { value: "mine", label: "My agents" },
         ]}
       />
-      {s.tab === "all" || s.tab === "mine" ? <DiscoveredTools /> : null}
-      {s.tab === "mine" ? <CloudAgents /> : null}
       <div role="search" aria-label="Filter agents" className="flex flex-wrap items-center gap-2">
         <SearchInput
           label="Filter agents"
-          placeholder="Filter by name, capability or tag"
+          placeholder="Filter by name or capability"
           value={text}
           onChange={(e) => setText(e.target.value)}
           className="w-full sm:w-80"
         />
+        {s.tab !== "mine" ? (
+          <FilterSelect
+            label="Owner"
+            value={s.owner}
+            onChange={(owner) => set({ owner })}
+            options={owners}
+          />
+        ) : null}
         <FilterSelect
           label="Team"
           value={s.team}
@@ -141,6 +248,13 @@ export function RegistryPage() {
             value: v,
             label: VISIBILITY_LABEL[v],
           }))}
+        />
+        <FilterSelect
+          label="Group by"
+          value={group ?? ""}
+          onChange={(value) => set({ group: value })}
+          options={[...GROUPS]}
+          allLabel="None"
         />
         <div className="ml-auto">
           <Segmented
@@ -171,7 +285,7 @@ export function RegistryPage() {
                 action={
                   <Button
                     onClick={() =>
-                      set({ q: "", tab: "all", team: "", lifecycle: "", visibility: "" })
+                      set({ q: "", tab: "all", owner: "", team: "", lifecycle: "", visibility: "" })
                     }
                   >
                     Clear filters
@@ -199,6 +313,30 @@ export function RegistryPage() {
         }
       >
         {(data) => {
+          if (group) {
+            return (
+              <div className="flex flex-col gap-3" aria-busy={agents.isFetching || undefined}>
+                {groupAgents(data.items, group, people).map(
+                  ({ key, label, agents: items }, index) => {
+                    const heading = `agent-group-${index}`;
+                    const count = `${formatCount(items.length)} ${items.length === 1 ? "agent" : "agents"}`;
+                    return (
+                      <Panel key={key} aria-labelledby={heading}>
+                        <PanelHeader id={heading} title={label} actions={<Chip>{count}</Chip>} />
+                        {view === "table" ? (
+                          <AgentTable agents={items} costs={costs} showShare={showShare} />
+                        ) : (
+                          <div className="p-3">
+                            <AgentCards agents={items} costs={costs} showShare={showShare} />
+                          </div>
+                        )}
+                      </Panel>
+                    );
+                  },
+                )}
+              </div>
+            );
+          }
           const footer = (
             <Pagination
               summary={
@@ -215,17 +353,19 @@ export function RegistryPage() {
           );
           return view === "table" ? (
             <Panel aria-busy={agents.isFetching || undefined}>
-              <AgentTable agents={data.items} costs={costs} />
+              <AgentTable agents={data.items} costs={costs} showShare={showShare} />
               {footer}
             </Panel>
           ) : (
             <div className="flex flex-col gap-3" aria-busy={agents.isFetching || undefined}>
-              <AgentCards agents={data.items} costs={costs} />
+              <AgentCards agents={data.items} costs={costs} showShare={showShare} />
               <Panel>{footer}</Panel>
             </div>
           );
         }}
       </QueryView>
+      {s.tab === "all" || s.tab === "mine" ? <DiscoveredTools /> : null}
+      {s.tab === "mine" ? <CloudAgents /> : null}
     </PageFrame>
   );
 }
@@ -251,7 +391,15 @@ function Cost({ costs, id }: { costs: Costs; id: string }) {
   );
 }
 
-function AgentTable({ agents, costs }: { agents: Agent[]; costs: Costs }) {
+function AgentTable({
+  agents,
+  costs,
+  showShare,
+}: {
+  agents: Agent[];
+  costs: Costs;
+  showShare: boolean;
+}) {
   const people = usePeopleDirectory();
   return (
     <Table label="Agents">
@@ -263,6 +411,7 @@ function AgentTable({ agents, costs }: { agents: Agent[]; costs: Costs }) {
           <TH>Lifecycle</TH>
           <TH className="hidden xl:table-cell">Version</TH>
           <TH className="hidden xl:table-cell">Visibility</TH>
+          {showShare ? <TH>Marketplace</TH> : null}
           <TH align="right" className="hidden sm:table-cell">
             Tokens 30d
           </TH>
@@ -294,6 +443,11 @@ function AgentTable({ agents, costs }: { agents: Agent[]; costs: Costs }) {
               <VersionText version={a.latest_version} />
             </TD>
             <TD className="hidden xl:table-cell text-fg-2">{VISIBILITY_LABEL[a.visibility]}</TD>
+            {showShare ? (
+              <TD>
+                <AgentShareAction agent={a} />
+              </TD>
+            ) : null}
             <TD align="right" className="hidden sm:table-cell">
               <Tokens costs={costs} id={a.id} />
             </TD>
@@ -307,7 +461,15 @@ function AgentTable({ agents, costs }: { agents: Agent[]; costs: Costs }) {
   );
 }
 
-function AgentCards({ agents, costs }: { agents: Agent[]; costs: Costs }) {
+function AgentCards({
+  agents,
+  costs,
+  showShare,
+}: {
+  agents: Agent[];
+  costs: Costs;
+  showShare: boolean;
+}) {
   const people = usePeopleDirectory();
   return (
     <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3" aria-label="Agents">
@@ -354,6 +516,7 @@ function AgentCards({ agents, costs }: { agents: Agent[]; costs: Costs }) {
               </dd>
             </div>
           </dl>
+          {showShare ? <AgentShareAction agent={a} /> : null}
         </li>
       ))}
     </ul>

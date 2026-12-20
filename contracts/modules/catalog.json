@@ -656,6 +656,12 @@
           "description": "Request an authorized launch hand-off for a listed version.",
           "min_role": "viewer",
           "licensed": true
+        },
+        {
+          "id": "marketplace.community.participate",
+          "description": "Like and comment on listings visible in the community feed.",
+          "min_role": "viewer",
+          "licensed": true
         }
       ],
       "events": {

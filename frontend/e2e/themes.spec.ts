@@ -10,6 +10,21 @@ const THEMES = [
 test.describe("theme screenshots", () => {
   test.skip(({ isMobile }) => isMobile, "Screenshots are taken at desktop size.");
 
+  test("keeps a spend value on one line beside a sparkline in a narrow card", async ({ page }) => {
+    await signIn(page, "ada@northwind.example", "/overview");
+    const card = page.getByText("Priced spend", { exact: true }).first().locator("../..");
+    await expect(card.locator("svg").first()).toBeVisible();
+    const amount = card.getByText(/^\$[\d,.]+$/);
+    await card.evaluate((el) => (el.style.width = "166px"));
+    const lines = await amount.evaluate(async (el) => {
+      await el.ownerDocument.fonts.ready;
+      const range = el.ownerDocument.createRange();
+      range.selectNodeContents(el);
+      return new Set(Array.from(range.getClientRects(), (rect: { top: number }) => rect.top)).size;
+    });
+    expect(lines).toBe(1);
+  });
+
   for (const [theme, name] of THEMES) {
     test(`${name}: Registry, Studio and Usage`, async ({ page }, info) => {
       const shot = (page_: string) => info.outputPath(`${name}-${page_}.png`);

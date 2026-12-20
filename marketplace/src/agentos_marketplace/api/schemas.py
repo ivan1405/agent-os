@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from agentos_marketplace.domain.model import Category, ListingStatus
 
@@ -73,6 +73,51 @@ class ListingDetailOut(ListingOut):
 
 class ListingPage(BaseModel):
     items: list[ListingOut]
+    next_cursor: str | None
+
+
+class EngagementOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    like_count: int
+    comment_count: int
+    adopter_count: int
+    liked: bool
+
+
+class FeedItemOut(ListingOut):
+    engagement: EngagementOut
+
+
+class FeedPage(BaseModel):
+    items: list[FeedItemOut]
+    next_cursor: str | None
+
+
+class SetLikeRequest(Strict):
+    liked: Annotated[bool, Field(strict=True)]
+
+
+class CreateCommentRequest(Strict):
+    body: Annotated[
+        str,
+        StringConstraints(
+            strip_whitespace=True, min_length=1, max_length=2000, pattern=r"^[^\x00]+$"
+        ),
+    ]
+
+
+class CommentOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    author_id: UUID
+    body: str
+    created_at: datetime
+
+
+class CommentPage(BaseModel):
+    items: list[CommentOut]
     next_cursor: str | None
 
 

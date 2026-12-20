@@ -17,6 +17,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/marketplace/feed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Browse visible marketplace posts, newest first, with community engagement. */
+        get: operations["getCommunityFeed"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/marketplace/listings": {
         parameters: {
             query?: never;
@@ -67,6 +84,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/marketplace/listings/{listing_id}/comments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read comments on a visible listing, newest first. */
+        get: operations["listListingComments"];
+        put?: never;
+        /** Post a plain-text comment on a visible listing. */
+        post: operations["createListingComment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/marketplace/listings/{listing_id}/launch": {
         parameters: {
             query?: never;
@@ -90,6 +125,23 @@ export interface paths {
          *     `approval`). Other tenants never call governance.
          */
         post: operations["launchListing"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/marketplace/listings/{listing_id}/like": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Idempotently set or remove the signed-in member's like. */
+        put: operations["setListingLike"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -155,6 +207,30 @@ export interface components {
         };
         /** @enum {string} */
         Category: "productivity" | "finance" | "engineering" | "sales" | "support" | "legal" | "operations" | "data" | "other";
+        Comment: {
+            /** Format: uuid */
+            author_id: string;
+            body: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: uuid */
+            id: string;
+        };
+        CommentPage: {
+            items: components["schemas"]["Comment"][];
+            next_cursor: string | null;
+        };
+        CreateCommentRequest: {
+            /** @description Plain text; leading and trailing whitespace is trimmed. */
+            body: string;
+        };
+        Engagement: {
+            /** @description Distinct members issued an authorized launch hand-off since tracking began. Not a count of completed runs. */
+            adopter_count: number;
+            comment_count: number;
+            like_count: number;
+            liked: boolean;
+        };
         Error: {
             error: {
                 /**
@@ -170,6 +246,13 @@ export interface components {
                 /** @description Human-readable English message without secrets or raw paths. */
                 message: string;
             };
+        };
+        FeedItem: components["schemas"]["Listing"] & {
+            engagement: components["schemas"]["Engagement"];
+        };
+        FeedPage: {
+            items: components["schemas"]["FeedItem"][];
+            next_cursor: string | null;
         };
         LaunchHandoff: {
             /** Format: uuid */
@@ -258,6 +341,9 @@ export interface components {
             /** @description Pin a published version; null offers the latest. */
             version?: number | null;
         };
+        SetLikeRequest: {
+            liked: boolean;
+        };
         Version: {
             capabilities: string[];
             digest: string;
@@ -323,6 +409,38 @@ export interface operations {
             400: components["responses"]["Error"];
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
+        };
+    };
+    getCommunityFeed: {
+        parameters: {
+            query?: {
+                category?: components["schemas"]["Category"];
+                /** @description Opaque signed cursor bound to the tenant and user; a tampered or foreign cursor answers 400. */
+                cursor?: components["parameters"]["Cursor"];
+                kind?: "native" | "external" | "partner";
+                limit?: components["parameters"]["Limit"];
+                q?: string;
+                team?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Community feed page. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeedPage"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            422: components["responses"]["Error"];
         };
     };
     searchListings: {
@@ -426,6 +544,67 @@ export interface operations {
             404: components["responses"]["Error"];
         };
     };
+    listListingComments: {
+        parameters: {
+            query?: {
+                /** @description Opaque signed cursor bound to the tenant and user; a tampered or foreign cursor answers 400. */
+                cursor?: components["parameters"]["Cursor"];
+                limit?: components["parameters"]["Limit"];
+            };
+            header?: never;
+            path: {
+                listing_id: components["parameters"]["ListingId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Comment page. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CommentPage"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+        };
+    };
+    createListingComment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                listing_id: components["parameters"]["ListingId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateCommentRequest"];
+            };
+        };
+        responses: {
+            /** @description Comment created. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Comment"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+        };
+    };
     launchListing: {
         parameters: {
             query?: never;
@@ -456,6 +635,36 @@ export interface operations {
             409: components["responses"]["Error"];
             422: components["responses"]["Error"];
             503: components["responses"]["Error"];
+        };
+    };
+    setListingLike: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                listing_id: components["parameters"]["ListingId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetLikeRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated engagement, scoped to the signed-in member. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Engagement"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            422: components["responses"]["Error"];
         };
     };
     getListingVersion: {

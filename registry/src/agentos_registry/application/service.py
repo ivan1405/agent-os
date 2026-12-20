@@ -2,7 +2,7 @@
 
 import hashlib
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -44,6 +44,12 @@ from agentos_registry.domain.model import (
     Version,
     VersionStatus,
     Visibility,
+)
+from agentos_registry.domain.similarity import (
+    DuplicateCluster,
+    SimilarAgent,
+    find_duplicate_clusters,
+    find_similar,
 )
 from agentos_registry.domain.snapshot import build_snapshot, canonical_json, digest
 from agentos_registry.domain.text import clean_text, http_url_issue
@@ -339,6 +345,99 @@ class RegistryService:
             last = page[-1]
             next_cursor = self._next(scope, last.created_at, last.id)
         return Page([AgentView(agent, permissions.get(agent.id)) for agent in page], next_cursor)
+
+    async def _find_visible_similar(
+        self,
+        repo: Repository,
+        actor: Actor,
+        *,
+        name: str,
+        description: str,
+        capabilities: Sequence[str],
+        tags: Sequence[str],
+        exclude_agent_id: UUID | None,
+        limit: int,
+    ) -> list[SimilarAgent[AgentView]]:
+        candidates = await repo.list_similarity_candidates(actor)
+        matches = find_similar(
+            name,
+            description,
+            capabilities,
+            tags,
+            candidates,
+            exclude_id=exclude_agent_id,
+            limit=limit,
+        )
+        permissions = await repo.permissions(
+            actor.tenant_id, actor.user_id, [match.agent.id for match in matches]
+        )
+        return [
+            SimilarAgent(
+                AgentView(match.agent, permissions.get(match.agent.id)), match.score, match.reasons
+            )
+            for match in matches
+        ]
+
+    async def find_similar_agents(
+        self,
+        actor: Actor,
+        *,
+        name: str,
+        description: str,
+        capabilities: Sequence[str],
+        tags: Sequence[str],
+        exclude_agent_id: UUID | None = None,
+        limit: int = 5,
+    ) -> list[SimilarAgent[AgentView]]:
+        async with self._uow() as repo:
+            return await self._find_visible_similar(
+                repo,
+                actor,
+                name=name,
+                description=description,
+                capabilities=capabilities,
+                tags=tags,
+                exclude_agent_id=exclude_agent_id,
+                limit=limit,
+            )
+
+    async def list_similar_agents(
+        self, actor: Actor, agent_id: UUID, *, limit: int = 5
+    ) -> list[SimilarAgent[AgentView]]:
+        async with self._uow() as repo:
+            agent, _ = await self._authorize(repo, actor, agent_id, AccessAction.VIEW, lock=False)
+            return await self._find_visible_similar(
+                repo,
+                actor,
+                name=agent.name,
+                description=agent.description,
+                capabilities=agent.capabilities,
+                tags=agent.tags,
+                exclude_agent_id=agent.id,
+                limit=limit,
+            )
+
+    async def list_duplicate_clusters(
+        self, actor: Actor, *, limit: int = 20
+    ) -> list[DuplicateCluster[AgentView]]:
+        async with self._uow() as repo:
+            clusters = find_duplicate_clusters(
+                await repo.list_similarity_candidates(actor), limit=limit
+            )
+            permissions = await repo.permissions(
+                actor.tenant_id,
+                actor.user_id,
+                [agent.id for cluster in clusters for agent in cluster.agents],
+            )
+        return [
+            DuplicateCluster(
+                cluster.id,
+                cluster.score,
+                cluster.reasons,
+                [AgentView(agent, permissions.get(agent.id)) for agent in cluster.agents],
+            )
+            for cluster in clusters
+        ]
 
     async def register_agent(
         self, actor: Actor, data: dict[str, Any], key: str | None

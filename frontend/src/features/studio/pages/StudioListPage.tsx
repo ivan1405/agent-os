@@ -14,6 +14,7 @@ import { EmptyState, InlineNotice } from "@/components/ui/States";
 import { Table, TD, TH, TR } from "@/components/ui/Table";
 import { useToast } from "@/components/ui/Toast";
 import { VISIBILITY_LABEL } from "@/features/registry/api";
+import { SimilarAgentsWarning } from "@/features/registry/components/SimilarAgentsWarning";
 import { errorMessage, fieldErrors } from "@/lib/api/errors";
 import { useCan } from "@/lib/capabilities/CapabilitiesProvider";
 import { formatRelative } from "@/lib/format";
@@ -194,6 +195,7 @@ function NewAgentDialog({ onClose }: { onClose: () => void }) {
             />
           )}
         </Field>
+        <SimilarAgentsWarning input={{ name: form.name, description: form.description }} />
         <Field
           label="Instructions"
           error={errors.instructions}

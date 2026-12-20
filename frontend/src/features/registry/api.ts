@@ -8,10 +8,16 @@ import type { registry } from "@/lib/api/generated";
 import { useTenantKey } from "@/lib/api/queryKeys";
 import type { Page } from "@/lib/api/types";
 import { useCan, useModuleState } from "@/lib/capabilities/CapabilitiesProvider";
+import { useDebounced } from "@/lib/hooks/useDebounced";
 
 type R = registry.components["schemas"];
 export type Agent = R["Agent"];
 export type AgentPage = R["AgentPage"];
+export type SimilarAgentMatch = R["SimilarAgentOut"];
+export type SimilarAgentList = R["SimilarAgentList"];
+export type SimilarAgentsQuery = R["SimilarAgentsQuery"];
+export type DuplicateCluster = R["DuplicateClusterOut"];
+export type DuplicateClusterList = R["DuplicateClusterList"];
 export type AgentKind = Agent["kind"];
 export type AgentLifecycle = Agent["lifecycle"];
 export type AgentProtocol = NonNullable<Agent["protocol"]>;
@@ -69,26 +75,112 @@ export interface AgentListParams {
   cursor: string | null;
 }
 
-export function useAgents(params: AgentListParams, limit = 25) {
+function fetchAgents(params: AgentListParams, limit: number, signal: AbortSignal) {
+  return api<AgentPage>("/api/v1/registry/agents", {
+    query: {
+      q: params.q || undefined,
+      kind: params.kind || undefined,
+      owner_id: params.owner_id || undefined,
+      team: params.team || undefined,
+      lifecycle: params.lifecycle || undefined,
+      visibility: params.visibility || undefined,
+      cursor: params.cursor,
+      limit,
+    },
+    signal,
+  });
+}
+
+export function useAgents(params: AgentListParams, limit = 25, enabled = true) {
   const key = useTenantKey();
   return useQuery({
     queryKey: key("registry", "agents", params, limit),
+    queryFn: ({ signal }) => fetchAgents(params, limit, signal),
+    placeholderData: keepPreviousData,
+    enabled,
+  });
+}
+
+type CatalogFilters = Omit<AgentListParams, "cursor">;
+export const ALL_AGENTS: CatalogFilters = {
+  q: "",
+  kind: "",
+  owner_id: "",
+  team: "",
+  lifecycle: "",
+  visibility: "",
+};
+
+export function useOrgAgents(filters: CatalogFilters, enabled = true) {
+  const key = useTenantKey();
+  return useQuery({
+    queryKey: key("registry", "org-agents", filters),
+    queryFn: async ({ signal }): Promise<AgentPage> => {
+      const items: Agent[] = [];
+      let cursor: string | null = null;
+      do {
+        const page = await fetchAgents({ ...filters, cursor }, 100, signal);
+        items.push(...page.items);
+        cursor = page.next_cursor;
+      } while (cursor);
+      return { items, next_cursor: null };
+    },
+    staleTime: 30_000,
+    enabled,
+  });
+}
+
+export function useDuplicateClusters(enabled = true) {
+  const key = useTenantKey();
+  return useQuery({
+    queryKey: key("registry", "duplicates"),
+    queryFn: ({ signal }) => api<DuplicateClusterList>("/api/v1/registry/duplicates", { signal }),
+    enabled,
+  });
+}
+
+export function useSimilarAgents(agentId: string, enabled = true) {
+  const key = useTenantKey();
+  return useQuery({
+    queryKey: key("registry", "similar", agentId),
     queryFn: ({ signal }) =>
-      api<AgentPage>("/api/v1/registry/agents", {
-        query: {
-          q: params.q || undefined,
-          kind: params.kind || undefined,
-          owner_id: params.owner_id || undefined,
-          team: params.team || undefined,
-          lifecycle: params.lifecycle || undefined,
-          visibility: params.visibility || undefined,
-          cursor: params.cursor,
-          limit,
-        },
+      api<SimilarAgentList>(`/api/v1/registry/agents/${encodeURIComponent(agentId)}/similar`, {
         signal,
       }),
-    placeholderData: keepPreviousData,
+    enabled: enabled && !!agentId,
   });
+}
+
+export function useCheckSimilarAgents(input: Partial<SimilarAgentsQuery>, enabled = true) {
+  const key = useTenantKey();
+  const name = input.name?.trim().slice(0, 120) ?? "";
+  const description = input.description?.trim().slice(0, 2000) ?? "";
+  const body = JSON.stringify({
+    name,
+    description,
+    capabilities: input.capabilities
+      ?.filter((item) => item.length > 0 && item.length <= 60)
+      .slice(0, 50),
+    tags: [...new Set(input.tags)]
+      .filter((item) => /^[a-z0-9][a-z0-9-]{0,39}$/.test(item))
+      .slice(0, 20),
+    exclude_agent_id: input.exclude_agent_id,
+    limit: input.limit,
+  });
+  const debounced = useDebounced(body, 300);
+  const ready = enabled && (name.length >= 3 || description.length >= 10) && body === debounced;
+  const query = useQuery({
+    queryKey: key("registry", "check-similar", debounced),
+    queryFn: ({ signal }) =>
+      api<SimilarAgentList>("/api/v1/registry/agents/similar", {
+        method: "POST",
+        body: JSON.parse(debounced) as SimilarAgentsQuery,
+        signal,
+      }),
+    enabled: ready,
+    retry: false,
+  });
+  return { ...query, data: ready ? query.data : undefined };
 }
 
 function useDirectoryQuery<T>(select: (page: AgentPage) => T, enabled: boolean) {
