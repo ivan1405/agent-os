@@ -44,7 +44,7 @@ function MembersView() {
     <PageFrame title="Members">
       <PageHeader
         title="Members"
-        description={`People with access to ${me?.tenant?.name ?? "this tenant"} and what they can do.`}
+        description={`People with access to ${me?.tenant?.name ?? "this organization"} and what they can do.`}
       />
       <Panel>
         <QueryView

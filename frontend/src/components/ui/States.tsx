@@ -138,7 +138,8 @@ export function PermissionDenied({
       title="You don't have access"
       compact={compact}
     >
-      Your role in this tenant cannot open {what}. Ask a tenant admin if you need access.
+      Your role in this organization cannot open {what}. Ask an organization admin if you need
+      access.
     </StateBox>
   );
 }
@@ -176,8 +177,8 @@ export function ModuleUnavailable({
 export function NotLicensed({ name, compact }: { name: string; compact?: boolean }) {
   return (
     <StateBox icon={<Lock />} title={`${name} is not licensed`} compact={compact}>
-      This tenant has no active licence for {name}. A platform operator can grant it in Modules
-      &amp; licenses.
+      This organization has no active licence for {name}. A platform operator can grant it in
+      Modules &amp; licenses.
     </StateBox>
   );
 }

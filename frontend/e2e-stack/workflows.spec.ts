@@ -51,7 +51,7 @@ const NEEDED_MODULES = [
 test.beforeAll(async ({ browser }) => {
   const operator = await signIn(browser, OPERATOR);
   await operator.goto("/admin/modules");
-  await selectContaining(operator.getByRole("combobox", { name: /^Tenant/ }), "Northwind");
+  await selectContaining(operator.getByRole("combobox", { name: /^Organization/ }), "Northwind");
   const grants = operator.getByRole("region", { name: "Licences" }).last();
   await expect(
     grants
@@ -419,7 +419,7 @@ test("5. The operator suspends and reactivates a Northwind licence and Ada sees 
 }) => {
   const operator = await signIn(browser, OPERATOR);
   await operator.goto("/admin/modules");
-  await selectContaining(operator.getByRole("combobox", { name: /^Tenant/ }), "Northwind");
+  await selectContaining(operator.getByRole("combobox", { name: /^Organization/ }), "Northwind");
   const grants = operator.getByRole("region", { name: "Licences" }).last();
   const suspend = grants.getByRole("button", { name: /^Suspend / }).first();
   const module = ((await suspend.textContent()) ?? "").replace(/^Suspend/, "").trim();

@@ -476,7 +476,7 @@ function StartRunDialog({
         ) : (
           <>
             {!canLive ? (
-              <p className="text-xs text-muted">Live runs are limited to tenant admins.</p>
+              <p className="text-xs text-muted">Live runs are limited to organization admins.</p>
             ) : null}
             <Field
               label="Outputs"

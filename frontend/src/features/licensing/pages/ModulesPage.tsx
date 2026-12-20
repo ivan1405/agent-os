@@ -58,8 +58,8 @@ export function ModulesPage() {
         title="Modules & licenses"
         description={
           operator
-            ? "Grant, suspend and revoke optional modules per tenant. Core modules are always included."
-            : "Which modules this tenant can use. Optional modules need a licence from the platform operator."
+            ? "Grant, suspend and revoke optional modules per organization. Core modules are always included."
+            : "Which modules this organization can use. Optional modules need a licence from the platform operator."
         }
       />
       {operator ? <OperatorGrants /> : <TenantModules />}
@@ -73,7 +73,11 @@ function TenantModules() {
   return (
     <>
       <Panel aria-labelledby="module-states">
-        <PanelHeader id="module-states" title="Modules" subtitle="For your role in this tenant" />
+        <PanelHeader
+          id="module-states"
+          title="Modules"
+          subtitle="For your role in this organization"
+        />
         <QueryView query={caps} moduleName="Licensing" loading={<LoadingState rows={8} />}>
           {(data) => (
             <Table label="Modules">
@@ -186,7 +190,7 @@ function OperatorGrants() {
     <>
       <div className="flex flex-wrap items-center gap-2">
         <FilterSelect
-          label="Tenant"
+          label="Organization"
           value={tenantId ?? ""}
           allLabel={null}
           defaultValue={tenantId ?? ""}
@@ -273,7 +277,7 @@ function GrantsTable({
         isEmpty={(d) => d.items.length === 0}
         empty={
           <EmptyState title="No licences" compact>
-            Only core modules are available to this tenant.
+            Only core modules are available to this organization.
           </EmptyState>
         }
       >
@@ -449,7 +453,7 @@ function GrantDialog({
       open
       onOpenChange={(open) => !open && onClose()}
       title="Grant licence"
-      description="Gives the tenant access to an optional module."
+      description="Gives the organization access to an optional module."
       footer={
         <>
           <Button onClick={onClose}>Cancel</Button>

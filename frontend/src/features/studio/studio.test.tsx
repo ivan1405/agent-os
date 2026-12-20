@@ -24,7 +24,7 @@ describe("Studio", () => {
     const { user } = renderApp(`/studio/${draft.id}`);
     await findPage(draft.name);
     await user.type(await screen.findByLabelText("Instructions"), " Always cite the PO.");
-    await user.click(screen.getByRole("button", { name: /switch tenant/i }));
+    await user.click(screen.getByRole("button", { name: /switch organization/i }));
     await user.click(await screen.findByRole("menuitem", { name: /Contoso Retail/ }));
     expect(await screen.findByText("Discard unsaved changes?")).toBeInTheDocument();
     expect(db.session?.tenantId).toBe(northwind.id);

@@ -143,7 +143,7 @@ describe("Ingestion", () => {
     expect(
       await screen.findByText(/No session folders from this machine are connected/),
     ).toHaveTextContent(
-      "No session folders from this machine are connected to this tenant, so only the built-in sample sessions are imported. make up connects ~/.claude/projects, ~/.codex/sessions and ~/.copilot/session-state when they exist, to your Local tenant unless AGENTOS_SOURCE_TENANT names another tenant.",
+      "No session folders from this machine are connected to this organization, so only the built-in sample sessions are imported. make up connects ~/.claude/projects, ~/.codex/sessions and ~/.copilot/session-state when they exist, to your Local organization unless AGENTOS_SOURCE_TENANT names another organization.",
     );
   });
 

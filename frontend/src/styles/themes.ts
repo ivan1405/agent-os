@@ -26,7 +26,7 @@ export const THEMES: readonly ThemeDefinition[] = [
   },
   {
     id: "c",
-    name: "Quiet workspace",
+    name: "Quiet organization",
     description: "Neutral light surfaces, card-first discovery, teal accent.",
     discoveryView: "cards",
   },

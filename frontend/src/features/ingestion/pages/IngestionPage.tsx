@@ -98,11 +98,12 @@ export function IngestionPage() {
       />
       {roots && !roots.some((r) => !r.fixtures) ? (
         <InlineNotice tone="warn">
-          No session folders from this machine are connected to this tenant
+          No session folders from this machine are connected to this organization
           {roots.length ? ", so only the built-in sample sessions are imported" : ""}.{" "}
           <code>make up</code> connects <code>~/.claude/projects</code>,{" "}
           <code>~/.codex/sessions</code> and <code>~/.copilot/session-state</code> when they exist,
-          to your Local tenant unless <code>AGENTOS_SOURCE_TENANT</code> names another tenant.
+          to your Local organization unless <code>AGENTOS_SOURCE_TENANT</code> names another
+          organization.
         </InlineNotice>
       ) : null}
       <QueryView
