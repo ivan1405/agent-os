@@ -2,19 +2,25 @@
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from typing import Any
+from datetime import datetime
+from typing import Any, Literal
 from uuid import UUID
 
 from agentos_messaging import EventEnvelope
 from agentos_messaging.outbox import claim
-from sqlalchemy import Text, and_, cast, func, insert, literal, or_, select, update
+from sqlalchemy import Text, and_, cast, delete, func, insert, literal, or_, select, tuple_, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Row
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from sqlalchemy.sql.elements import ColumnElement
 
 from agentos_marketplace.adapters.tables import agent_projections as agents
-from agentos_marketplace.adapters.tables import event_inbox, listings
+from agentos_marketplace.adapters.tables import (
+    event_inbox,
+    listing_comments,
+    listing_members,
+    listings,
+)
 from agentos_marketplace.application.ports import ListingFilters, Repository
 from agentos_marketplace.domain.model import (
     LAUNCHABLE,
@@ -25,6 +31,7 @@ from agentos_marketplace.domain.model import (
     ListingStatus,
     WithdrawalReason,
 )
+from agentos_marketplace.domain.social import Comment, Engagement
 
 _PROJECTION_COLUMNS = (
     "kind",
@@ -188,7 +195,23 @@ class SqlRepository(Repository):
     async def search_listings(
         self, actor: Actor, filters: ListingFilters, after: tuple[str, UUID] | None, limit: int
     ) -> list[tuple[Listing, AgentProjection]]:
-        name_key = func.lower(agents.c.name)
+        return await self._browse_listings(actor, filters, after, limit, latest=False)
+
+    async def feed_listings(
+        self, actor: Actor, filters: ListingFilters, after: tuple[datetime, UUID] | None, limit: int
+    ) -> list[tuple[Listing, AgentProjection]]:
+        return await self._browse_listings(actor, filters, after, limit, latest=True)
+
+    async def _browse_listings(
+        self,
+        actor: Actor,
+        filters: ListingFilters,
+        after: tuple[str | datetime, UUID] | None,
+        limit: int,
+        *,
+        latest: bool,
+    ) -> list[tuple[Listing, AgentProjection]]:
+        key = listings.c.published_at if latest else func.lower(agents.c.name)
         conditions: list[ColumnElement[bool]] = [
             listings.c.tenant_id == actor.tenant_id,
             listings.c.status == ListingStatus.PUBLISHED.value,
@@ -214,9 +237,8 @@ class SqlRepository(Repository):
         if filters.kind:
             conditions.append(agents.c.kind == filters.kind)
         if after is not None:
-            conditions.append(
-                or_(name_key > after[0], and_(name_key == after[0], listings.c.id > after[1]))
-            )
+            position = tuple_(key, listings.c.id)
+            conditions.append(position < after if latest else position > after)
         query = (
             select(*_listing_columns(), *_agent_columns())
             .select_from(
@@ -229,11 +251,82 @@ class SqlRepository(Repository):
                 )
             )
             .where(*conditions)
-            .order_by(name_key, listings.c.id)
-            .limit(limit)
+            .order_by(*((key.desc(), listings.c.id.desc()) if latest else (key, listings.c.id)))
         )
-        rows = await self._conn.execute(query)
+        rows = await self._conn.execute(query.limit(limit))
         return [(_listing(row, "l_"), _projection(row, "a_")) for row in rows]
+
+    async def engagement(self, actor: Actor, listing_ids: list[UUID]) -> dict[UUID, Engagement]:
+        members = listing_members.c
+        comments = listing_comments.c
+        subject = (members.tenant_id == listings.c.tenant_id, members.listing_id == listings.c.id)
+        likes = (*subject, members.kind == "like")
+        counts = select(
+            listings.c.id,
+            select(func.count()).where(*likes).scalar_subquery(),
+            select(func.count())
+            .where(comments.tenant_id == listings.c.tenant_id, comments.listing_id == listings.c.id)
+            .scalar_subquery(),
+            select(func.count()).where(*subject, members.kind == "adoption").scalar_subquery(),
+            select(members.user_id).where(*likes, members.user_id == actor.user_id).exists(),
+        ).where(listings.c.tenant_id == actor.tenant_id, listings.c.id.in_(listing_ids))
+        rows = await self._conn.execute(counts)
+        return {
+            listing_id: Engagement(likes_count, comments_count, adopters, liked)
+            for listing_id, likes_count, comments_count, adopters, liked in rows
+        }
+
+    async def set_engagement(
+        self, actor: Actor, listing_id: UUID, kind: Literal["like", "adoption"], enabled: bool
+    ) -> None:
+        members = listing_members.c
+        if enabled:
+            statement = (
+                pg_insert(listing_members)
+                .values(
+                    tenant_id=actor.tenant_id,
+                    listing_id=listing_id,
+                    kind=kind,
+                    user_id=actor.user_id,
+                )
+                .on_conflict_do_nothing()
+            )
+            await self._conn.execute(statement)
+        else:
+            await self._conn.execute(
+                delete(listing_members).where(
+                    members.tenant_id == actor.tenant_id,
+                    members.listing_id == listing_id,
+                    members.kind == kind,
+                    members.user_id == actor.user_id,
+                )
+            )
+
+    async def list_comments(
+        self, tenant_id: UUID, listing_id: UUID, after: tuple[datetime, UUID] | None, limit: int
+    ) -> list[Comment]:
+        c = listing_comments.c
+        query = select(c.id, c.author_id, c.body, c.created_at).where(
+            c.tenant_id == tenant_id, c.listing_id == listing_id
+        )
+        if after is not None:
+            query = query.where(tuple_(c.created_at, c.id) < after)
+        rows = await self._conn.execute(
+            query.order_by(c.created_at.desc(), c.id.desc()).limit(limit)
+        )
+        return [Comment(row.id, row.author_id, row.body, row.created_at) for row in rows]
+
+    async def insert_comment(self, tenant_id: UUID, listing_id: UUID, comment: Comment) -> None:
+        await self._conn.execute(
+            insert(listing_comments).values(
+                tenant_id=tenant_id,
+                listing_id=listing_id,
+                id=comment.id,
+                author_id=comment.author_id,
+                body=comment.body,
+                created_at=comment.created_at,
+            )
+        )
 
     async def get_listing(
         self, tenant_id: UUID, listing_id: UUID, *, lock: bool = False
