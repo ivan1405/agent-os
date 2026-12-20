@@ -1,5 +1,6 @@
 import { Link } from "react-router";
 import { CostValue } from "@/components/domain/Cost";
+import { ProviderIcon } from "@/components/domain/ProviderIcon";
 import { SimulatedTag } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Panel, PanelHeader } from "@/components/ui/Panel";
@@ -17,6 +18,7 @@ import {
 import { errorMessage } from "@/lib/api/errors";
 import { useCan, useModuleState } from "@/lib/capabilities/CapabilitiesProvider";
 import { formatCount, formatRelative } from "@/lib/format";
+import { providerForTool } from "@/lib/providers";
 
 /** Coding agents seen in imported sessions that nobody registered yet, like agentsview lists them. */
 export function DiscoveredTools() {
@@ -36,10 +38,10 @@ export function DiscoveredTools() {
     <Panel aria-labelledby="discovered-agents">
       <PanelHeader
         id="discovered-agents"
-        title="Discovered on this machine"
+        title="Discovered agents"
         subtitle="Coding agents found in imported sessions. Register one to own it and attribute its sessions and cost to it."
       />
-      <Table label="Discovered agents">
+      <Table label="Discovered coding agents">
         <thead>
           <tr>
             <TH>Agent</TH>
@@ -91,6 +93,7 @@ function DiscoveredRow({
     <TR>
       <TD>
         <span className="flex items-center gap-2">
+          <ProviderIcon provider={providerForTool(tool.kind)} className="shrink-0" />
           <span className="font-semibold text-fg">{label}</span>
           {sample ? <SimulatedTag>Sample data</SimulatedTag> : null}
         </span>

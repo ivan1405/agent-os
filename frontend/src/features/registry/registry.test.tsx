@@ -186,19 +186,24 @@ describe("Registry", () => {
     signInAs("ada@northwind.example");
     renderApp("/registry");
     await findPage("Registry");
-    const table = await screen.findByRole("region", { name: "Discovered agents" });
+    expect(await screen.findByRole("heading", { name: "Discovered agents" })).toBeInTheDocument();
+    const table = await screen.findByRole("region", { name: "Discovered coding agents" });
     const rows = within(table).getAllByRole("row").slice(1);
-    expect(rows.map((row) => within(row).getAllByRole("cell")[0]!.textContent)).toEqual([
-      "Claude Codeclaude-sonnet-4-5",
-      "Copilot CLISample dataNo model reported",
-    ]);
+    expect(rows).toHaveLength(2);
     const claude = within(rows[0]!).getAllByRole("cell");
+    expect(within(claude[0]!).getByRole("img", { name: "Anthropic" })).toBeInTheDocument();
+    expect(within(claude[0]!).getByText("Claude Code")).toBeInTheDocument();
+    expect(within(claude[0]!).getByText("claude-sonnet-4-5")).toBeInTheDocument();
     expect([claude[1]!.textContent, claude[3]!.textContent, claude[4]!.textContent]).toEqual([
       "3",
       "1,750",
       "$1.25",
     ]);
     const copilot = within(rows[1]!).getAllByRole("cell");
+    expect(within(copilot[0]!).getByRole("img", { name: "Microsoft" })).toBeInTheDocument();
+    expect(within(copilot[0]!).getByText("Copilot CLI")).toBeInTheDocument();
+    expect(within(copilot[0]!).getByText("Sample data")).toBeInTheDocument();
+    expect(within(copilot[0]!).getByText("No model reported")).toBeInTheDocument();
     expect([copilot[1]!.textContent, copilot[3]!.textContent, copilot[4]!.textContent]).toEqual([
       "2",
       "Not reported",
@@ -210,6 +215,9 @@ describe("Registry", () => {
     signInAs("ada@northwind.example");
     const { user } = renderApp("/registry");
     await findPage("Registry");
+    await user.click(screen.getByRole("tab", { name: "Native" }));
+    expect(screen.queryByRole("heading", { name: "Discovered agents" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("tab", { name: "My agents" }));
     const discovered = await screen.findByRole("region", { name: "Discovered agents" });
     await user.click(within(discovered).getByRole("button", { name: "Register Claude Code" }));
     expect(await screen.findByText(/Claude Code registered with you as owner/)).toBeInTheDocument();
@@ -227,5 +235,9 @@ describe("Registry", () => {
       expect(owner).toContain("Ada Lovelace");
       expect(cost).toMatch(/^\$[0-9,.]+$/);
     });
+    const registered = within(screen.getByRole("region", { name: "Agents" })).getByRole("row", {
+      name: /Claude Code/,
+    });
+    expect(within(registered).getByRole("img", { name: "Anthropic" })).toBeInTheDocument();
   });
 });

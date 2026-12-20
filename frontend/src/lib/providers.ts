@@ -1,5 +1,4 @@
-import type { UsageSource } from "@/features/finops/api";
-import type { SourceKind, ToolKind } from "@/features/ingestion/api";
+import type { ToolKind } from "@/features/ingestion/api";
 
 export type ProviderKey = "anthropic" | "openai" | "microsoft" | "google" | "generic";
 
@@ -21,7 +20,7 @@ export function providerForTool(tool: ToolKind): ProviderKey {
   return TOOL_PROVIDERS[tool];
 }
 
-export function providerForSource(source: UsageSource | SourceKind): ProviderKey {
+export function providerForSource(source: string): ProviderKey {
   switch (source) {
     case "claude_code":
     case "codex":

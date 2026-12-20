@@ -3,6 +3,7 @@ import { useMemo } from "react";
 import { Link } from "react-router";
 import { PageFrame } from "@/app/shell/PageFrame";
 import { CostValue, PricingBadge } from "@/components/domain/Cost";
+import { ProviderIcon } from "@/components/domain/ProviderIcon";
 import { SimulatedTag, StatusPill } from "@/components/ui/Badge";
 import { StackedBarChart, type ChartBucket } from "@/components/ui/BarChart";
 import { Button, IconButton } from "@/components/ui/Button";
@@ -33,6 +34,7 @@ import {
   timeZoneLabel,
 } from "@/lib/format";
 import { useCursor, useSearchState } from "@/lib/hooks/useSearchState";
+import { providerForModel, providerForRegistry, providerForSource } from "@/lib/providers";
 import { isBusy, useSources, useStartImport } from "@/features/ingestion/api";
 import { useAgentNames } from "@/features/registry/api";
 import {
@@ -157,6 +159,7 @@ export function UsagePage() {
         <FilterSelect
           label="Source"
           value={s.source}
+          icon={<ProviderIcon provider={providerForSource(s.source)} decorative />}
           onChange={(source) => set({ source })}
           options={SERIES.map((x) => ({ value: x.key, label: x.label }))}
         />
@@ -452,6 +455,14 @@ function BreakdownTable({
       <tbody>
         {items.map((row) => {
           const label = groupLabel(group, row.key, names);
+          const provider =
+            group === "source"
+              ? providerForSource(row.key)
+              : group === "provider"
+                ? providerForRegistry(row.key)
+                : group === "model"
+                  ? providerForModel(row.key)
+                  : null;
           const status = groupPricing(row);
           const cost = primaryCost(row.costs);
           return (
@@ -463,10 +474,13 @@ function BreakdownTable({
                 {row.key ? (
                   <button
                     type="button"
-                    className="text-left font-medium text-fg hover:underline"
+                    className="inline-flex items-center gap-1.5 text-left font-medium text-fg hover:underline"
                     onClick={() => onSelect(row.key)}
                     aria-pressed={selected === row.key}
                   >
+                    {provider ? (
+                      <ProviderIcon provider={provider} className="shrink-0" decorative />
+                    ) : null}
                     {group === "model" ? (
                       <span className="code text-[12.5px]">{label}</span>
                     ) : (

@@ -108,6 +108,7 @@ export function FilterSelect({
   value,
   options,
   onChange,
+  icon,
   allLabel = "All",
   defaultValue = "",
 }: {
@@ -115,6 +116,7 @@ export function FilterSelect({
   value: string;
   options: FilterOption[];
   onChange: (value: string) => void;
+  icon?: ReactNode;
   /** Label of the empty "no filter" option; null when a value is always required. */
   allLabel?: string | null;
   /** The unfiltered value; the control is highlighted when the value differs from it. */
@@ -129,6 +131,7 @@ export function FilterSelect({
         active ? "border-accent bg-accent-soft text-fg" : "border-line bg-surface",
       )}
     >
+      {icon}
       <label htmlFor={id}>{label}:</label>
       <select
         id={id}

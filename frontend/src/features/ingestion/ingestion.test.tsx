@@ -111,6 +111,8 @@ describe("Ingestion", () => {
     const table = await screen.findByRole("region", { name: "Imported sessions" });
     await within(table).findByText("$0.42");
     const rows = within(table).getAllByRole("row").slice(1);
+    const tool = within(rows[0]!).getByRole("cell", { name: /Claude Code/ });
+    expect(within(tool).getByRole("img", { name: "Anthropic" })).toBeInTheDocument();
     expect(
       rows.map((row) =>
         within(row)
