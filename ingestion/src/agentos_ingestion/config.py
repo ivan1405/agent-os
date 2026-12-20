@@ -5,6 +5,7 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal, cast
+from urllib.parse import urlsplit
 from uuid import UUID, uuid5
 
 from agentos_ingestion.domain.records import ToolKind
@@ -46,6 +47,17 @@ class Limits:
 
 
 @dataclass(frozen=True, slots=True)
+class OAuthClient:
+    """A provider OAuth app registered by the platform administrator."""
+
+    client_id: str
+    client_secret: str = field(repr=False)
+
+
+LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+
+
+@dataclass(frozen=True, slots=True)
 class Settings:
     env: Literal["development", "production"] = "development"
     database_host: str = "postgres"
@@ -63,6 +75,8 @@ class Settings:
     limits: Limits = field(default_factory=Limits)
     poll_seconds: float = 5.0
     source_poll_seconds: int = 60
+    public_url: str = "http://localhost:8080"
+    oauth_clients: dict[str, OAuthClient] = field(default_factory=dict)
 
     def database_url(self, password: str) -> str:
         from sqlalchemy.engine import URL
@@ -182,6 +196,47 @@ def tool_roots(env: dict[str, str]) -> tuple[RootConfig, ...]:
     return tuple(roots)
 
 
+def parse_public_url(raw: str) -> str:
+    """The browser origin of Agent OS, used to build OAuth redirect URIs (HTTPS or loopback)."""
+    value = raw.strip().rstrip("/")
+    parts = urlsplit(value)
+    host = (parts.hostname or "").lower()
+    secure = parts.scheme == "https" or (parts.scheme == "http" and host in LOOPBACK_HOSTS)
+    if not secure or not parts.hostname or parts.path or parts.query or parts.fragment:
+        raise ConfigError(
+            "AGENTOS_PUBLIC_URL must be an https:// origin (http:// only for localhost)"
+        )
+    if parts.username or parts.password:
+        raise ConfigError("AGENTOS_PUBLIC_URL must not contain credentials")
+    return value
+
+
+# Provider OAuth apps: kind -> environment prefix. Secrets come from the variable or a file.
+OAUTH_PROVIDERS: tuple[tuple[str, str], ...] = (
+    ("copilot_studio", "AGENTOS_INGESTION_MICROSOFT"),
+    ("github_copilot", "AGENTOS_INGESTION_GITHUB"),
+)
+
+
+def oauth_clients(env: dict[str, str]) -> dict[str, OAuthClient]:
+    clients: dict[str, OAuthClient] = {}
+    for kind, prefix in OAUTH_PROVIDERS:
+        client_id = env.get(f"{prefix}_CLIENT_ID", "").strip()
+        secret = env.get(f"{prefix}_CLIENT_SECRET", "").strip()
+        secret_file = env.get(f"{prefix}_CLIENT_SECRET_FILE", "").strip()
+        if secret_file and not secret:
+            try:
+                secret = Path(secret_file).read_text(encoding="utf-8").strip()
+            except OSError as exc:
+                raise ConfigError(f"{prefix}_CLIENT_SECRET_FILE is not readable") from exc
+        if not client_id and not secret:
+            continue
+        if not client_id or not secret:
+            raise ConfigError(f"{prefix}_CLIENT_ID and a client secret must be set together")
+        clients[kind] = OAuthClient(client_id, secret)
+    return clients
+
+
 def _int(env: dict[str, str], key: str, default: int) -> int:
     value = env.get(key)
     return default if value in (None, "") else int(value)
@@ -239,4 +294,6 @@ def load_settings(environ: dict[str, str] | None = None) -> Settings:
         limits=limits,
         poll_seconds=float(env.get("AGENTOS_INGESTION_POLL_SECONDS", "5")),
         source_poll_seconds=_int(env, "AGENTOS_INGESTION_SOURCE_POLL_SECONDS", 60),
+        public_url=parse_public_url(env.get("AGENTOS_PUBLIC_URL") or "http://localhost:8080"),
+        oauth_clients=oauth_clients(env),
     )

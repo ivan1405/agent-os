@@ -13,7 +13,8 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from agentos_ingestion.adapters.connection_secrets import ConnectionSecrets
-from agentos_ingestion.config import Limits, RootConfig, load_settings
+from agentos_ingestion.config import Limits, OAuthClient, RootConfig, load_settings
+from agentos_ingestion.connectors.oauth import OAuthProviders
 from agentos_ingestion.connectors.remote import connectors
 from agentos_ingestion.domain.cursor import CursorCodec, derive_key
 from agentos_ingestion.main import Services, create_app
@@ -129,8 +130,11 @@ async def test_served_schema_declares_the_same_request_bodies_as_the_contract(ap
         "PATCH /api/v1/ingestion/sources/{source_id}",
         "POST /api/v1/ingestion/batches",
         "POST /api/v1/ingestion/connections",
+        "POST /api/v1/ingestion/connections/sign-in",
+        "POST /api/v1/ingestion/connections/sign-in/complete",
         "POST /api/v1/ingestion/sources",
         "POST /api/v1/ingestion/sources/{source_id}/imports",
+        "PUT /api/v1/ingestion/connections/{connection_id}/scope",
         "PUT /api/v1/ingestion/projects/{project_key}/mapping",
     ]
     assert (with_body(contract), with_body(live)) == (expected, expected)
@@ -890,3 +894,185 @@ async def test_project_detail_session_filter_and_partial_mapping_preserves_alias
         AGENT,
         None,
     )
+
+
+ENTRA_TENANT = "7f3a2c1b-0000-4000-8000-000000000001"
+
+
+def _id_token(claims: dict[str, str]) -> str:
+    import base64
+
+    payload = base64.urlsafe_b64encode(json.dumps(claims).encode()).rstrip(b"=").decode()
+    return f"e30.{payload}.sig"
+
+
+async def test_microsoft_sign_in_picks_an_environment_and_syncs_with_refreshed_tokens(
+    engine: AsyncEngine,
+) -> None:
+    from urllib.parse import parse_qs, urlsplit
+
+    provider_calls: list[str] = []
+
+    def provider(request: httpx.Request) -> httpx.Response:
+        provider_calls.append(f"{request.method} {request.url.host}{request.url.path}")
+        if request.method == "POST":
+            form = {k: v[0] for k, v in parse_qs(request.content.decode()).items()}
+            if form["grant_type"] == "authorization_code":
+                if form["code"] != "good-code":
+                    return httpx.Response(400, json={"error": "invalid_grant"})
+                return httpx.Response(
+                    200,
+                    json={
+                        "access_token": "disco-token",
+                        "refresh_token": "refresh-1",
+                        "id_token": _id_token(
+                            {"tid": ENTRA_TENANT, "preferred_username": "ada@contoso.com"}
+                        ),
+                    },
+                )
+            assert form["refresh_token"] in ("refresh-1", "refresh-2")
+            resource = form["scope"].split("/user_impersonation")[0]
+            return httpx.Response(
+                200, json={"access_token": f"token-for:{resource}", "refresh_token": "refresh-2"}
+            )
+        if request.url.host == "globaldisco.crm.dynamics.com":
+            assert request.headers["Authorization"] == (
+                "Bearer token-for:https://globaldisco.crm.dynamics.com"
+            )
+            return httpx.Response(
+                200,
+                json={
+                    "value": [
+                        {"Url": "https://contoso.crm4.dynamics.com", "FriendlyName": "Contoso"}
+                    ]
+                },
+            )
+        assert request.headers["Authorization"] == (
+            "Bearer token-for:https://contoso.crm4.dynamics.com"
+        )
+        return httpx.Response(200, json={"value": [{"botid": "bot-1", "name": "Support"}]})
+
+    platform = Platform()
+    http = platform.http()
+    provider_http = httpx.AsyncClient(transport=httpx.MockTransport(provider))
+    providers = OAuthProviders(
+        provider_http,
+        "https://agents.example.com",
+        {"copilot_studio": OAuthClient("ms-client", "ms-secret")},
+    )
+    services = Services(
+        engine=engine,
+        auth=platform.auth(http),
+        cursors=CursorCodec(derive_key("s" * 32, "ingestion-cursor-v1")),
+        roots={},
+        credentials=CONNECTION_SECRETS,
+        providers=providers,
+    )
+    app = create_app(load_settings({}), services)
+    builder = platform.user(GRACE, NORTHWIND, "builder")
+    other_user = platform.user(ADA, NORTHWIND, "admin")
+    other_tenant = platform.user(MAYA, CONTOSO, "admin")
+    base = "/api/v1/ingestion/connections"
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://ingestion"
+    ) as client:
+        kinds = await client.get("/api/v1/ingestion/connection-providers", headers=builder)
+        assert kinds.json()["items"] == [
+            {"kind": "github_copilot", "sign_in": "needs_setup"},
+            {"kind": "openai", "sign_in": "unsupported"},
+            {"kind": "anthropic", "sign_in": "unsupported"},
+            {"kind": "copilot_studio", "sign_in": "available"},
+        ]
+        refused = await client.post(
+            f"{base}/sign-in", json={"kind": "github_copilot"}, headers=builder
+        )
+        assert refused.status_code == 409
+        assert "administrator setup" in refused.json()["error"]["message"]
+
+        started = await client.post(
+            f"{base}/sign-in", json={"kind": "copilot_studio"}, headers=builder
+        )
+        assert started.status_code == 200, started.text
+        url = urlsplit(started.json()["authorization_url"])
+        query = {k: v[0] for k, v in parse_qs(url.query).items()}
+        assert query["redirect_uri"] == "https://agents.example.com/ingestion/connections/callback"
+        state = query["state"]
+
+        complete = f"{base}/sign-in/complete"
+        for headers in (other_user, other_tenant):
+            stolen = await client.post(
+                complete, json={"state": state, "code": "good-code"}, headers=headers
+            )
+            assert stolen.status_code == 400
+        rejected = await client.post(
+            complete, json={"state": state, "code": "bad-code"}, headers=builder
+        )
+        assert rejected.status_code == 400
+        created = await client.post(
+            complete, json={"state": state, "code": "good-code"}, headers=builder
+        )
+        assert created.status_code == 201, created.text
+        assert "refresh-1" not in created.text and "disco-token" not in created.text
+        connection = created.json()
+        assert {k: connection[k] for k in ("name", "sign_in", "account", "needs_scope")} == {
+            "name": "Copilot Studio (ada@contoso.com)",
+            "sign_in": True,
+            "account": "ada@contoso.com",
+            "needs_scope": True,
+        }
+        scopes_url = f"{base}/{connection['id']}/scopes"
+        assert (await client.get(scopes_url, headers=other_tenant)).status_code == 404
+        scopes = await client.get(scopes_url, headers=builder)
+        assert scopes.json() == {
+            "items": [
+                {
+                    "value": "https://contoso.crm4.dynamics.com",
+                    "label": "Contoso",
+                    "description": "https://contoso.crm4.dynamics.com",
+                }
+            ]
+        }
+        scope_url = f"{base}/{connection['id']}/scope"
+        wrong = await client.put(
+            scope_url, json={"value": "https://other.crm.dynamics.com"}, headers=builder
+        )
+        assert wrong.status_code == 422
+        chosen = await client.put(
+            scope_url, json={"value": "https://contoso.crm4.dynamics.com"}, headers=builder
+        )
+        assert chosen.status_code == 200, chosen.text
+        assert (chosen.json()["name"], chosen.json()["needs_scope"]) == (
+            "Copilot Studio (Contoso)",
+            False,
+        )
+        again = await client.put(
+            scope_url, json={"value": "https://contoso.crm4.dynamics.com"}, headers=builder
+        )
+        assert again.status_code == 409
+
+        async with engine.connect() as conn:
+            sealed = await conn.scalar(text("SELECT credential FROM remote_connections"))
+        assert b"refresh" not in sealed
+
+        async with platform.http() as auth_http:
+            entitlements = platform.auth(auth_http).entitlements
+            assert entitlements is not None
+            poller = RemotePoller(
+                engine, CONNECTION_SECRETS, connectors(provider_http), entitlements, providers
+            )
+            assert await poller.run_once() == UUID(connection["id"])
+        synced = (await client.get(base, headers=builder)).json()["items"][0]
+        assert (synced["failure"], [a["external_id"] for a in synced["agents"]]) == (
+            None,
+            ["bot-1"],
+        )
+        async with engine.connect() as conn:
+            stored = await conn.scalar(text("SELECT credential FROM remote_connections"))
+        opened = json.loads(CONNECTION_SECRETS.open(NORTHWIND, UUID(connection["id"]), stored))
+        assert opened == {"refresh_token": "refresh-2", "tenant": ENTRA_TENANT}
+    assert provider_calls[-2:] == [
+        f"POST login.microsoftonline.com/{ENTRA_TENANT}/oauth2/v2.0/token",
+        "GET contoso.crm4.dynamics.com/api/data/v9.2/bots",
+    ]
+    await provider_http.aclose()
+    await http.aclose()

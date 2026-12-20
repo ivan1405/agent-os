@@ -31,6 +31,7 @@ async def run_worker(settings: Settings) -> None:
     from agentos_ingestion.adapters.connection_secrets import ConnectionSecrets
     from agentos_ingestion.adapters.tables import event_outbox
     from agentos_ingestion.application.importer import Importer
+    from agentos_ingestion.connectors.oauth import OAuthProviders
     from agentos_ingestion.connectors.remote import connectors
     from agentos_ingestion.main import build_auth
     from agentos_ingestion.workers.remote import RemotePoller
@@ -64,7 +65,11 @@ async def run_worker(settings: Settings) -> None:
         source_poll_seconds=settings.source_poll_seconds,
     )
     remote = RemotePoller(
-        engine, ConnectionSecrets(service_secret), connectors(remote_http), auth.entitlements
+        engine,
+        ConnectionSecrets(service_secret),
+        connectors(remote_http),
+        auth.entitlements,
+        OAuthProviders(remote_http, settings.public_url, settings.oauth_clients),
     )
     relay = OutboxRelay(engine, event_outbox, broker)
     stop = asyncio.Event()

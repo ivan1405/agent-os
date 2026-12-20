@@ -123,6 +123,145 @@ paths:
         "403": {$ref: "#/components/responses/Error"}
         "404": {$ref: "#/components/responses/Error"}
         "503": {$ref: "#/components/responses/Error"}
+  /api/v1/ingestion/connection-providers:
+    get:
+      tags: [sources]
+      operationId: listConnectionProviders
+      summary: How each cloud provider can be connected on this platform
+      description: |
+        `available` means the administrator registered a provider OAuth app and
+        users can sign in; `needs_setup` means sign-in is supported but not yet
+        configured; `unsupported` means the provider only accepts an API key.
+        Action `ingestion.connections.manage`.
+      responses:
+        "200":
+          description: One entry per provider kind.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items]
+                properties:
+                  items: {type: array, items: {$ref: "#/components/schemas/ConnectionProvider"}}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+  /api/v1/ingestion/connections/sign-in:
+    post:
+      tags: [sources]
+      operationId: startConnectionSignIn
+      summary: Start a provider sign-in (OAuth 2.0 authorization code with PKCE)
+      description: |
+        Returns the provider authorization URL to open in the browser. The
+        `state` parameter is encrypted, expires after ten minutes and is bound
+        to the caller's tenant and user; it carries the PKCE verifier. The
+        provider redirects to `<AGENTOS_PUBLIC_URL>/ingestion/connections/callback`.
+        Action `ingestion.connections.manage`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/SignInStart"}
+      responses:
+        "200":
+          description: Authorization URL.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [authorization_url]
+                properties:
+                  authorization_url: {type: string, format: uri}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+        "422": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+  /api/v1/ingestion/connections/sign-in/complete:
+    post:
+      tags: [sources]
+      operationId: completeConnectionSignIn
+      summary: Finish a provider sign-in and store the encrypted grant
+      description: |
+        Exchanges the authorization code with the PKCE verifier and creates a
+        connection named after the signed-in account. The connection needs a
+        scope (environment or organization) before it syncs. Tokens are never
+        returned. Action `ingestion.connections.manage`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/SignInComplete"}
+      responses:
+        "201":
+          description: Connection created, waiting for a scope.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Connection"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+        "422": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+  /api/v1/ingestion/connections/{connection_id}/scopes:
+    get:
+      tags: [sources]
+      operationId: listConnectionScopes
+      summary: What a signed-in account can sync
+      description: |
+        Copilot Studio: Dataverse environments from the Global Discovery
+        Service. GitHub: the personal account and organizations. Only for
+        signed-in connections waiting for a scope. Action `ingestion.connections.manage`.
+      parameters:
+        - {$ref: "#/components/parameters/ConnectionId"}
+      responses:
+        "200":
+          description: Options, sorted by label.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items]
+                properties:
+                  items: {type: array, items: {$ref: "#/components/schemas/ConnectionScope"}}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+  /api/v1/ingestion/connections/{connection_id}/scope:
+    put:
+      tags: [sources]
+      operationId: selectConnectionScope
+      summary: Choose the environment or organization to sync
+      description: |
+        `value` must be one of the listed scopes. GitHub accepts an optional
+        `repository` to sync a single repository of that owner. Renames the
+        connection after the scope and schedules the first sync. Action
+        `ingestion.connections.manage`.
+      parameters:
+        - {$ref: "#/components/parameters/ConnectionId"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ScopeSelect"}
+      responses:
+        "200":
+          description: Connection ready for its first sync.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Connection"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+        "422": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
   /api/v1/ingestion/roots:
     get:
       tags: [sources]
@@ -618,6 +757,11 @@ components:
     bearer: {type: http, scheme: bearer, bearerFormat: JWT}
     cookie: {type: apiKey, in: cookie, name: agentos_at}
   parameters:
+    ConnectionId:
+      name: connection_id
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
     Cursor:
       name: cursor
       in: query
@@ -683,7 +827,7 @@ components:
     Connection:
       type: object
       additionalProperties: false
-      required: [id, kind, name, organization, created_at, last_sync_at, failure, agents]
+      required: [id, kind, name, organization, created_at, last_sync_at, failure, agents, sign_in, account, needs_scope]
       properties:
         id: {type: string, format: uuid}
         kind: {$ref: "#/components/schemas/RemoteKind"}
@@ -691,8 +835,46 @@ components:
         organization: {type: [string, "null"]}
         created_at: {type: string, format: date-time}
         last_sync_at: {type: [string, "null"], format: date-time}
-        failure: {type: [string, "null"], enum: [invalid_credentials, not_licensed, provider_unavailable, invalid_report, null]}
+        failure: {type: [string, "null"], enum: [invalid_credentials, not_licensed, provider_unavailable, invalid_report, sign_in_unavailable, null]}
         agents: {type: array, items: {$ref: "#/components/schemas/CloudAgent"}}
+        sign_in: {type: boolean, description: Created by provider sign-in rather than a pasted credential.}
+        account: {type: [string, "null"], description: Signed-in account display name.}
+        needs_scope: {type: boolean, description: Signed in but no environment or organization chosen yet; not synced.}
+    ConnectionProvider:
+      type: object
+      additionalProperties: false
+      required: [kind, sign_in]
+      properties:
+        kind: {$ref: "#/components/schemas/RemoteKind"}
+        sign_in: {type: string, enum: [available, needs_setup, unsupported]}
+    ConnectionScope:
+      type: object
+      additionalProperties: false
+      required: [value, label, description]
+      properties:
+        value: {type: string, maxLength: 200}
+        label: {type: string, maxLength: 120}
+        description: {type: [string, "null"], maxLength: 200}
+    SignInStart:
+      type: object
+      additionalProperties: false
+      required: [kind]
+      properties:
+        kind: {type: string, enum: [copilot_studio, github_copilot]}
+    SignInComplete:
+      type: object
+      additionalProperties: false
+      required: [state, code]
+      properties:
+        state: {type: string, minLength: 16, maxLength: 2048}
+        code: {type: string, format: password, writeOnly: true, minLength: 1, maxLength: 4096}
+    ScopeSelect:
+      type: object
+      additionalProperties: false
+      required: [value]
+      properties:
+        value: {type: string, minLength: 1, maxLength: 200}
+        repository: {type: [string, "null"], minLength: 1, maxLength: 100}
     ConnectionPage:
       allOf:
         - {$ref: "../../common/v1/components.yaml#/components/schemas/Page"}

@@ -26,6 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 from agentos_ingestion.adapters.connection_secrets import ConnectionSecrets
 from agentos_ingestion.api.routes import RouteContext, build_router
 from agentos_ingestion.config import MODULE_ID, RootConfig, Settings, load_settings
+from agentos_ingestion.connectors.oauth import OAuthProviders
 from agentos_ingestion.domain.cursor import CursorCodec, derive_key
 
 
@@ -37,6 +38,7 @@ class Services:
     roots: Mapping[str, RootConfig]
     owned: list[httpx.AsyncClient] = field(default_factory=list)
     credentials: ConnectionSecrets | None = None
+    providers: OAuthProviders | None = None
 
 
 def build_auth(settings: Settings, service_secret: str, http: httpx.AsyncClient) -> Auth:
@@ -58,13 +60,15 @@ def build_services(settings: Settings) -> Services:
         hide_parameters=True,
     )
     http = httpx.AsyncClient()
+    provider_http = httpx.AsyncClient(trust_env=False, timeout=20)
     return Services(
         engine=engine,
         auth=build_auth(settings, service_secret, http),
         cursors=CursorCodec(derive_key(service_secret, "ingestion-cursor-v1")),
         roots={root.name: root for root in settings.roots},
-        owned=[http],
+        owned=[http, provider_http],
         credentials=ConnectionSecrets(service_secret),
+        providers=OAuthProviders(provider_http, settings.public_url, settings.oauth_clients),
     )
 
 
@@ -92,7 +96,12 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
     app.include_router(
         build_router(
             RouteContext(
-                engine, services.auth, services.cursors, services.roots, services.credentials
+                engine,
+                services.auth,
+                services.cursors,
+                services.roots,
+                services.credentials,
+                services.providers,
             )
         )
     )

@@ -19,6 +19,23 @@ class ConnectionCreate(BaseModel):
     token: Annotated[SecretStr, Field(min_length=1, max_length=4096)]
 
 
+class SignInStart(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    kind: Literal["copilot_studio", "github_copilot"]
+
+
+class SignInComplete(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    state: Annotated[str, Field(min_length=16, max_length=2048)]
+    code: Annotated[SecretStr, Field(min_length=1, max_length=4096)]
+
+
+class ScopeSelect(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    value: Annotated[str, Field(min_length=1, max_length=200)]
+    repository: Annotated[str, Field(min_length=1, max_length=100)] | None = None
+
+
 class SourceCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: Annotated[str, Field(min_length=1, max_length=80)]

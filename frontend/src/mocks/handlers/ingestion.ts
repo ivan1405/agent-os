@@ -131,6 +131,18 @@ export const ingestionHandlers = [
     if (ctx instanceof Response) return ctx;
     return HttpResponse.json({ items: [], next_cursor: null });
   }),
+  http.get(`${API}/ingestion/connection-providers`, async () => {
+    const ctx = await guard("ingestion.connections.manage");
+    if (ctx instanceof Response) return ctx;
+    return HttpResponse.json({
+      items: [
+        { kind: "github_copilot", sign_in: "needs_setup" },
+        { kind: "openai", sign_in: "unsupported" },
+        { kind: "anthropic", sign_in: "unsupported" },
+        { kind: "copilot_studio", sign_in: "needs_setup" },
+      ],
+    });
+  }),
   http.get(`${API}/ingestion/roots`, async () => {
     const ctx = await guard("ingestion.sources.read");
     if (ctx instanceof Response) return ctx;
