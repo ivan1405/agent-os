@@ -4,6 +4,7 @@ import { PageFrame } from "@/app/shell/PageFrame";
 import { AgentStatusPill, SourceLabel, VersionText } from "@/components/domain/Agent";
 import { CapabilityBoundary } from "@/components/domain/CapabilityBoundary";
 import { CostValue } from "@/components/domain/Cost";
+import { ProviderIcon } from "@/components/domain/ProviderIcon";
 import { Person } from "@/components/ui/Avatar";
 import { Chip, SimulatedTag, StatusPill } from "@/components/ui/Badge";
 import { ButtonLink } from "@/components/ui/Button";
@@ -32,6 +33,7 @@ import {
 import { useDraftForAgent } from "@/features/studio/api";
 import { useCan, useModuleState } from "@/lib/capabilities/CapabilitiesProvider";
 import { formatCount, formatDate, formatDuration, formatRelative } from "@/lib/format";
+import { providerForRegistry } from "@/lib/providers";
 import { VISIBILITY_LABEL, useAgent, useAgentCosts, useAgentVersions, type Agent } from "../api";
 
 const ORIGIN: Record<Agent["provenance"]["source"], string> = {
@@ -66,7 +68,12 @@ function AgentDetailView({ agent }: { agent: Agent }) {
     <>
       <PageHeader
         title={agent.name}
-        meta={<AgentStatusPill lifecycle={agent.lifecycle} />}
+        meta={
+          <>
+            {agent.kind === "native" ? <ProviderIcon provider="parser" /> : null}
+            <AgentStatusPill lifecycle={agent.lifecycle} />
+          </>
+        }
         description={agent.description}
         actions={
           draft.data ? (
@@ -145,7 +152,23 @@ function AgentDetailView({ agent }: { agent: Agent }) {
                   value:
                     agent.execution.mode === "hosted" ? "Hosted by Agent OS" : "Outside Agent OS",
                 },
-                ...(agent.provider ? [{ label: "Provider", value: agent.provider }] : []),
+                ...(agent.provider
+                  ? [
+                      {
+                        label: "Provider",
+                        value: (
+                          <span className="inline-flex items-center gap-1.5">
+                            <ProviderIcon
+                              provider={providerForRegistry(agent.provider)}
+                              className="shrink-0"
+                              decorative
+                            />
+                            {agent.provider}
+                          </span>
+                        ),
+                      },
+                    ]
+                  : []),
                 ...(agent.endpoint_url
                   ? [
                       {

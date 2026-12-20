@@ -4,8 +4,10 @@ import { Link } from "react-router";
 import { PageFrame } from "@/app/shell/PageFrame";
 import { AgentStatusPill, SourceLabel, VersionText } from "@/components/domain/Agent";
 import { CostValue } from "@/components/domain/Cost";
+import { ProviderIcon } from "@/components/domain/ProviderIcon";
 import { Person } from "@/components/ui/Avatar";
 import { Button, ButtonLink } from "@/components/ui/Button";
+import { cn } from "@/components/ui/cn";
 import { FilterSelect, SearchInput } from "@/components/ui/Form";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Pagination } from "@/components/ui/Pagination";
@@ -22,6 +24,7 @@ import { useCan } from "@/lib/capabilities/CapabilitiesProvider";
 import { formatCount } from "@/lib/format";
 import { useCursor, useSearchState } from "@/lib/hooks/useSearchState";
 import { useSearchText } from "@/lib/hooks/useSearchText";
+import { providerForAgent } from "@/lib/providers";
 import { useTheme } from "@/styles/ThemeProvider";
 import {
   LIFECYCLE_LABEL,
@@ -100,10 +103,10 @@ export function RegistryPage() {
           { value: "native", label: "Native" },
           { value: "external", label: "External" },
           { value: "partner", label: "Partner" },
-          { value: "mine", label: "Owned by me" },
+          { value: "mine", label: "My agents" },
         ]}
       />
-      {s.tab === "all" ? <DiscoveredTools /> : null}
+      {s.tab === "all" || s.tab === "mine" ? <DiscoveredTools /> : null}
       <div role="search" aria-label="Filter agents" className="flex flex-wrap items-center gap-2">
         <SearchInput
           label="Filter agents"
@@ -267,9 +270,12 @@ function AgentTable({ agents, costs }: { agents: Agent[]; costs: Costs }) {
         {agents.map((a) => (
           <TR key={a.id}>
             <TD className="max-w-[340px]">
-              <Link to={`/registry/${a.id}`} className="font-semibold text-fg hover:underline">
-                {a.name}
-              </Link>
+              <div className="flex items-center gap-1.5">
+                <AgentProviderIcon agent={a} />
+                <Link to={`/registry/${a.id}`} className="font-semibold text-fg hover:underline">
+                  {a.name}
+                </Link>
+              </div>
               <p className="truncate text-[12.5px] text-muted">{a.description}</p>
             </TD>
             <TD className="hidden lg:table-cell">
@@ -308,6 +314,7 @@ function AgentCards({ agents, costs }: { agents: Agent[]; costs: Costs }) {
           className="flex min-w-0 flex-col gap-3 rounded-lg border border-line bg-surface p-4"
         >
           <div className="flex items-start gap-2">
+            <AgentProviderIcon agent={a} className="mt-0.5" />
             <Link
               to={`/registry/${a.id}`}
               className="min-w-0 flex-1 font-semibold text-fg hover:underline"
@@ -348,4 +355,11 @@ function AgentCards({ agents, costs }: { agents: Agent[]; costs: Costs }) {
       ))}
     </ul>
   );
+}
+
+function AgentProviderIcon({ agent, className }: { agent: Agent; className?: string }) {
+  const provider = providerForAgent(agent.kind, agent.provider);
+  return provider ? (
+    <ProviderIcon provider={provider} className={cn("shrink-0", className)} />
+  ) : null;
 }

@@ -50,7 +50,7 @@ export const LIFECYCLE_TONE: Record<AgentLifecycle, Tone> = {
 export const VISIBILITY_LABEL: Record<Visibility, string> = {
   private: "Private",
   restricted: "Restricted",
-  tenant: "Whole tenant",
+  tenant: "Whole organization",
 };
 
 export const PROVENANCE_LABEL: Record<Agent["provenance"]["source"], string> = {

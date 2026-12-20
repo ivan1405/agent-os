@@ -77,13 +77,13 @@ describe("tenant switching", () => {
         .map((q) => q.queryKey[0]);
     expect(tenantOf()).toContain(northwind.id);
 
-    await user.click(screen.getByRole("button", { name: /switch tenant/i }));
+    await user.click(screen.getByRole("button", { name: /switch organization/i }));
     await user.click(await screen.findByRole("menuitem", { name: /Contoso Retail/ }));
 
     await waitFor(() => expect(db.session?.tenantId).toBe(contoso.id));
     await waitFor(() => expect(tenantOf()).not.toContain(northwind.id));
     expect(
-      await screen.findByRole("button", { name: /Tenant: Contoso Retail/ }),
+      await screen.findByRole("button", { name: /Organization: Contoso Retail/ }),
     ).toBeInTheDocument();
   });
 });

@@ -44,11 +44,11 @@ test("switches tenant without showing the previous tenant's data", async ({ page
   await signIn(page, "linus@both.example", "/registry");
   await expect(page.getByRole("link", { name: "Invoice Triage" }).first()).toBeVisible();
   await openNav(page);
-  await page.getByRole("button", { name: /^Tenant: Northwind Labs/ }).click();
+  await page.getByRole("button", { name: /^Organization: Northwind Labs/ }).click();
   await page.getByRole("menuitem", { name: /Contoso Retail/ }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Registry" })).toBeVisible();
   await openNav(page);
-  await expect(page.getByRole("button", { name: /^Tenant: Contoso Retail/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Organization: Contoso Retail/ })).toBeVisible();
   await expect(page.getByRole("link", { name: "Invoice Triage" })).toHaveCount(0);
 });
 

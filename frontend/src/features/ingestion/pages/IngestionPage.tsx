@@ -3,6 +3,7 @@ import { useState, type FormEvent } from "react";
 import { Link } from "react-router";
 import { PageFrame } from "@/app/shell/PageFrame";
 import { CostValue } from "@/components/domain/Cost";
+import { ProviderIcon } from "@/components/domain/ProviderIcon";
 import { StatusPill } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
@@ -20,6 +21,7 @@ import { errorMessage, fieldErrors } from "@/lib/api/errors";
 import { useCan } from "@/lib/capabilities/CapabilitiesProvider";
 import { formatCount, formatDateTime, formatRelative } from "@/lib/format";
 import { useCursor, useSearchState } from "@/lib/hooks/useSearchState";
+import { providerForSource, providerForTool } from "@/lib/providers";
 import { groupPricing, primaryCost, sinceWindow, useCostGroups } from "@/features/finops/api";
 import { useAgentNames } from "@/features/registry/api";
 import {
@@ -96,11 +98,12 @@ export function IngestionPage() {
       />
       {roots && !roots.some((r) => !r.fixtures) ? (
         <InlineNotice tone="warn">
-          No session folders from this machine are connected to this tenant
+          No session folders from this machine are connected to this organization
           {roots.length ? ", so only the built-in sample sessions are imported" : ""}.{" "}
           <code>make up</code> connects <code>~/.claude/projects</code>,{" "}
           <code>~/.codex/sessions</code> and <code>~/.copilot/session-state</code> when they exist,
-          to your Local tenant unless <code>AGENTOS_SOURCE_TENANT</code> names another tenant.
+          to your Local organization unless <code>AGENTOS_SOURCE_TENANT</code> names another
+          organization.
         </InlineNotice>
       ) : null}
       <QueryView
@@ -327,7 +330,14 @@ function SourceCard({ source, canRun }: { source: Source; canRun: boolean }) {
       />
       <div className="flex flex-col gap-4 p-4">
         <p className="text-[12.5px] text-fg-2">
-          {SOURCE_KIND_LABEL[source.kind]}
+          <span className="inline-flex items-center gap-1.5 align-middle">
+            <ProviderIcon
+              provider={providerForSource(source.kind)}
+              className="shrink-0"
+              decorative
+            />
+            {SOURCE_KIND_LABEL[source.kind]}
+          </span>
           {source.root ? (
             <>
               {" · folder "}
@@ -515,7 +525,12 @@ function SessionsPanel({ names }: { names: Names }) {
                     <TD className="whitespace-nowrap">
                       {x.started_at ? formatDateTime(x.started_at) : "—"}
                     </TD>
-                    <TD>{SOURCE_KIND_LABEL[x.kind]}</TD>
+                    <TD>
+                      <span className="inline-flex items-center gap-1.5">
+                        <ProviderIcon provider={providerForTool(x.kind)} className="shrink-0" />
+                        {SOURCE_KIND_LABEL[x.kind]}
+                      </span>
+                    </TD>
                     <TD className="code text-xs">{x.project_label ?? "—"}</TD>
                     <TD className="hidden md:table-cell">
                       {x.agent_id ? (
@@ -623,7 +638,12 @@ function ProjectsPanel({ names }: { names: Names }) {
                 {data.items.map((p) => (
                   <TR key={p.project_key}>
                     <TD className="code text-xs">{p.alias ?? p.label}</TD>
-                    <TD>{SOURCE_KIND_LABEL[p.kind]}</TD>
+                    <TD>
+                      <span className="inline-flex items-center gap-1.5">
+                        <ProviderIcon provider={providerForTool(p.kind)} className="shrink-0" />
+                        {SOURCE_KIND_LABEL[p.kind]}
+                      </span>
+                    </TD>
                     <TD align="right" className="num">
                       {formatCount(p.session_count)}
                     </TD>

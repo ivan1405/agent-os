@@ -22,7 +22,7 @@ export function HomeRedirect({ modules }: { modules: readonly FeatureModule[] })
         />
       ) : (
         <EmptyState title="Nothing to show yet">
-          No modules are available for your role in this tenant.
+          No modules are available for your role in this organization.
         </EmptyState>
       )}
     </PageFrame>

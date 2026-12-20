@@ -59,7 +59,7 @@ describe("Approvals", () => {
     renderApp("/approvals");
     await findPage("Approvals");
     await screen.findByRole("list", { name: "Pending requests" });
-    expect(screen.getByText(/Only tenant admins can decide them/)).toBeInTheDocument();
+    expect(screen.getByText(/Only organization admins can decide them/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
     expect(screen.queryByRole("tab", { name: "Audit log" })).not.toBeInTheDocument();
   });

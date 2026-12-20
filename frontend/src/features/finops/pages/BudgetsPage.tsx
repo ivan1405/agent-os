@@ -39,7 +39,7 @@ import {
 const DEFAULTS: Record<"tab", string> = { tab: "budgets" };
 
 const SCOPE_LABEL: Record<BudgetScope, string> = {
-  tenant: "Whole tenant",
+  tenant: "Whole organization",
   team: "Team",
   agent: "Agent",
   model: "Model",
@@ -120,7 +120,7 @@ function BudgetsTab() {
           empty={
             <EmptyState title="No budgets yet">
               {canWrite
-                ? "Create a monthly budget for the tenant, a team, an agent, a model or a source."
+                ? "Create a monthly budget for the organization, a team, an agent, a model or a source."
                 : "An admin can create monthly budgets."}
             </EmptyState>
           }

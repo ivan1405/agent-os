@@ -91,7 +91,9 @@ export function ApprovalsPage() {
         }
       />
       {!canDecide ? (
-        <InlineNotice>You can review requests. Only tenant admins can decide them.</InlineNotice>
+        <InlineNotice>
+          You can review requests. Only organization admins can decide them.
+        </InlineNotice>
       ) : null}
       <Tabs
         label="Governance"
@@ -484,7 +486,7 @@ function Policies() {
             requirements.data
               ? required.length
                 ? `Approval required for: ${required.map((a) => ACTION_LABEL[a]).join(", ")}.`
-                : "No action requires approval in this tenant."
+                : "No action requires approval in this organization."
               : undefined
           }
         />
@@ -653,7 +655,7 @@ function RequestApprovalDialog({ onClose }: { onClose: () => void }) {
       open
       onOpenChange={(open) => !open && onClose()}
       title="Request approval"
-      description="A tenant admin other than you decides. The approval covers this exact version only."
+      description="An organization admin other than you decides. The approval covers this exact version only."
       footer={
         <>
           <Button onClick={onClose}>Cancel</Button>
