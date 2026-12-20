@@ -37,10 +37,14 @@ sources = Table(
     Column("poll_interval_seconds", Integer),
     Column("agent_id", Uuid),
     Column("created_by", Text, nullable=False),
+    # The user whose sessions the source imports: the owner of the machine folder it reads, or
+    # the user who added it. Null for sources added before owners were recorded.
+    Column("imported_by", Text),
     Column("created_at", DateTime(timezone=True), nullable=False, server_default=now),
     Column("updated_at", DateTime(timezone=True), nullable=False, server_default=now),
     UniqueConstraint("tenant_id", "name", name="uq_sources_tenant_name"),
     UniqueConstraint("tenant_id", "id", name="uq_sources_tenant_id"),
+    Index("ix_sources_tenant_imported_by", "tenant_id", "imported_by"),
 )
 
 remote_connections = Table(

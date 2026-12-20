@@ -76,6 +76,8 @@ export interface UsageFilters {
   provider: string;
   model: string;
   group: CostGroupBy;
+  /** Only usage imported for the signed-in user (`imported_by=me`). */
+  mine?: boolean;
 }
 
 /** A drill-down from the chart (one UTC day) or the breakdown table (one group). */
@@ -134,6 +136,7 @@ function filterQuery(f: UsageFilters) {
     source: f.source || null,
     provider: f.provider || null,
     model: f.model || null,
+    imported_by: f.mine ? "me" : null,
   };
 }
 

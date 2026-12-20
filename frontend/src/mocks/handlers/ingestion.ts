@@ -272,13 +272,22 @@ export const ingestionHandlers = [
     const kind = url.searchParams.get("kind");
     const mapped = url.searchParams.get("mapped");
     const project = url.searchParams.get("project_key");
+    const mine = url.searchParams.get("imported_by") === "me";
     const items = ctx.data.sessions.filter(
       (s) =>
         (!kind || s.kind === kind) &&
+        (!mine || s.imported_by === ctx.userId) &&
         (!project || s.project_key === project) &&
         (mapped === null || (s.mapping !== "unmapped") === (mapped === "true")),
     );
     return HttpResponse.json(paginate(items, url, 10));
+  }),
+  http.get(`${API}/ingestion/sessions/:id`, async ({ params }) => {
+    const ctx = await guard("ingestion.sessions.read");
+    if (ctx instanceof Response) return ctx;
+    const session = ctx.data.sessions.find((s) => s.id === params.id);
+    if (!session) return errorResponse(404, "not_found", "Session not found.");
+    return HttpResponse.json(session);
   }),
   http.get(`${API}/ingestion/tools`, async () => {
     const ctx = await guard("ingestion.sessions.read");

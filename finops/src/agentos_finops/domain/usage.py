@@ -36,6 +36,7 @@ class UsageSource(_Model):
     agent_id: UUID | None = None
     agent_version: Annotated[int, Field(ge=1)] | None = None
     simulated: bool = False
+    imported_by: Annotated[str, Field(max_length=100)] | None = None
 
 
 class UsageTokens(_Model):
@@ -112,6 +113,7 @@ class UsageFact:
     run_id: str | None
     session_id: str | None
     simulated: bool
+    imported_by: str | None
     input_uncached: int | None
     cache_read: int | None
     cache_write: int | None
@@ -142,6 +144,7 @@ class UsageFact:
             run_id=payload.source.run_id,
             session_id=payload.source.session_id,
             simulated=payload.source.simulated,
+            imported_by=payload.source.imported_by,
             input_uncached=None if "input_uncached" in missing else tokens.input_uncached,
             cache_read=None if "cache_read" in missing else tokens.cache_read,
             cache_write=None if "cache_write" in missing else tokens.cache_write,

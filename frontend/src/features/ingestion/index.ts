@@ -8,7 +8,14 @@ export const ingestionFeature: FeatureModule = {
     {
       path: "ingestion",
       handle: { crumb: "Ingestion" },
-      lazy: lazyPage(() => import("./pages/IngestionPage"), "IngestionPage"),
+      children: [
+        { index: true, lazy: lazyPage(() => import("./pages/IngestionPage"), "IngestionPage") },
+        {
+          path: "sessions/:sessionId",
+          handle: { crumb: "Session" },
+          lazy: lazyPage(() => import("./pages/SessionDetailPage"), "SessionDetailPage"),
+        },
+      ],
     },
   ],
 };

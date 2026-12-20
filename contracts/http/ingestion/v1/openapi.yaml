@@ -362,6 +362,10 @@ paths:
         - name: mapped
           in: query
           schema: {type: boolean}
+        - name: imported_by
+          in: query
+          description: "`me`: only sessions imported from the caller's own machine folders and sources (`Session.imported_by` is the caller's user id). Still limited to the active tenant."
+          schema: {type: string, enum: [me]}
       responses:
         "200":
           description: One page of sessions, most recently started first.
@@ -740,6 +744,7 @@ components:
         enabled: {type: boolean}
         poll_interval_seconds: {type: [integer, "null"]}
         agent_id: {type: [string, "null"], format: uuid}
+        imported_by: {type: [string, "null"], description: "User id whose sessions the source imports: the owner of the machine folder it reads, or the user who added it. Null when unknown."}
         status: {$ref: "#/components/schemas/SourceStatus"}
         created_at: {type: string, format: date-time}
         updated_at: {type: string, format: date-time}
@@ -822,6 +827,7 @@ components:
         tokens: {$ref: "#/components/schemas/Tokens"}
         revision: {type: integer, minimum: 1}
         source_ids: {type: array, items: {type: string, format: uuid}}
+        imported_by: {type: [string, "null"], description: "User id the session was imported for (`imported_by` of its first source). Null when unknown."}
     SessionPage:
       allOf:
         - {$ref: "../../common/v1/components.yaml#/components/schemas/Page"}
@@ -908,6 +914,7 @@ components:
             session_id: {type: string}
             agent_id: {type: [string, "null"], format: uuid}
             simulated: {type: boolean, description: True for records imported from the built-in synthetic fixtures.}
+            imported_by: {type: [string, "null"], description: "User id of the source's `imported_by`, carried on `usage.recorded.v1` as `source.imported_by`."}
         occurred_at: {type: string, format: date-time}
         recorded_at: {type: string, format: date-time}
         provider: {type: string}

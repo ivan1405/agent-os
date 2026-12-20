@@ -20,6 +20,14 @@ const SESSION = {
   source_ids: ["5e000000-0000-4000-8000-000000000001"],
 };
 
+const NO_TOKENS = {
+  input_uncached: null,
+  cache_read: null,
+  cache_write: null,
+  output: null,
+  reasoning: null,
+};
+
 describe("Ingestion", () => {
   it("shows each imported session's tokens and estimated cost", async () => {
     server.use(
@@ -167,5 +175,119 @@ describe("Ingestion", () => {
     await waitFor(() => expect(served).toBe(1));
     await screen.findAllByRole("button", { name: /^Import/ });
     expect(screen.queryByText(/No session folders from this machine/)).toBeNull();
+  });
+
+  it("lists my sessions by default, everyone's under All, each linking to its detail", async () => {
+    const owners: (string | null)[] = [];
+    server.use(
+      http.get(`${API}/ingestion/sessions`, ({ request }) => {
+        owners.push(new URL(request.url).searchParams.get("imported_by"));
+        return HttpResponse.json({
+          items: [
+            {
+              ...SESSION,
+              kind: "codex",
+              id: "5c000000-0000-4000-8000-000000000004",
+              session_id: "session-codex",
+              started_at: "2026-12-18T09:00:00Z",
+              usage_record_count: 0,
+              tokens: NO_TOKENS,
+            },
+          ],
+          next_cursor: null,
+        });
+      }),
+    );
+    signInAs("ada@northwind.example");
+    const { user } = renderApp("/ingestion");
+    await findPage("Ingestion");
+    const table = await screen.findByRole("region", { name: "Imported sessions" });
+    const row = (await within(table).findAllByRole("row"))[1]!;
+    expect(within(row).getAllByRole("cell")[1]).toHaveTextContent("Codex");
+    expect(within(row).getByRole("link", { name: /Dec 18, 2026/ })).toHaveAttribute(
+      "href",
+      "/ingestion/sessions/5c000000-0000-4000-8000-000000000004",
+    );
+    expect(owners).toEqual(["me"]);
+    expect(screen.getByRole("radio", { name: "Mine" })).toHaveAttribute("aria-checked", "true");
+    await user.click(screen.getByRole("radio", { name: "All" }));
+    await waitFor(() => expect(owners).toEqual(["me", null]));
+  });
+
+  it("shows one session's platform, project, models, tools, tokens and cost", async () => {
+    server.use(
+      http.get(`${API}/ingestion/sessions/:id`, ({ params }) =>
+        HttpResponse.json({
+          ...SESSION,
+          id: params.id,
+          session_id: "session-priced",
+          started_at: "2026-12-18T09:00:00Z",
+          usage_record_count: 3,
+          imported_by: "a1000000-0000-4000-8000-000000000001",
+          tool_names: ["Read", "Edit"],
+          tokens: {
+            input_uncached: 20,
+            cache_read: 500,
+            cache_write: 620,
+            output: 137,
+            reasoning: null,
+          },
+        }),
+      ),
+      http.get(`${API}/finops/breakdown`, ({ request }) => {
+        const url = new URL(request.url);
+        return HttpResponse.json({
+          window: { from: url.searchParams.get("from"), until: url.searchParams.get("until") },
+          dimension: "session",
+          items: [
+            {
+              key: "session-priced",
+              records: 3,
+              estimated_records: 3,
+              provider_reported_records: 0,
+              missing_rate_records: 0,
+              missing_token_records: 0,
+              costs: [
+                { currency: "USD", estimated: "0.42", provider_reported: "0", total: "0.42" },
+              ],
+              tokens: { input_uncached: 20, cache_read: 500, cache_write: 620, output: 137 },
+            },
+          ],
+          freshness: {
+            as_of: "2026-12-19T12:00:00Z",
+            consumer_last_seen_at: null,
+            last_received_at: null,
+            missing_sources: [],
+            partial: false,
+            skipped_days_pending: 0,
+          },
+          notice: "Estimated.",
+        });
+      }),
+    );
+    signInAs("ada@northwind.example");
+    renderApp("/ingestion/sessions/5c000000-0000-4000-8000-000000000001");
+    await findPage("ledger");
+    const summary = screen.getByRole("region", { name: "Session" });
+    expect(within(summary).getByText("Claude Code")).toBeInTheDocument();
+    expect(within(summary).getByText("claude-sonnet-4-5")).toBeInTheDocument();
+    expect(within(summary).getByText("Edit")).toBeInTheDocument();
+    expect(within(summary).getAllByText("Unmapped")).toHaveLength(2);
+    const usage = screen.getByRole("region", { name: "Tokens and cost" });
+    await within(usage).findByText("$0.42");
+    expect(
+      within(usage)
+        .getAllByRole("row")
+        .slice(1)
+        .map((r) => r.textContent),
+    ).toEqual([
+      "Input (uncached)20",
+      "Cache read500",
+      "Cache write620",
+      "Output137",
+      "ReasoningNot reported",
+      "Total1,277",
+      "Estimated cost$0.42",
+    ]);
   });
 });

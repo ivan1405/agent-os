@@ -56,7 +56,7 @@ function basisOf(u: MockUsageRecord): CostBasis {
 }
 
 /** Records in [from, until) matching the shared filters, or a 422 for a bad window. */
-function select(data: TenantData, url: URL) {
+function select(data: TenantData, url: URL, userId: string) {
   const p = url.searchParams;
   const untilDefault = new Date();
   untilDefault.setUTCHours(0, 0, 0, 0);
@@ -79,6 +79,7 @@ function select(data: TenantData, url: URL) {
       eq("model", u.model) &&
       eq("source", u.source) &&
       eq("basis", basisOf(u)) &&
+      (p.get("imported_by") !== "me" || u.imported_by === userId) &&
       (simulated === null || (u.pricing_status === "simulated") === (simulated === "true"))
     );
   });
@@ -248,7 +249,7 @@ export const finopsHandlers = [
   http.get(`${API}/finops/summary`, async ({ request }) => {
     const ctx = await guard("finops.cost.read");
     if (ctx instanceof Response) return ctx;
-    const sel = select(ctx.data, new URL(request.url));
+    const sel = select(ctx.data, new URL(request.url), ctx.userId);
     if (sel instanceof Response) return sel;
     return HttpResponse.json({
       window: sel.window,
@@ -266,7 +267,7 @@ export const finopsHandlers = [
       return errorResponse(422, "validation_failed", "Check the breakdown.", [
         { field: "dimension", issue: `Use one of ${DIMENSIONS.join(", ")}.` },
       ]);
-    const sel = select(ctx.data, url);
+    const sel = select(ctx.data, url, ctx.userId);
     if (sel instanceof Response) return sel;
     const groups = new Map<string, MockUsageRecord[]>();
     for (const u of sel.records) {
@@ -291,7 +292,7 @@ export const finopsHandlers = [
     const ctx = await guard("finops.cost.read");
     if (ctx instanceof Response) return ctx;
     const url = new URL(request.url);
-    const sel = select(ctx.data, url);
+    const sel = select(ctx.data, url, ctx.userId);
     if (sel instanceof Response) return sel;
     const page = paginate(sel.records, url, 50);
     return HttpResponse.json({
@@ -497,7 +498,7 @@ export const finopsHandlers = [
   http.get(`${API}/observability/overview`, async ({ request }) => {
     const ctx = await guard("observability.read");
     if (ctx instanceof Response) return ctx;
-    const sel = select(ctx.data, new URL(request.url));
+    const sel = select(ctx.data, new URL(request.url), ctx.userId);
     if (sel instanceof Response) return sel;
     const native = sel.records.filter((u) => u.source === "native");
     const runs = native.reduce((s, u) => s + u.events, 0);

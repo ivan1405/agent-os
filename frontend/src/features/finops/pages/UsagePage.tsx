@@ -7,7 +7,8 @@ import { ProviderIcon } from "@/components/domain/ProviderIcon";
 import { SimulatedTag, StatusPill } from "@/components/ui/Badge";
 import { StackedBarChart, type ChartBucket } from "@/components/ui/BarChart";
 import { Button, IconButton } from "@/components/ui/Button";
-import { FilterSelect } from "@/components/ui/Form";
+import { cn } from "@/components/ui/cn";
+import { Checkbox, FilterSelect } from "@/components/ui/Form";
 import { FreshnessLine } from "@/components/ui/Freshness";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Pagination } from "@/components/ui/Pagination";
@@ -60,7 +61,8 @@ import {
   type UsageSource,
 } from "../api";
 
-type Param = "range" | "tz" | "agent" | "source" | "provider" | "model" | "group" | "day" | "key";
+type Param =
+  "range" | "tz" | "agent" | "source" | "provider" | "model" | "group" | "day" | "key" | "mine";
 
 const DEFAULTS: Record<Param, string> = {
   range: "30d",
@@ -72,6 +74,7 @@ const DEFAULTS: Record<Param, string> = {
   group: "model",
   day: "",
   key: "",
+  mine: "",
 };
 
 const SERIES = SOURCES.map((key) => ({ key, label: SOURCE_LABEL[key] }));
@@ -105,6 +108,7 @@ export function UsagePage() {
     provider: s.provider,
     model: s.model,
     group: (s.group as CostGroupBy) || "model",
+    mine: s.mine === "1",
   };
   const summary = useCostSummary(filters);
   const providers = useCostFacet(s.range, "provider");
@@ -175,6 +179,22 @@ export function UsagePage() {
           onChange={(model) => set({ model })}
           options={(models.data ?? []).map((m) => ({ value: m, label: m }))}
         />
+        <label
+          htmlFor="usage-only-mine"
+          className={cn(
+            "inline-flex h-[34px] cursor-pointer items-center gap-2 rounded-md border px-2.5 text-sm whitespace-nowrap",
+            filters.mine
+              ? "border-accent bg-accent-soft text-fg"
+              : "border-line bg-surface text-fg-2",
+          )}
+        >
+          <Checkbox
+            id="usage-only-mine"
+            checked={filters.mine}
+            onChange={(e) => set({ mine: e.target.checked ? "1" : "", day: "", key: "" })}
+          />
+          Only my activity
+        </label>
       </div>
       <QueryView
         query={summary}
@@ -231,7 +251,11 @@ function UsageBody({
   const observability = useModuleState("observability");
   const canObserve = useCan("observability.read");
   const canBudgets = useCan("finops.budget.read");
-  const overview = useOverview(filters, observability === "available" && canObserve);
+  // Run telemetry is not attributed to importers, so it is left out of "Only my activity".
+  const overview = useOverview(
+    filters,
+    observability === "available" && canObserve && !filters.mine,
+  );
   const daily = useDailyCost(filters);
   const breakdown = useCostBreakdown(filters, filters.group);
   const t = data.totals;
@@ -239,12 +263,14 @@ function UsageBody({
   const pricedShare = t.records
     ? (t.estimated_records + t.provider_reported_records) / t.records
     : 1;
-  const o = overview.data;
-  const telemetry = overview.isError
-    ? "Run telemetry unavailable"
-    : observability !== "available" || !canObserve
-      ? "Needs Observability"
-      : "Loading run telemetry";
+  const o = filters.mine ? undefined : overview.data;
+  const telemetry = filters.mine
+    ? "Not shown for only my activity"
+    : overview.isError
+      ? "Run telemetry unavailable"
+      : observability !== "available" || !canObserve
+        ? "Needs Observability"
+        : "Loading run telemetry";
   const silent = o?.sources.filter((x) => x.state === "no_telemetry").length ?? 0;
   const claude = o?.sources.find((x) => x.source === "claude_code");
   const buckets: ChartBucket[] = useMemo(

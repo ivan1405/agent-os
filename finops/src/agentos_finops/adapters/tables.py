@@ -43,6 +43,7 @@ cost_lines = Table(
     Column("run_id", String(200), nullable=True),
     Column("session_id", String(200), nullable=True),
     Column("simulated", Boolean, nullable=False),
+    Column("imported_by", String(100), nullable=True),
     Column("input_uncached", BigInteger, nullable=True),
     Column("cache_read", BigInteger, nullable=True),
     Column("cache_write", BigInteger, nullable=True),
@@ -79,6 +80,7 @@ cost_lines = Table(
     CheckConstraint("ingested_via IN ('live', 'backfill')", name="ck_cost_lines_via"),
     Index("ix_cost_lines_tenant_time", "tenant_id", "occurred_at", "usage_id"),
     Index("ix_cost_lines_tenant_agent", "tenant_id", "agent_id"),
+    Index("ix_cost_lines_tenant_imported_by", "tenant_id", "imported_by", "occurred_at"),
 )
 
 price_versions = Table(

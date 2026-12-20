@@ -454,16 +454,15 @@ async def settle(
             )
         }
     source_ids = sorted({row.source_id for row in rows})
-    source_agents: dict[UUID, UUID] = {
-        row.id: row.agent_id
+    source_rows = {
+        row.id: row
         for row in await conn.execute(
-            select(sources.c.id, sources.c.agent_id).where(
-                sources.c.tenant_id == tenant_id,
-                sources.c.id.in_(source_ids),
-                sources.c.agent_id.is_not(None),
+            select(sources.c.id, sources.c.agent_id, sources.c.imported_by).where(
+                sources.c.tenant_id == tenant_id, sources.c.id.in_(source_ids)
             )
         )
     }
+    source_agents = {key: row.agent_id for key, row in source_rows.items() if row.agent_id}
     settled_at = datetime.now(UTC)
     updates = []
     events = []
@@ -499,6 +498,9 @@ async def settle(
                         "agent_id": str(agent) if agent else None,
                         "agent_version": None,
                         "simulated": row.simulated,
+                        "imported_by": source_rows[row.source_id].imported_by
+                        if row.source_id in source_rows
+                        else None,
                     },
                     "occurred_at": iso(row.occurred_at),
                     "provider": row.provider,

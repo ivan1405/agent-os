@@ -169,13 +169,14 @@ export function useQuarantine(sourceId: string, enabled: boolean) {
 }
 
 export function useIngestedSessions(
-  filters: { kind: string; mapped: string },
+  filters: { kind: string; mapped: string; owner?: string },
   cursor: string | null,
 ) {
   const key = useTenantKey();
   const query = {
     kind: filters.kind || null,
     mapped: filters.mapped === "" ? null : filters.mapped === "yes",
+    imported_by: filters.owner === "mine" ? "me" : null,
     cursor,
     limit: 10,
   };
@@ -184,6 +185,15 @@ export function useIngestedSessions(
     queryFn: ({ signal }) =>
       api<Page<IngestedSession>>("/api/v1/ingestion/sessions", { query, signal }),
     placeholderData: keepPreviousData,
+  });
+}
+
+export function useIngestedSession(id: string) {
+  const key = useTenantKey();
+  return useQuery({
+    queryKey: key("ingestion", "session", id),
+    queryFn: ({ signal }) =>
+      api<IngestedSession>(`/api/v1/ingestion/sessions/${encodeURIComponent(id)}`, { signal }),
   });
 }
 

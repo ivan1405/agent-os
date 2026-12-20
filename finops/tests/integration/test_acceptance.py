@@ -18,15 +18,18 @@ from agentos_finops.adapters.tables import backfills, cost_lines, dead_letters, 
 from agentos_finops.application.backfill import BackfillRunner
 from agentos_finops.application.ingest import LicenseConsumer, UsageConsumer
 from tests.conftest import (
+    ADMIN_A,
     ADMIN_B,
     TENANT_A,
     TENANT_B,
+    VIEWER_A,
     FakeExport,
     FakeLicensing,
     usage_data,
     usage_event,
 )
 from tests.integration.helpers import (
+    DECEMBER,
     SONNET_V1,
     create_price,
     december_summary,
@@ -443,3 +446,47 @@ async def test_a_source_the_tenant_is_not_licensed_for_does_not_make_the_backfil
     nothing = await backfill()
     assert (nothing["status"], nothing["error_code"], nothing["inserted"]) == ("completed", None, 0)
     assert [s["status"] for s in nothing["sources"]] == ["not_licensed", "not_licensed"]
+
+
+async def test_only_my_activity_filters_usage_by_importer_within_the_tenant(
+    api: httpx.AsyncClient,
+    engine: AsyncEngine,
+    gate: EntitlementGate,
+    headers: Callable[..., dict[str, str]],
+    licensing: FakeLicensing,
+    clock: list[datetime],
+) -> None:
+    licensing.statuses[TENANT_A] = licensing.statuses[TENANT_B] = "active"
+    consumer = UsageConsumer(engine, gate, lambda: clock[0])
+    events = [
+        usage_event(usage_id="native:run-0001:step-1"),
+        usage_event(producer="ingestion", usage_id="cc:a", kind="claude_code"),
+        usage_event(producer="ingestion", usage_id="cx:b", kind="codex", imported_by=VIEWER_A),
+        usage_event(
+            TENANT_B, "ingestion", usage_id="cc:a", kind="claude_code", imported_by=ADMIN_A
+        ),
+    ]
+    for event in events:
+        assert await consumer.handle(event) == "stored"
+    # A redelivery that names the importer attributes the line stored without one.
+    later = usage_event(
+        producer="ingestion", usage_id="cc:a", kind="claude_code", imported_by=ADMIN_A
+    )
+    assert await consumer.handle(later) == "duplicate_usage"
+
+    async def records(user: UUID, tenant: UUID, **params: str) -> int:
+        summary = await get_json(api, "/summary", headers(user, tenant), **DECEMBER, **params)
+        return int(summary["totals"]["records"])
+
+    assert await records(ADMIN_A, TENANT_A) == 3
+    assert await records(ADMIN_A, TENANT_A, imported_by="me") == 1
+    assert await records(VIEWER_A, TENANT_A, imported_by="me") == 1
+    assert await records(ADMIN_B, TENANT_B, imported_by="me") == 0
+    lines = await get_json(
+        api, "/cost-lines", headers(VIEWER_A, TENANT_A), **DECEMBER, imported_by="me"
+    )
+    assert [line["usage_id"] for line in lines["items"]] == ["cx:b"]
+    rejected = await api.get(
+        "/api/v1/finops/summary", headers=headers(), params={"imported_by": str(ADMIN_A)}
+    )
+    assert rejected.status_code == 422

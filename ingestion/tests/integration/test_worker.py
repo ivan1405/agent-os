@@ -1,5 +1,7 @@
 """Worker: license re-check, polling and outbox relay to a real JetStream."""
 
+import dataclasses
+
 import pytest
 from agentos_messaging import JetStreamBroker
 from agentos_messaging.outbox import OutboxRelay
@@ -157,3 +159,16 @@ async def test_a_tenant_already_reading_the_root_gets_no_second_source(
     )
 
     assert await scalar(engine, "SELECT string_agg(name, ',') FROM sources") == "My Claude Code"
+
+
+async def test_root_sources_are_imported_for_the_root_owner(engine: AsyncEngine) -> None:
+    owner = "a1000000-0000-4000-8000-000000000001"
+    async with engine.begin() as conn:
+        await queries.create_source(
+            conn, NORTHWIND, name="Before owners", kind="claude_code", root="claude-code",
+            simulated=False, enabled=True, poll_interval_seconds=60, created_by="system:ingestion",
+        )  # fmt: skip
+    owned = dataclasses.replace(REAL_CLAUDE, owner=owner)
+    await make_worker(engine, {owned.name: owned}, sources_for=(owned,)).run_once()
+
+    assert await scalar(engine, "SELECT string_agg(imported_by, ',') FROM sources") == owner

@@ -1603,6 +1603,8 @@ export interface operations {
                 basis?: ("provider_reported" | "estimated" | "unpriced") | null;
                 dimension: "team" | "agent" | "model" | "provider" | "source" | "session" | "date";
                 from?: string | null;
+                /** @description `me`: only usage imported from the caller's own machine folders and sources. Native runs have no importer and are excluded. */
+                imported_by?: "me" | null;
                 model?: string | null;
                 provider?: string | null;
                 simulated?: boolean | null;
@@ -1958,6 +1960,8 @@ export interface operations {
                 basis?: ("provider_reported" | "estimated" | "unpriced") | null;
                 cursor?: string | null;
                 from?: string | null;
+                /** @description `me`: only usage imported from the caller's own machine folders and sources. Native runs have no importer and are excluded. */
+                imported_by?: "me" | null;
                 limit?: number;
                 model?: string | null;
                 provider?: string | null;
@@ -2579,6 +2583,8 @@ export interface operations {
                 agent_id?: string | null;
                 basis?: ("provider_reported" | "estimated" | "unpriced") | null;
                 from?: string | null;
+                /** @description `me`: only usage imported from the caller's own machine folders and sources. Native runs have no importer and are excluded. */
+                imported_by?: "me" | null;
                 model?: string | null;
                 provider?: string | null;
                 simulated?: boolean | null;

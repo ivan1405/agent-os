@@ -138,6 +138,7 @@ def build_router(ctx: RouteContext) -> APIRouter:
                     enabled=True,
                     poll_interval_seconds=None,
                     created_by=principal.subject,
+                    imported_by=principal.subject if principal.kind == "user" else None,
                 )
             except queries.ConflictError as exc:
                 raise ApiError(409, "conflict", "A source with this name exists.") from exc
@@ -193,6 +194,7 @@ def build_router(ctx: RouteContext) -> APIRouter:
     ) -> dict[str, Any]:
         tenant = _tenant(principal)
         simulated = False
+        owner = principal.subject if principal.kind == "user" else None
         if body.kind == "normalized_batch":
             if body.root is not None or body.poll_interval_seconds is not None:
                 raise ApiError(
@@ -213,6 +215,7 @@ def build_router(ctx: RouteContext) -> APIRouter:
                     [{"field": "kind", "issue": f"root kind is {root.kind}"}],
                 )
             simulated = root.fixtures
+            owner = root.owner or owner
         async with engine.begin() as conn:
             try:
                 row = await queries.create_source(
@@ -225,6 +228,7 @@ def build_router(ctx: RouteContext) -> APIRouter:
                     enabled=body.enabled,
                     poll_interval_seconds=body.poll_interval_seconds,
                     created_by=principal.subject,
+                    imported_by=owner,
                 )
             except queries.ConflictError as exc:
                 raise ApiError(409, "conflict", "A source with this name exists.") from exc
@@ -348,10 +352,12 @@ def build_router(ctx: RouteContext) -> APIRouter:
         source_id: UUID | None = None,
         agent_id: UUID | None = None,
         mapped: bool | None = None,
+        imported_by: Annotated[str | None, Query(pattern="^me$")] = None,
         principal: Principal = read_sessions,
     ) -> dict[str, Any]:
         tenant = _tenant(principal)
-        filters = f"{kind}:{source_id}:{agent_id}:{mapped}"
+        owner = principal.subject if imported_by == "me" else None
+        filters = f"{kind}:{source_id}:{agent_id}:{mapped}:{owner}"
         listing = f"sessions:{filters}"
         async with engine.connect() as conn:
             items, after = await queries.list_sessions(
@@ -363,6 +369,7 @@ def build_router(ctx: RouteContext) -> APIRouter:
                 source_id=source_id,
                 agent_id=agent_id,
                 mapped=mapped,
+                imported_by=owner,
             )
         return page(listing, tenant, items, after)
 

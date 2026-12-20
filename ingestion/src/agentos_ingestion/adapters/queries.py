@@ -177,6 +177,7 @@ async def source_view(conn: AsyncConnection, tenant_id: UUID, row: Row[Any]) -> 
         "enabled": row.enabled,
         "poll_interval_seconds": row.poll_interval_seconds,
         "agent_id": str(row.agent_id) if row.agent_id else None,
+        "imported_by": row.imported_by,
         "status": await _status(conn, tenant_id, row),
         "created_at": iso(row.created_at),
         "updated_at": iso(row.updated_at),
@@ -204,6 +205,7 @@ async def create_source(
     enabled: bool,
     poll_interval_seconds: int | None,
     created_by: str,
+    imported_by: str | None = None,
 ) -> Row[Any]:
     try:
         async with conn.begin_nested():
@@ -219,6 +221,7 @@ async def create_source(
                     enabled=enabled,
                     poll_interval_seconds=poll_interval_seconds,
                     created_by=created_by,
+                    imported_by=imported_by,
                 )
                 .returning(sources)
             )
@@ -401,11 +404,22 @@ async def ensure_root_sources(
     conn: AsyncConnection, roots: Sequence[RootConfig], poll_interval_seconds: int
 ) -> int:
     """Give every tenant an operator approved a real root for an enabled, polling source on
-    it, unless the tenant already has a source on that root. Returns the number created."""
+    it, unless the tenant already has a source on that root. Returns the number created.
+    Root sources with no recorded owner are attributed to the root's owner."""
     created = 0
     for root in roots:
         if root.fixtures or root.tenants is None:
             continue
+        if root.owner is not None:
+            await conn.execute(
+                update(sources)
+                .where(
+                    sources.c.tenant_id.in_(sorted(root.tenants)),
+                    sources.c.root == root.name,
+                    sources.c.imported_by.is_(None),
+                )
+                .values(imported_by=root.owner, updated_at=func.now())
+            )
         for tenant_id in sorted(root.tenants):
             existing = await conn.scalar(
                 select(sources.c.id)
@@ -425,6 +439,7 @@ async def ensure_root_sources(
                     enabled=True,
                     poll_interval_seconds=poll_interval_seconds,
                     created_by=ROOT_SOURCE_CREATOR,
+                    imported_by=root.owner,
                 )
             except ConflictError:
                 continue
@@ -504,17 +519,17 @@ async def _project_rows(
     return {row.project_key: row for row in result}
 
 
-async def _source_agents(
+async def _source_rows(
     conn: AsyncConnection, tenant_id: UUID, source_ids: Sequence[UUID]
-) -> dict[UUID, UUID | None]:
+) -> dict[UUID, Row[Any]]:
     if not source_ids:
         return {}
     result = await conn.execute(
-        select(sources.c.id, sources.c.agent_id).where(
+        select(sources.c.id, sources.c.agent_id, sources.c.imported_by).where(
             sources.c.tenant_id == tenant_id, sources.c.id.in_(source_ids)
         )
     )
-    return {row.id: row.agent_id for row in result}
+    return {row.id: row for row in result}
 
 
 _NO_TOKENS: dict[str, int | None] = dict.fromkeys(CATEGORIES)
@@ -553,15 +568,16 @@ async def session_views(
     project_rows = await _project_rows(
         conn, tenant_id, sorted({row.project_key for row in rows if row.project_key})
     )
-    agents = await _source_agents(conn, tenant_id, sorted({row.first_source_id for row in rows}))
+    owners = await _source_rows(conn, tenant_id, sorted({row.first_source_id for row in rows}))
     tokens = await _session_tokens(conn, tenant_id, [row.id for row in rows])
     views = []
     for row in rows:
         project = project_rows.get(row.project_key) if row.project_key else None
+        source = owners.get(row.first_source_id)
         if project is not None and project.agent_id:
             agent, mapping = project.agent_id, "project"
-        elif agents.get(row.first_source_id):
-            agent, mapping = agents[row.first_source_id], "source"
+        elif source is not None and source.agent_id:
+            agent, mapping = source.agent_id, "source"
         else:
             agent, mapping = None, "unmapped"
         views.append(
@@ -583,6 +599,7 @@ async def session_views(
                 "tokens": tokens.get(row.id, _NO_TOKENS),
                 "revision": max(row.revision, 1),
                 "source_ids": list(row.source_ids),
+                "imported_by": source.imported_by if source is not None else None,
             }
         )
     return views
@@ -628,12 +645,21 @@ async def list_sessions(
     source_id: UUID | None,
     agent_id: UUID | None,
     mapped: bool | None,
+    imported_by: str | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
     s = sessions.c
     order_key = func.coalesce(s.started_at, s.created_at)
     query = select(sessions).where(s.tenant_id == tenant_id, s.revision > 0)
     if kind:
         query = query.where(s.kind == kind)
+    if imported_by is not None:
+        query = query.where(
+            exists().where(
+                sources.c.tenant_id == tenant_id,
+                sources.c.id == s.first_source_id,
+                sources.c.imported_by == imported_by,
+            )
+        )
     if source_id:
         query = query.where(s.source_ids.contains([str(source_id)]))
     mapping = _session_mapping_filter(tenant_id, mapped, agent_id)
@@ -914,7 +940,7 @@ async def export_boundary(conn: AsyncConnection, tenant_id: UUID) -> int:
     return int(value or 0)
 
 
-def usage_view(row: Row[Any]) -> dict[str, Any]:
+def usage_view(row: Row[Any], owners: dict[UUID, str | None]) -> dict[str, Any]:
     tokens = {
         "input_uncached": row.input_uncached,
         "cache_read": row.cache_read,
@@ -930,6 +956,7 @@ def usage_view(row: Row[Any]) -> dict[str, Any]:
             "session_id": row.session_id,
             "agent_id": str(row.agent_id) if row.agent_id else None,
             "simulated": row.simulated,
+            "imported_by": owners.get(row.source_id),
         },
         "occurred_at": iso(row.occurred_at),
         "recorded_at": iso(row.settled_at),
@@ -975,7 +1002,14 @@ async def usage_page(
     rows = list((await conn.execute(query.order_by(u.sequence).limit(limit + 1))).all())
     more = len(rows) > limit
     rows = rows[:limit]
-    return [usage_view(row) for row in rows], (int(rows[-1].sequence) if more else None)
+    owners = {
+        key: row.imported_by
+        for key, row in (
+            await _source_rows(conn, tenant_id, sorted({row.source_id for row in rows}))
+        ).items()
+    }
+    items = [usage_view(row, owners) for row in rows]
+    return items, (int(rows[-1].sequence) if more else None)
 
 
 async def coverage(conn: AsyncConnection, tenant_id: UUID) -> dict[str, Any]:

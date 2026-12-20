@@ -44,6 +44,7 @@ def fact_columns(fact: UsageFact) -> dict[str, Any]:
         "run_id": fact.run_id,
         "session_id": fact.session_id,
         "simulated": fact.simulated,
+        "imported_by": fact.imported_by,
         "input_uncached": fact.input_uncached,
         "cache_read": fact.cache_read,
         "cache_write": fact.cache_write,
@@ -74,6 +75,7 @@ def fact_from_row(row: Row[Any]) -> UsageFact:
         run_id=data["run_id"],
         session_id=data["session_id"],
         simulated=data["simulated"],
+        imported_by=data["imported_by"],
         input_uncached=data["input_uncached"],
         cache_read=data["cache_read"],
         cache_write=data["cache_write"],
@@ -136,7 +138,20 @@ async def store_usage(conn: AsyncConnection, fact: UsageFact, via: str, now: dat
             > func.cardinality(excluded.missing_categories),
         ),
     )
-    return (await conn.execute(statement.returning(cost_lines.c.usage_id))).first() is not None
+    stored = (await conn.execute(statement.returning(cost_lines.c.usage_id))).first() is not None
+    if not stored and fact.imported_by is not None:
+        # A redelivery (or backfill) can name who the usage was imported for after the line
+        # was first stored without it; record that without touching the priced line.
+        await conn.execute(
+            update(cost_lines)
+            .where(
+                cost_lines.c.tenant_id == fact.tenant_id,
+                cost_lines.c.usage_id == fact.usage_id,
+                cost_lines.c.imported_by.is_(None),
+            )
+            .values(imported_by=fact.imported_by)
+        )
+    return stored
 
 
 async def reattribute_usage(

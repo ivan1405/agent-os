@@ -6,6 +6,7 @@ x-source: &source
   environment:
     AGENTOS_INGESTION_CLAUDE_CODE_ROOT: /sources/claude-code
     AGENTOS_INGESTION_SOURCE_TENANTS: ${AGENTOS_SOURCE_TENANT:-9e4c2a1f-7b3d-4f8e-a6c5-3d2b1e0f4a77}
+    AGENTOS_INGESTION_SOURCE_OWNER: ${AGENTOS_DEV_USER_EMAIL:-}
   volumes:
     - type: bind
       source: ${AGENTOS_CLAUDE_PROJECTS:?set AGENTOS_CLAUDE_PROJECTS to the absolute path of ~/.claude/projects}

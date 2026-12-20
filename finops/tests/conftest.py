@@ -73,6 +73,7 @@ def usage_data(
     simulated: bool = False,
     provider_reported_cost: str | None = None,
     provider_reported_currency: str = "USD",
+    imported_by: UUID | None = None,
 ) -> dict[str, Any]:
     """Synthetic usage.recorded.v1 (1.1) data; no prompts, outputs or paths. A None token count
     is a category the source did not report."""
@@ -104,6 +105,8 @@ def usage_data(
             "estimated_cost": None,
         },
     }
+    if imported_by is not None:
+        data["source"]["imported_by"] = str(imported_by)
     if missing := [name for name in BILLABLE if tokens[name] is None]:
         data["missing_categories"] = missing
     if provider_reported_cost is not None:
