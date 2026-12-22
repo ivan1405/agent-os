@@ -259,6 +259,7 @@ function TenantOverview({ storageKey }: { storageKey: string }) {
                                 series={SPEND_SERIES}
                                 formatValue={money}
                                 formatAxis={axisMoney}
+                                plotHeightClassName="h-[clamp(10rem,36cqw,22rem)]"
                               />
                             </div>
                           )}
