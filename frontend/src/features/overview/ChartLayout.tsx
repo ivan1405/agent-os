@@ -8,7 +8,13 @@ import {
 } from "@dnd-kit/core";
 import { arrayMove, rectSortingStrategy, SortableContext, useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { GripVertical, MoveHorizontal, SlidersHorizontal } from "lucide-react";
+import {
+  GripVertical,
+  MoveDiagonal,
+  MoveDiagonal2,
+  MoveVertical,
+  SlidersHorizontal,
+} from "lucide-react";
 import { useEffect, useId, useRef, useState, type PointerEvent, type ReactNode } from "react";
 import { Button } from "@/components/ui/Button";
 import { cn } from "@/components/ui/cn";
@@ -24,18 +30,28 @@ const TITLES = {
 
 type ChartId = keyof typeof TITLES;
 type Breakpoint = "desktop" | "tablet" | "mobile";
-type Card = { id: ChartId; cols: number; tabletCols?: number };
-type Resize = { id: ChartId; cols: number };
+type Size = { cols: number; rows: number };
+type Card = Size & { id: ChartId; tabletCols?: number };
+type Resize = Size & { id: ChartId };
 const COLUMN_COUNT = 12;
+const GAP = 12;
+const ROW_HEIGHT = 52;
+const MIN_ROWS = 4;
+const MAX_ROWS = 12;
+const DEFAULT_ROWS = 5;
 const PREVIOUS_WIDTH = { normal: 4, wide: 8, full: 12 } as const;
-const DEFAULT = (Object.keys(TITLES) as ChartId[]).map((id): Card => ({ id, cols: 4 }));
+const DEFAULT = (Object.keys(TITLES) as ChartId[]).map((id): Card => ({
+  id,
+  cols: 4,
+  rows: DEFAULT_ROWS,
+}));
 
 function isChartId(id: unknown): id is ChartId {
   return typeof id === "string" && Object.hasOwn(TITLES, id);
 }
 
-function isWidth(value: unknown, min: number): value is number {
-  return typeof value === "number" && Number.isInteger(value) && value >= min && value <= 12;
+function inRange(value: unknown, min: number, max: number): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= min && value <= max;
 }
 
 function readLayout(key: string): Card[] {
@@ -47,7 +63,7 @@ function readLayout(key: string): Card[] {
     const cards: Card[] = [];
     for (const card of saved.cards) {
       if (!isChartId(card?.id) || cards.some(({ id }) => id === card.id)) continue;
-      const cols = isWidth(card.cols, 3)
+      const cols = inRange(card.cols, 3, COLUMN_COUNT)
         ? card.cols
         : card.size && Object.hasOwn(PREVIOUS_WIDTH, card.size)
           ? PREVIOUS_WIDTH[card.size]
@@ -55,7 +71,8 @@ function readLayout(key: string): Card[] {
       cards.push({
         id: card.id,
         cols,
-        tabletCols: isWidth(card.tabletCols, 6) ? card.tabletCols : undefined,
+        tabletCols: inRange(card.tabletCols, 6, COLUMN_COUNT) ? card.tabletCols : undefined,
+        rows: inRange(card.rows, MIN_ROWS, MAX_ROWS) ? card.rows : DEFAULT_ROWS,
       });
     }
     return [...cards, ...DEFAULT.filter(({ id }) => !cards.some((card) => card.id === id))];
@@ -73,6 +90,7 @@ function cardWidth(card: Card, breakpoint: Breakpoint) {
 function ChartCard({
   id,
   cols,
+  rows,
   min,
   editing,
   step,
@@ -85,63 +103,76 @@ function ChartCard({
 }: {
   id: ChartId;
   cols: number;
+  rows: number;
   min: number;
   editing: boolean;
   step: number;
   helpId: string;
   resizing: boolean;
-  onResize: (id: ChartId, cols: number) => void;
+  onResize: (id: ChartId, size: Size) => void;
   onPreview: (resize: Resize | null) => void;
   onMove: (id: ChartId, direction: number) => void;
   children: ReactNode;
 }) {
   const { listeners, setActivatorNodeRef, setNodeRef, isDragging, isOver, transform, transition } =
     useSortable({ id, disabled: !editing || resizing });
-  const gesture = useRef<{ start: number; cols: number; direction: number; step: number } | null>(
+  const gesture = useRef<(Size & { x: number; y: number; direction: number; step: number }) | null>(
     null,
   );
-  const clamp = (value: number) => Math.max(min, Math.min(COLUMN_COUNT, value));
-  function widthAt(event: PointerEvent) {
-    const drag = gesture.current;
-    return drag
-      ? clamp(drag.cols + Math.round(((event.clientX - drag.start) * drag.direction) / drag.step))
-      : cols;
+  const clampCols = (value: number) => Math.max(min, Math.min(COLUMN_COUNT, value));
+  const clampRows = (value: number) => Math.max(MIN_ROWS, Math.min(MAX_ROWS, value));
+
+  function sizeAt(event: PointerEvent, drag: NonNullable<typeof gesture.current>): Size {
+    return {
+      cols: clampCols(
+        drag.cols + Math.round(((event.clientX - drag.x) * drag.direction) / drag.step),
+      ),
+      rows: clampRows(drag.rows + Math.round((event.clientY - drag.y) / (ROW_HEIGHT + GAP))),
+    };
   }
 
   function resizeGrip(direction: number) {
     const leading = direction < 0;
+    const vertical = direction === 0;
+    const title = vertical ? `Resize ${TITLES[id]} height` : `Resize ${TITLES[id]}`;
+    const Icon = vertical ? MoveVertical : leading ? MoveDiagonal2 : MoveDiagonal;
     return (
       <button
         type="button"
         role={leading ? undefined : "slider"}
         aria-hidden={leading || undefined}
         tabIndex={leading ? -1 : undefined}
-        aria-label={leading ? undefined : `Resize ${TITLES[id]}`}
+        aria-label={leading ? undefined : title}
         aria-describedby={leading ? undefined : helpId}
-        aria-valuemin={leading ? undefined : min}
-        aria-valuemax={leading ? undefined : COLUMN_COUNT}
-        aria-valuenow={leading ? undefined : cols}
-        aria-valuetext={leading ? undefined : `${cols} of ${COLUMN_COUNT} columns`}
-        title={`Resize ${TITLES[id]}`}
+        aria-valuemin={leading ? undefined : vertical ? MIN_ROWS : min}
+        aria-valuemax={leading ? undefined : vertical ? MAX_ROWS : COLUMN_COUNT}
+        aria-valuenow={leading ? undefined : vertical ? rows : cols}
+        aria-orientation={vertical ? "vertical" : undefined}
+        aria-valuetext={leading ? undefined : vertical ? `${rows} rows` : `${cols} columns`}
+        title={title}
         className={cn(
-          "absolute bottom-1 z-10 grid size-8 touch-none cursor-ew-resize place-items-center rounded-md border border-line bg-surface text-muted shadow-card hover:border-accent hover:text-accent focus-visible:text-accent",
-          leading ? "left-1" : "right-1",
+          "absolute bottom-1 z-10 grid size-8 touch-none place-items-center rounded-md border border-line bg-surface text-muted shadow-card hover:border-accent hover:text-accent focus-visible:text-accent",
+          vertical
+            ? "left-1/2 -translate-x-1/2 cursor-ns-resize"
+            : leading
+              ? "left-1 cursor-nesw-resize"
+              : "right-1 cursor-nwse-resize",
         )}
         onPointerDown={(event) => {
           if (event.button !== 0 || !step) return;
           event.currentTarget.setPointerCapture(event.pointerId);
-          gesture.current = { start: event.clientX, cols, direction, step };
-          onPreview({ id, cols });
+          gesture.current = { x: event.clientX, y: event.clientY, cols, rows, direction, step };
+          onPreview({ id, cols, rows });
         }}
         onPointerMove={(event) => {
-          if (gesture.current) onPreview({ id, cols: widthAt(event) });
+          if (gesture.current) onPreview({ id, ...sizeAt(event, gesture.current) });
         }}
         onPointerUp={(event) => {
           if (!gesture.current) return;
-          const width = widthAt(event);
+          const size = sizeAt(event, gesture.current);
           gesture.current = null;
           onPreview(null);
-          if (width !== cols || resizing) onResize(id, width);
+          onResize(id, size);
         }}
         onLostPointerCapture={() => {
           if (!gesture.current) return;
@@ -149,21 +180,23 @@ function ChartCard({
           onPreview(null);
         }}
         onKeyDown={(event) => {
-          const widths: Record<string, number> = {
-            ArrowLeft: cols - 1,
-            ArrowDown: cols - 1,
-            ArrowRight: cols + 1,
-            ArrowUp: cols + 1,
-            Home: min,
-            End: COLUMN_COUNT,
+          const height = vertical || event.shiftKey;
+          const current = height ? rows : cols;
+          const sizes: Record<string, number> = {
+            ArrowLeft: current - 1,
+            ArrowDown: current + (height ? 1 : -1),
+            ArrowRight: current + 1,
+            ArrowUp: current + (height ? -1 : 1),
+            Home: height ? MIN_ROWS : min,
+            End: height ? MAX_ROWS : COLUMN_COUNT,
           };
-          const width = widths[event.key];
-          if (typeof width !== "number") return;
+          const size = sizes[event.key];
+          if (typeof size !== "number") return;
           event.preventDefault();
-          onResize(id, clamp(width));
+          onResize(id, height ? { cols, rows: clampRows(size) } : { cols: clampCols(size), rows });
         }}
       >
-        <MoveHorizontal aria-hidden="true" className="size-4" />
+        <Icon aria-hidden="true" className="size-4" />
       </button>
     );
   }
@@ -182,14 +215,15 @@ function ChartCard({
       )}
       style={{
         gridColumn: `span ${cols}`,
+        gridRow: `span ${rows}`,
         transform: CSS.Translate.toString(transform),
         transition: transition ?? undefined,
       }}
     >
       <div
         className={cn(
-          editing && "[&>section>div:first-child]:pl-12",
-          editing && min < COLUMN_COUNT && "[&>section]:pb-9",
+          "h-full [&>section]:flex [&>section]:h-full [&>section]:flex-col [&>section>div:first-child]:shrink-0",
+          editing && "[&>section>div:first-child]:pl-12 [&>section]:pb-10",
           isDragging && "invisible",
         )}
       >
@@ -219,12 +253,13 @@ function ChartCard({
           {resizeGrip(1)}
         </>
       )}
+      {editing && !isDragging && resizeGrip(0)}
       {resizing && (
         <span
           aria-hidden="true"
-          className="pointer-events-none absolute bottom-1.5 left-1/2 -translate-x-1/2 rounded-md bg-accent px-2 py-1 text-xs font-medium text-accent-fg"
+          className="pointer-events-none absolute right-2 bottom-11 rounded-md bg-accent px-2 py-1 text-xs font-medium text-accent-fg"
         >
-          {cols} / {COLUMN_COUNT} columns
+          {cols} cols × {rows} rows
         </span>
       )}
     </li>
@@ -249,8 +284,7 @@ export function ChartLayout({
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
   const breakpoint: Breakpoint = width >= 960 ? "desktop" : width >= 560 ? "tablet" : "mobile";
   const min = breakpoint === "desktop" ? 3 : breakpoint === "tablet" ? 6 : COLUMN_COUNT;
-  const gap = 12;
-  const step = (width + gap) / COLUMN_COUNT;
+  const step = (width + GAP) / COLUMN_COUNT;
 
   useEffect(() => {
     const node = grid.current;
@@ -280,17 +314,19 @@ export function ChartLayout({
     setAnnouncement(`${TITLES[id]} moved to position ${target + 1} of ${cards.length}.`);
   }
 
-  function resize(id: ChartId, cols: number) {
+  function resize(id: ChartId, { cols, rows }: Size) {
     save(
       cards.map((card) =>
         card.id !== id
           ? card
           : breakpoint === "tablet"
-            ? { ...card, tabletCols: cols }
-            : { ...card, cols },
+            ? { ...card, tabletCols: cols, rows }
+            : breakpoint === "mobile"
+              ? { ...card, rows }
+              : { ...card, cols, rows },
       ),
     );
-    setAnnouncement(`${TITLES[id]} is ${cols} of ${COLUMN_COUNT} columns wide.`);
+    setAnnouncement(`${TITLES[id]} is ${cols} columns wide and ${rows} rows tall.`);
   }
 
   return (
@@ -311,7 +347,9 @@ export function ChartLayout({
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-surface px-3 py-2">
           <p id={helpId} className="text-sm text-muted">
             Drag the grip in a card’s header to move it.
-            {breakpoint !== "mobile" && " Drag a bottom corner to resize."}
+            {breakpoint === "mobile"
+              ? " Drag the bottom handle to change height."
+              : " Drag a bottom corner to resize width and height."}
             <span className="sr-only"> Use the arrow keys on a handle to move or resize.</span>
           </p>
           <Button
@@ -349,14 +387,15 @@ export function ChartLayout({
           <ul
             ref={grid}
             aria-label="Chart cards"
-            className="grid min-w-0 grid-cols-12 items-start"
-            style={{ gap }}
+            className="grid min-w-0 grid-cols-12"
+            style={{ gap: GAP, gridAutoRows: ROW_HEIGHT }}
           >
             {cards.map((card, index) => (
               <ChartCard
                 key={card.id}
                 id={card.id}
                 cols={preview?.id === card.id ? preview.cols : cardWidth(card, breakpoint)}
+                rows={preview?.id === card.id ? preview.rows : card.rows}
                 min={min}
                 editing={editing}
                 step={step}

@@ -60,6 +60,12 @@ function More({ to, children }: { to: string; children: ReactNode }) {
   );
 }
 
+function ChartBody({ children }: { children: ReactNode }) {
+  return (
+    <div className="min-h-0 flex-1 overflow-auto [&>div:has(>svg)]:min-h-full">{children}</div>
+  );
+}
+
 function ModuleEmpty({
   title,
   module,
@@ -243,27 +249,29 @@ function TenantOverview({ storageKey }: { storageKey: string }) {
                     daily: (
                       <Panel>
                         <PanelHeader title="Daily spend" subtitle={`${currency} · UTC`} />
-                        <QueryView
-                          query={spend.daily}
-                          moduleName="FinOps"
-                          isEmpty={(data) =>
-                            !data.items.some((item) => amounts(item, currency) !== undefined)
-                          }
-                          empty={<EmptyState title="No priced spend in this period" compact />}
-                        >
-                          {() => (
-                            <div className="p-4 sm:p-5">
-                              <TimeSeriesChart
-                                label="Daily spend trend"
-                                points={trend}
-                                series={SPEND_SERIES}
-                                formatValue={money}
-                                formatAxis={axisMoney}
-                                plotHeightClassName="h-[clamp(10rem,36cqw,22rem)]"
-                              />
-                            </div>
-                          )}
-                        </QueryView>
+                        <ChartBody>
+                          <QueryView
+                            query={spend.daily}
+                            moduleName="FinOps"
+                            isEmpty={(data) =>
+                              !data.items.some((item) => amounts(item, currency) !== undefined)
+                            }
+                            empty={<EmptyState title="No priced spend in this period" compact />}
+                          >
+                            {() => (
+                              <div className="h-full p-4">
+                                <TimeSeriesChart
+                                  label="Daily spend trend"
+                                  points={trend}
+                                  series={SPEND_SERIES}
+                                  formatValue={money}
+                                  formatAxis={axisMoney}
+                                  fillHeight
+                                />
+                              </div>
+                            )}
+                          </QueryView>
+                        </ChartBody>
                       </Panel>
                     ),
                     agents: (
@@ -273,52 +281,56 @@ function TenantOverview({ storageKey }: { storageKey: string }) {
                           subtitle="Visible agents ranked by metered tokens"
                           as="h3"
                         />
-                        {!registry ? (
-                          <ModuleEmpty title="Agent activity unavailable" module="registry" />
-                        ) : (
-                          <QueryView query={catalog} moduleName="Registry">
-                            {() => (
-                              <QueryView query={spend.agents} moduleName="FinOps">
-                                {(data) => {
-                                  const items = data.items
-                                    .filter((item) => agentNames.has(item.key))
-                                    .map((item) => {
-                                      return {
-                                        key: item.key,
-                                        label: (
-                                          <Link
-                                            to={`/registry/${item.key}`}
-                                            className="hover:underline"
-                                          >
-                                            {agentNames.get(item.key)}
-                                          </Link>
-                                        ),
-                                        value: tokenSum(item.tokens),
-                                        detail: usageCost(item),
-                                      };
-                                    })
-                                    .filter((item) => item.value > 0)
-                                    .sort((a, b) => b.value - a.value || a.key.localeCompare(b.key))
-                                    .slice(0, 5);
-                                  return items.length ? (
-                                    <div className="p-4">
-                                      <RankedBars
-                                        label="Most used agents"
-                                        items={items}
-                                        formatValue={(value) => `${formatCompact(value)} tokens`}
+                        <ChartBody>
+                          {!registry ? (
+                            <ModuleEmpty title="Agent activity unavailable" module="registry" />
+                          ) : (
+                            <QueryView query={catalog} moduleName="Registry">
+                              {() => (
+                                <QueryView query={spend.agents} moduleName="FinOps">
+                                  {(data) => {
+                                    const items = data.items
+                                      .filter((item) => agentNames.has(item.key))
+                                      .map((item) => {
+                                        return {
+                                          key: item.key,
+                                          label: (
+                                            <Link
+                                              to={`/registry/${item.key}`}
+                                              className="hover:underline"
+                                            >
+                                              {agentNames.get(item.key)}
+                                            </Link>
+                                          ),
+                                          value: tokenSum(item.tokens),
+                                          detail: usageCost(item),
+                                        };
+                                      })
+                                      .filter((item) => item.value > 0)
+                                      .sort(
+                                        (a, b) => b.value - a.value || a.key.localeCompare(b.key),
+                                      )
+                                      .slice(0, 5);
+                                    return items.length ? (
+                                      <div className="p-4">
+                                        <RankedBars
+                                          label="Most used agents"
+                                          items={items}
+                                          formatValue={(value) => `${formatCompact(value)} tokens`}
+                                        />
+                                      </div>
+                                    ) : (
+                                      <EmptyState
+                                        title="No token usage attributed to visible agents"
+                                        compact
                                       />
-                                    </div>
-                                  ) : (
-                                    <EmptyState
-                                      title="No token usage attributed to visible agents"
-                                      compact
-                                    />
-                                  );
-                                }}
-                              </QueryView>
-                            )}
-                          </QueryView>
-                        )}
+                                    );
+                                  }}
+                                </QueryView>
+                              )}
+                            </QueryView>
+                          )}
+                        </ChartBody>
                       </Panel>
                     ),
                     assistants: (
@@ -336,29 +348,33 @@ function TenantOverview({ storageKey }: { storageKey: string }) {
                             </Link>
                           }
                         />
-                        <QueryView
-                          query={spend.assistants}
-                          moduleName="FinOps"
-                          isEmpty={(data) => !data.items.length}
-                          empty={<EmptyState title="No assistant usage in this period" compact />}
-                        >
-                          {(data) => (
-                            <div className="p-4">
-                              <RankedBars
-                                label="AI assistants"
-                                items={data.items
-                                  .map((item) => ({
-                                    key: item.key,
-                                    label: SOURCE_LABEL[item.key as UsageSource] ?? item.key,
-                                    value: tokenSum(item.tokens),
-                                    detail: usageCost(item),
-                                  }))
-                                  .sort((a, b) => b.value - a.value || a.key.localeCompare(b.key))}
-                                formatValue={(value) => `${formatCompact(value)} tokens`}
-                              />
-                            </div>
-                          )}
-                        </QueryView>
+                        <ChartBody>
+                          <QueryView
+                            query={spend.assistants}
+                            moduleName="FinOps"
+                            isEmpty={(data) => !data.items.length}
+                            empty={<EmptyState title="No assistant usage in this period" compact />}
+                          >
+                            {(data) => (
+                              <div className="p-4">
+                                <RankedBars
+                                  label="AI assistants"
+                                  items={data.items
+                                    .map((item) => ({
+                                      key: item.key,
+                                      label: SOURCE_LABEL[item.key as UsageSource] ?? item.key,
+                                      value: tokenSum(item.tokens),
+                                      detail: usageCost(item),
+                                    }))
+                                    .sort(
+                                      (a, b) => b.value - a.value || a.key.localeCompare(b.key),
+                                    )}
+                                  formatValue={(value) => `${formatCompact(value)} tokens`}
+                                />
+                              </div>
+                            )}
+                          </QueryView>
+                        </ChartBody>
                       </Panel>
                     ),
                     ...(Object.fromEntries(
@@ -366,36 +382,38 @@ function TenantOverview({ storageKey }: { storageKey: string }) {
                         id,
                         <Panel>
                           <PanelHeader title={title} as="h3" />
-                          <QueryView query={query} moduleName="FinOps">
-                            {(data) => {
-                              const items = data.items
-                                .filter(
-                                  (item) =>
-                                    title !== "Top agents by spend" || agentNames.has(item.key),
-                                )
-                                .flatMap((item) => {
-                                  const cost = amounts(item, currency);
-                                  return cost === undefined
-                                    ? []
-                                    : [
-                                        {
-                                          key: item.key,
-                                          label: label(item.key),
-                                          value: Number(cost),
-                                        },
-                                      ];
-                                })
-                                .sort((a, b) => b.value - a.value)
-                                .slice(0, 5);
-                              return items.length ? (
-                                <div className="p-4">
-                                  <RankedBars label={title} items={items} formatValue={money} />
-                                </div>
-                              ) : (
-                                <EmptyState title="No priced spend" compact />
-                              );
-                            }}
-                          </QueryView>
+                          <ChartBody>
+                            <QueryView query={query} moduleName="FinOps">
+                              {(data) => {
+                                const items = data.items
+                                  .filter(
+                                    (item) =>
+                                      title !== "Top agents by spend" || agentNames.has(item.key),
+                                  )
+                                  .flatMap((item) => {
+                                    const cost = amounts(item, currency);
+                                    return cost === undefined
+                                      ? []
+                                      : [
+                                          {
+                                            key: item.key,
+                                            label: label(item.key),
+                                            value: Number(cost),
+                                          },
+                                        ];
+                                  })
+                                  .sort((a, b) => b.value - a.value)
+                                  .slice(0, 5);
+                                return items.length ? (
+                                  <div className="p-4">
+                                    <RankedBars label={title} items={items} formatValue={money} />
+                                  </div>
+                                ) : (
+                                  <EmptyState title="No priced spend" compact />
+                                );
+                              }}
+                            </QueryView>
+                          </ChartBody>
                         </Panel>,
                       ]),
                     ) as Record<(typeof rankings)[number]["id"], ReactNode>),
