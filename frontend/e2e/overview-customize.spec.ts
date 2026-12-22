@@ -8,7 +8,7 @@ async function bounds(locator: Locator) {
   return box;
 }
 
-test("drags charts, previews snapped widths, and remembers the arrangement", async ({
+test("drags charts, previews snapped width and height, and remembers the arrangement", async ({
   page,
 }, info) => {
   const desktop = info.project.name === "desktop";
@@ -21,6 +21,7 @@ test("drags charts, previews snapped widths, and remembers the arrangement", asy
   const agents = grid.getByRole("listitem", { name: "Most used agents", exact: true });
   const assistants = grid.getByRole("listitem", { name: "AI assistants", exact: true });
   await expect(daily.getByRole("figure", { name: "Daily spend trend" })).toBeVisible();
+  expect((await bounds(daily)).height).toBe((await bounds(agents)).height);
   await grid.evaluate((node) => {
     node.scrollIntoView({ block: "start" });
     node.ownerDocument.defaultView?.scrollBy(0, -155);
@@ -42,7 +43,7 @@ test("drags charts, previews snapped widths, and remembers the arrangement", asy
     await page.mouse.up();
     await expect(cards.first()).toHaveAccessibleName("AI assistants");
 
-    const resize = daily.getByRole("slider", { name: "Resize Daily spend" });
+    const resize = daily.getByRole("slider", { name: "Resize Daily spend", exact: true });
     await resize.scrollIntoViewIfNeeded();
     const handle = await bounds(resize);
     const plot = daily.locator("figure svg");
@@ -50,20 +51,28 @@ test("drags charts, previews snapped widths, and remembers the arrangement", asy
     const step = ((await bounds(grid)).width + 12) / 12;
     await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2);
     await page.mouse.down();
-    await page.mouse.move(handle.x + handle.width / 2 + step * 4, handle.y + handle.height / 2, {
-      steps: 16,
-    });
+    await page.mouse.move(
+      handle.x + handle.width / 2 + step * 4,
+      handle.y + handle.height / 2 + 128,
+      {
+        steps: 16,
+      },
+    );
     await expect(resize).toHaveAttribute("aria-valuenow", "8");
-    await expect(daily.locator("text=8 / 12 columns")).toBeVisible();
+    await expect(daily.getByText("8 cols × 7 rows")).toBeVisible();
     expect((await bounds(plot)).height).toBeGreaterThan(initialPlot.height);
     if (screenshots) {
       await page.screenshot({
-        path: join(screenshots, "overview-resize.png"),
+        path: join(screenshots, "overview-resize-taller.png"),
         animations: "disabled",
       });
     }
     await page.mouse.up();
     await expect(resize).toHaveAttribute("aria-valuenow", "8");
+    await expect(daily.getByRole("slider", { name: "Resize Daily spend height" })).toHaveAttribute(
+      "aria-valuenow",
+      "7",
+    );
     await resize.focus();
     await page.keyboard.press("End");
     await expect(resize).toHaveAttribute("aria-valuenow", "12");
@@ -76,7 +85,9 @@ test("drags charts, previews snapped widths, and remembers the arrangement", asy
     await page.setViewportSize({ width: 1440, height: 900 });
     await expect(resize).toHaveAttribute("aria-valuenow", "12");
   } else {
-    await expect(page.getByRole("slider")).toHaveCount(0);
+    await expect(
+      daily.getByRole("slider", { name: "Resize Daily spend", exact: true }),
+    ).toHaveCount(0);
     expect((await bounds(daily)).width).toBeCloseTo((await bounds(grid)).width, 0);
     const start = await bounds(daily.getByRole("button", { name: "Move Daily spend" }));
     const target = await bounds(agents);
@@ -92,6 +103,7 @@ test("drags charts, previews snapped widths, and remembers the arrangement", asy
     await expect(grid.locator("[data-drop-target]")).toHaveAccessibleName("Most used agents");
     await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
     await expect(cards.first()).toHaveAccessibleName("Most used agents");
+    await daily.getByRole("slider", { name: "Resize Daily spend height" }).press("ArrowDown");
   }
 
   await page.getByRole("button", { name: "Done" }).click();
@@ -99,11 +111,14 @@ test("drags charts, previews snapped widths, and remembers the arrangement", asy
   await page.reload();
   await expect(cards.first()).toHaveAccessibleName(desktop ? "AI assistants" : "Most used agents");
   await page.getByRole("button", { name: "Customize" }).click();
+  await expect(daily.getByRole("slider", { name: "Resize Daily spend height" })).toHaveAttribute(
+    "aria-valuenow",
+    desktop ? "7" : "6",
+  );
   if (desktop) {
-    await expect(daily.getByRole("slider", { name: "Resize Daily spend" })).toHaveAttribute(
-      "aria-valuenow",
-      "12",
-    );
+    await expect(
+      daily.getByRole("slider", { name: "Resize Daily spend", exact: true }),
+    ).toHaveAttribute("aria-valuenow", "12");
   }
   await page.getByRole("button", { name: "Reset layout" }).click();
   await expect(cards.first()).toHaveAccessibleName("Daily spend");

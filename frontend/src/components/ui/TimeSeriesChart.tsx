@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { cn } from "./cn";
 
 export interface TimeSeriesPoint {
   label: string;
@@ -43,7 +44,7 @@ export function TimeSeriesChart({
   formatValue,
   formatAxis = formatValue,
   variant = "area",
-  plotHeightClassName = "h-48 sm:h-56",
+  fillHeight = false,
 }: {
   label: string;
   points: readonly TimeSeriesPoint[];
@@ -51,7 +52,7 @@ export function TimeSeriesChart({
   formatValue: (value: number) => string;
   formatAxis?: (value: number) => string;
   variant?: "line" | "area" | "stacked";
-  plotHeightClassName?: string;
+  fillHeight?: boolean;
 }) {
   const [current, setCurrent] = useState<number | null>(null);
   const point = current === null ? undefined : points[current];
@@ -71,8 +72,8 @@ export function TimeSeriesChart({
   const path = (data: number[]) => data.map((value, i) => `${x(i)},${y(value)}`);
   const ticks = [0, 0.25, 0.5, 0.75, 1];
   return (
-    <figure aria-label={label} className="space-y-3">
-      <div className="flex gap-3">
+    <figure aria-label={label} className={cn("space-y-3", fillHeight && "flex h-full flex-col")}>
+      <div className={cn("flex gap-3", fillHeight && "min-h-28 flex-1")}>
         <div
           aria-hidden="true"
           className="flex flex-col justify-between py-0.5 text-right text-2xs text-muted tabular-nums"
@@ -81,13 +82,16 @@ export function TimeSeriesChart({
             <span key={t}>{formatAxis(high - t * (high - low))}</span>
           ))}
         </div>
-        <div className="min-w-0 flex-1">
-          <div className="relative">
+        <div className={cn("min-w-0 flex-1", fillHeight && "flex flex-col")}>
+          <div className={cn("relative", fillHeight && "min-h-20 flex-1")}>
             <svg
               viewBox={`0 0 ${width} ${height}`}
               preserveAspectRatio="none"
               aria-hidden="true"
-              className={`w-full overflow-visible ${plotHeightClassName}`}
+              className={cn(
+                "w-full overflow-visible",
+                fillHeight ? "absolute h-full" : "h-48 sm:h-56",
+              )}
             >
               {ticks.map((t) => (
                 <line
